@@ -1,10 +1,13 @@
 # ParseFlow · 析流
 
+[![状态](https://img.shields.io/badge/status-in%20development-orange?style=flat-square)](https://github.com/3671656786/parseflow-api)
 [![版本](https://img.shields.io/badge/version-1.0.0-2dd4bf?style=flat-square)](https://github.com/3671656786/parseflow-api)
 [![License](https://img.shields.io/github/license/3671656786/parseflow-api?color=2dd4bf)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-brightgreen?style=flat-square)](https://nodejs.org/)
 
-一个独立、可自托管的多平台媒体解析 SaaS API 平台。基于 Node.js 原生 ESM，**零运行时第三方依赖**，支持 Windows / Ubuntu 22.04 一键部署，**全程本地解析、不依赖任何上游服务**。简体中文 | [English](README.en-US.md)
+> ⚠️ **当前处于开发阶段（In Development）**：项目持续迭代中，接口契约、配置与功能可能调整，暂不建议用于生产关键业务。
+
+一个独立、可自托管的多平台媒体解析 SaaS API 平台。基于 Node.js 原生 ESM，**零运行时第三方依赖**（无 `node_modules`、无 CDN 外链），支持 Windows / Ubuntu 22.04 一键部署，**全程本地解析、不依赖任何上游服务**。简体中文 | [繁體中文](README.zh-TW.md) | [English](README.en-US.md)
 
 ## 特性
 
@@ -19,6 +22,8 @@
 - 🌏 **跨系统与反代**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真实 IP 识别（防伪造）
 - 📦 **完整运营能力**：批量解析队列、直链诊断（零流量代理）、OpenAPI / Postman / SDK、套餐与积分流水、Webhook 回调、统计看板、Key 精细化权限、热点缓存与并发控制、定时监控、2FA 与审计、注册邮箱验证码
 - 📖 **站内教程**：8 篇简体/繁體教程 + 英文教程，网站「使用教程」页直接阅读
+- ⚡ **浏览器本地缓存**：静态资源内容哈希版本化 + ETag 304，服务端未更新不重复下载，只传改动文件；图片/附件永久强缓存，回访零流量
+- 🔌 **预留扩展**：声明式 API 注册表与适配器模板，后续新增接口自动接入鉴权、限流、计费、日志、文档与 SDK
 
 ## 架构
 
@@ -217,9 +222,28 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 | `API_PLATFORM_PUBLIC_URL` | 按请求 Host | 文档展示的对外地址 |
 | `API_PLATFORM_DATA_DIR` | `./data` | 数据目录 |
 
-## 扩展新 API
+## 静态资源缓存策略
 
-在 `src/registry/` 新建定义文件（含 `id / path / methods / params / handler / examples`），加入 `src/registry/index.mjs` 的 `APIS` 数组即可。控制台列表、文档、示例、鉴权、限流与日志全部自动生效。
+仿 `notes/utils/asset-version.js` 实现，兼顾弱网与回访零流量：
+
+| 资源类型 | 响应头 | 行为 |
+|---|---|---|
+| `index.html` | `Cache-Control: no-cache, must-revalidate` + `ETag` | 每次协商校验；未变更仅回 `304`（空响应体），变更才返回新 HTML |
+| `styles.css` / `design-tokens.css` / `app.mjs` / `i18n.js` | HTML 注入 `?v=<md5前10位>`，`public, max-age=31536000, immutable` | 首次下载后浏览器永久本地缓存；文件未变不请求、零字节；仅变化的文件 URL 改变并重新下载 |
+| 图片 / 字体 / 附件（`.png/.jpg/.webp/.svg/.ico/.pdf/.zip/...`） | `public, max-age=31536000, immutable` | 永久强缓存，回访零流量 |
+| `/openapi.json`、`/postman.json`、`/status-codes.json`、`/api/tutorials`、`/sdk/*` | `ETag` + `no-cache, must-revalidate` | 未变更回 `304`，只传改动内容 |
+
+哈希按 `mtime + size` 缓存在进程内，文件不变不重算；JS 模块内的相对 `import` 也同步注入版本，避免重复下载无版本副本。Nginx 反代默认透传 `ETag` / `Cache-Control`，无需额外配置。
+
+## 扩展新 API（预留扩展点）
+
+平台为后续新增接口预留了声明式注册表，模板见 `src/registry/api-template.mjs`：
+
+1. 复制模板到 `src/registry/<名称>.mjs`，实现 `id / path / methods / params / handler / examples`；
+2. 在 `src/registry/index.mjs` 的 `APIS` 数组追加导出对象；
+3. **无需改动核心代码**：鉴权、三级 QPS 限流、积分扣费、调用日志、Key 权限、Webhook、缓存、控制台文档、在线调试、`/openapi.json`、`/postman.json` 与 SDK 生成器全部自动生效。
+
+`handler({ params, req, key, user })` 返回 `{ status, code, message, data? }`，HTTP 状态码遵循 `/status-codes.json`；`code: 0` 表示成功。
 
 ## 站内教程与安全配置
 

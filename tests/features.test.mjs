@@ -9,7 +9,7 @@ import { generateTotpSecret, verifyTotp, totpUri } from '../src/audit.mjs';
 import { signPayload } from '../src/webhooks.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 19600 + Math.floor(Math.random() * 300);
+const PORT = 19000 + Math.floor(Math.random() * 200);
 const BASE = `http://127.0.0.1:${PORT}`;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-feat-'));
 let child, adminToken, apiKey;

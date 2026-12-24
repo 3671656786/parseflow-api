@@ -1,10 +1,13 @@
 # ParseFlow
 
+[![Status](https://img.shields.io/badge/status-in%20development-orange?style=flat-square)](https://github.com/3671656786/parseflow-api)
 [![Version](https://img.shields.io/badge/version-1.0.0-2dd4bf?style=flat-square)](https://github.com/3671656786/parseflow-api)
 [![License](https://img.shields.io/github/license/3671656786/parseflow-api?color=2dd4bf)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-brightgreen?style=flat-square)](https://nodejs.org/)
 
-A self-hosted, extensible SaaS API platform for multi-platform media parsing. Built on Node.js native ESM with **zero runtime third-party dependencies**, one-click setup for Windows / Ubuntu 22.04, and **100% local parsing — no upstream services**. [简体中文](README.md) | English
+> ⚠️ **In Development**: the project is actively evolving; API contracts, configuration, and features may change. Not yet recommended for mission-critical production use.
+
+A self-hosted, extensible SaaS API platform for multi-platform media parsing. Built on Node.js native ESM with **zero runtime third-party dependencies** (no `node_modules`, no CDN links), one-click setup for Windows / Ubuntu 22.04, and **100% local parsing — no upstream services**. [简体中文](README.md) | [繁體中文](README.zh-TW.md) | English
 
 ## Features
 
@@ -211,9 +214,28 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 | `API_PLATFORM_PUBLIC_URL` | request Host | Public base URL shown in docs |
 | `API_PLATFORM_DATA_DIR` | `./data` | Data directory |
 
-## Adding a New API
+## Browser Local Caching
 
-Create a definition file in `src/registry/` (with `id / path / methods / params / handler / examples`) and add it to `APIS` in `src/registry/index.mjs`. Docs, auth, rate limiting, logs, and examples are generated automatically.
+Modeled after `notes/utils/asset-version.js` to minimize repeat traffic on unstable networks:
+
+| Resource | Headers | Behavior |
+|---|---|---|
+| `index.html` | `Cache-Control: no-cache, must-revalidate` + `ETag` | Revalidated on each visit; `304` with empty body when unchanged |
+| `styles.css` / `design-tokens.css` / `app.mjs` / `i18n.js` | `?v=<10-char md5>` injected into HTML, `public, max-age=31536000, immutable` | Cached permanently in browser; unchanged files cause zero requests; only changed files get a new URL and are downloaded |
+| Images / fonts / attachments (`.png/.jpg/.webp/.svg/.ico/.pdf/.zip/...`) | `public, max-age=31536000, immutable` | Permanent strong cache; zero traffic on return visits |
+| `/openapi.json`, `/postman.json`, `/status-codes.json`, `/api/tutorials`, `/sdk/*` | `ETag` + `no-cache, must-revalidate` | `304` when unchanged, only changed content transferred |
+
+Hashes are cached in-memory by `mtime + size`; relative `import` specifiers inside JS modules are versioned too. Nginx passes through `ETag` / `Cache-Control` by default.
+
+## Adding a New API (Extension Point)
+
+The platform uses a declarative registry; start from `src/registry/api-template.mjs`:
+
+1. Copy the template to `src/registry/<name>.mjs` and implement `id / path / methods / params / handler / examples`.
+2. Append the exported object to `APIS` in `src/registry/index.mjs`.
+3. **No core changes required**: auth, 3-tier QPS limiting, credit billing, call logs, key permissions, webhooks, caching, console docs, live playground, `/openapi.json`, `/postman.json`, and SDK generation all activate automatically.
+
+`handler({ params, req, key, user })` returns `{ status, code, message, data? }` with HTTP status codes from `/status-codes.json`; `code: 0` means success.
 
 ## In-app Tutorials & Security
 

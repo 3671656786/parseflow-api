@@ -12,6 +12,7 @@ import { sendJson, baseUrlOf } from './http.mjs';
 import { openApiSpec, postmanCollection, sdkSource } from './registry/openapi.mjs';
 import { statusCatalog } from './status-codes.mjs';
 import { loadTasks } from './scheduler.mjs';
+import { injectHtml, injectModule, etagOf, notModified } from './asset-version.mjs';
 
 const WEB_DIR = path.join(ROOT, 'web');
 const MIME = {
@@ -24,7 +25,38 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.pdf': 'application/pdf',
+  '.zip': 'application/zip',
+  '.mp3': 'audio/mpeg',
+  '.mp4': 'video/mp4',
 };
+const IMMUTABLE_EXT = /\.(png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|eot|pdf|zip|rar|7z|mp3|mp4|webm)$/i;
+const IMMUTABLE = 'public, max-age=31536000, immutable';
+const REVALIDATE = 'no-cache, must-revalidate';
+
+function sendCached(req, res, status, type, bodyBuf, cacheControl, extra = {}) {
+  const etag = etagOf(bodyBuf);
+  const headers = {
+    'Content-Type': type,
+    'Cache-Control': cacheControl,
+    'ETag': etag,
+    'X-Content-Type-Options': 'nosniff',
+    ...extra,
+  };
+  if (notModified(req, etag)) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  res.writeHead(status, { ...headers, 'Content-Length': bodyBuf.length });
+  res.end(req.method === 'HEAD' ? undefined : bodyBuf);
+}
 
 function serveStatic(req, res, url) {
   let rel = decodeURIComponent(url.pathname);
@@ -35,16 +67,28 @@ function serveStatic(req, res, url) {
     res.writeHead(403).end('Forbidden');
     return;
   }
-  const target = fs.existsSync(file) && fs.statSync(file).isFile() ? file : path.join(WEB_DIR, 'index.html');
+  const exists = fs.existsSync(file) && fs.statSync(file).isFile();
+  const target = exists ? file : path.join(WEB_DIR, 'index.html');
+  const relTarget = exists ? safe.replace(/^\/+/, '') : 'index.html';
   const ext = path.extname(target).toLowerCase();
-  const body = fs.readFileSync(target);
-  res.writeHead(200, {
-    'Content-Type': MIME[ext] || 'application/octet-stream',
-    'Content-Length': body.length,
-    'Cache-Control': 'no-cache',
-    'X-Content-Type-Options': 'nosniff',
+  const st = fs.statSync(target);
+  const lastModified = new Date(st.mtimeMs).toUTCString();
+  const hasVersion = /[?&]v=/.test(url.search || '');
+
+  let body = fs.readFileSync(target);
+  if (ext === '.html') {
+    body = Buffer.from(injectHtml(WEB_DIR, body.toString('utf8')), 'utf8');
+  } else if (ext === '.js' || ext === '.mjs') {
+    body = Buffer.from(injectModule(WEB_DIR, body.toString('utf8'), relTarget), 'utf8');
+  }
+
+  // 带 ?v= 的 js/mjs/css 与图片/附件永久强缓存；HTML 与无版本资源强校验 304
+  const cacheControl = ext === '.html' || (/\.(js|mjs|css)$/i.test(ext) && !hasVersion)
+    ? REVALIDATE
+    : (IMMUTABLE_EXT.test(ext) || hasVersion) ? IMMUTABLE : REVALIDATE;
+  return sendCached(req, res, 200, MIME[ext] || 'application/octet-stream', body, cacheControl, {
+    'Last-Modified': lastModified,
   });
-  res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -55,13 +99,16 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { status: 'ok', version: VERSION, uptime: Math.floor(process.uptime()) });
     }
     if (p === '/openapi.json') {
-      return sendJson(res, 200, openApiSpec(baseUrlOf(req)));
+      return sendCached(req, res, 200, 'application/json; charset=utf-8',
+        Buffer.from(JSON.stringify(openApiSpec(baseUrlOf(req))), 'utf8'), REVALIDATE);
     }
     if (p === '/postman.json') {
-      return sendJson(res, 200, postmanCollection(baseUrlOf(req)));
+      return sendCached(req, res, 200, 'application/json; charset=utf-8',
+        Buffer.from(JSON.stringify(postmanCollection(baseUrlOf(req))), 'utf8'), REVALIDATE);
     }
     if (p === '/status-codes.json') {
-      return sendJson(res, 200, statusCatalog());
+      return sendCached(req, res, 200, 'application/json; charset=utf-8',
+        Buffer.from(JSON.stringify(statusCatalog()), 'utf8'), REVALIDATE);
     }
     if (p === '/api/tutorials') {
       const lang = String(url.searchParams.get('lang') || 'zh-CN');
@@ -74,14 +121,15 @@ const server = http.createServer(async (req, res) => {
           items.push({ name: file, title: content.split('\n')[0].replace(/^#\s*/, '').trim(), content });
         }
       } catch { /* ignore */ }
-      return sendJson(res, 200, { lang, items });
+      return sendCached(req, res, 200, 'application/json; charset=utf-8',
+        Buffer.from(JSON.stringify({ lang, items }), 'utf8'), REVALIDATE, { 'Vary': 'Origin' });
     }
     const sdkMatch = /^\/sdk\/(nodejs|typescript|php)$/.exec(p);
     if (sdkMatch) {
-      if (!res.writableEnded) {
-        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="parseflow-${sdkMatch[1]}.${sdkMatch[1] === 'php' ? 'php' : sdkMatch[1] === 'typescript' ? 'ts' : 'mjs'}"` });
-      }
-      return res.end(sdkSource(sdkMatch[1], baseUrlOf(req)));
+      return sendCached(req, res, 200, 'text/plain; charset=utf-8',
+        Buffer.from(sdkSource(sdkMatch[1], baseUrlOf(req)), 'utf8'), REVALIDATE, {
+          'Content-Disposition': `attachment; filename="parseflow-${sdkMatch[1]}.${sdkMatch[1] === 'php' ? 'php' : sdkMatch[1] === 'typescript' ? 'ts' : 'mjs'}"`,
+        });
     }
     if (p.startsWith('/api/v1/')) return await handleOpenApi(req, res, url);
     if (p.startsWith('/api/auth/')) return await handleAuthApi(req, res, url);

@@ -1,10 +1,13 @@
 # ParseFlow · 析流
 
+[![狀態](https://img.shields.io/badge/status-in%20development-orange?style=flat-square)](https://github.com/3671656786/parseflow-api)
 [![版本](https://img.shields.io/badge/version-1.0.0-2dd4bf?style=flat-square)](https://github.com/3671656786/parseflow-api)
 [![License](https://img.shields.io/github/license/3671656786/parseflow-api?color=2dd4bf)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-brightgreen?style=flat-square)](https://nodejs.org/)
 
-獨立、可自架設的多平台媒體解析 SaaS API 平台。基於 Node.js 原生 ESM，**執行期零第三方依賴**，支援 Windows / Ubuntu 22.04 一鍵部署，**全程本機解析、不依賴任何上游服務**。[简体中文](README.md) | 繁體中文 | [English](README.en-US.md)
+> ⚠️ **目前處於開發階段（In Development）**：專案持續迭代中，介面契約、設定與功能可能調整，暫不建議用於正式關鍵業務。
+
+獨立、可自架設的多平台媒體解析 SaaS API 平台。基於 Node.js 原生 ESM，**執行期零第三方依賴**（無 `node_modules`、無 CDN 外連），支援 Windows / Ubuntu 22.04 一鍵部署，**全程本機解析、不依賴任何上游服務**。[简体中文](README.md) | 繁體中文 | [English](README.en-US.md)
 
 ## 特性
 
@@ -212,9 +215,28 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 | `API_PLATFORM_PUBLIC_URL` | 依請求 Host | 文件顯示的對外位址 |
 | `API_PLATFORM_DATA_DIR` | `./data` | 資料目錄 |
 
-## 擴充新 API
+## 靜態資源快取策略
 
-在 `src/registry/` 新增定義檔（含 `id / path / methods / params / handler / examples`），並加入 `src/registry/index.mjs` 的 `APIS` 陣列即可。控制台清單、文件、範例、鑑權、限流與日誌全部自動生效。
+仿 `notes/utils/asset-version.js` 實作，兼顧弱網與回訪零流量：
+
+| 資源類型 | 回應標頭 | 行為 |
+|---|---|---|
+| `index.html` | `Cache-Control: no-cache, must-revalidate` + `ETag` | 每次協商校驗；未變更僅回 `304`（空回應體），變更才回傳新 HTML |
+| `styles.css` / `design-tokens.css` / `app.mjs` / `i18n.js` | HTML 注入 `?v=<md5前10位>`，`public, max-age=31536000, immutable` | 首次下載後瀏覽器永久本機快取；檔案未變不請求、零位元組；僅變動檔案 URL 改變並重新下載 |
+| 圖片 / 字型 / 附件（`.png/.jpg/.webp/.svg/.ico/.pdf/.zip/...`） | `public, max-age=31536000, immutable` | 永久強快取，回訪零流量 |
+| `/openapi.json`、`/postman.json`、`/status-codes.json`、`/api/tutorials`、`/sdk/*` | `ETag` + `no-cache, must-revalidate` | 未變更回 `304`，只傳變動內容 |
+
+雜湊依 `mtime + size` 快取於行程內，檔案不變不重算；JS 模組內相對 `import` 亦同步注入版本，避免重複下載無版本副本。Nginx 反向代理預設透傳 `ETag` / `Cache-Control`，無需額外設定。
+
+## 擴充新 API（預留擴充點）
+
+平台為後續新增介面預留宣告式登錄表，範本見 `src/registry/api-template.mjs`：
+
+1. 複製範本至 `src/registry/<名稱>.mjs`，實作 `id / path / methods / params / handler / examples`；
+2. 在 `src/registry/index.mjs` 的 `APIS` 陣列追加匯出物件；
+3. **無需修改核心程式碼**：鑑權、三級 QPS 限流、積分扣費、呼叫日誌、Key 權限、Webhook、快取、控制台文件、線上除錯、`/openapi.json`、`/postman.json` 與 SDK 產生器全部自動生效。
+
+`handler({ params, req, key, user })` 回傳 `{ status, code, message, data? }`，HTTP 狀態碼遵循 `/status-codes.json`；`code: 0` 表示成功。
 
 ## 站內教程與安全設定
 
