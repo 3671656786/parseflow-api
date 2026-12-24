@@ -1,0 +1,216 @@
+/**
+ * 首个开放 API：多平台视频/图文解析（100% 本地执行，无任何上游服务依赖）。
+ * 8 个主力平台由内置 TS 引擎处理，其余扩展平台由本地 TS/JS 解析器处理。
+ */
+import { parseMedia, detectPlatform } from '../engines/media-engine.mjs';
+import { LOCAL_EXT_PLATFORMS, detectExtPlatform, parseExtPlatform } from '../engines/local-platforms.mjs';
+import { UCMao_PLATFORMS } from './ucmao-catalog.mjs';
+
+const BUILTIN_NAMES = {
+  blbl: '哔哩哔哩',
+  dy: '抖音',
+  toutiao: '今日头条',
+  xhs: '小红书',
+  ks: '快手',
+  tt: 'TikTok',
+  x: 'X（推特）',
+  tg: 'Telegram',
+};
+
+function normalizeBuiltin(r) {
+  return {
+    source: 'builtin',
+    platform: r.platform || null,
+    platformName: BUILTIN_NAMES[r.platform] || r.platform || '未知',
+    type: r.type || 'unknown',
+    title: r.title || '',
+    description: r.description || '',
+    author: r.author || '',
+    authorId: '',
+    avatar: '',
+    duration: r.duration ?? null,
+    publishTime: r.publishTime || '',
+    sizeText: r.sizeText || '',
+    cover: r.cover || '',
+    videoUrl: r.videoUrl || null,
+    videoList: r.videoUrl ? [r.videoUrl] : [],
+    audioUrl: '',
+    images: r.images || [],
+    liveItems: r.liveItems || [],
+    music: r.music || null,
+    stats: r.stats || {},
+    tags: r.tags || [],
+    subtitles: [],
+    message: r.message || '',
+  };
+}
+
+export const mediaParseApi = {
+  id: 'media.parse',
+  path: '/api/v1/media/parse',
+  methods: ['GET', 'POST'],
+  version: '1.0',
+  category: '媒体解析',
+  title: '多平台视频/图文解析',
+  description: '粘贴分享链接或含链接文本，返回标题、作者、封面、视频直链、图集、实况图、字幕等结构化数据。内置 8 平台 + 本地扩展 45 平台，全程在本机服务器完成，不依赖任何上游服务。',
+  params: [
+    { name: 'text', type: 'string', required: '与 url 二选一', description: '分享链接或含链接文本（GET query / POST JSON body）' },
+    { name: 'url', type: 'string', required: '与 text 二选一', description: 'text 的别名，便于直接传 URL' },
+  ],
+  responseExample: {
+    ok: true,
+    code: 0,
+    message: 'ok',
+    requestId: 'b3f7...',
+    data: {
+      source: 'builtin',
+      platform: 'blbl',
+      platformName: '哔哩哔哩',
+      type: 'video',
+      title: '示例视频标题',
+      description: '视频简介',
+      author: 'UP主名称',
+      duration: 185,
+      cover: 'https://...',
+      videoUrl: 'https://...',
+      videoList: ['https://...'],
+      images: [],
+      stats: { views: 12345, likes: 678 },
+    },
+    meta: { api: 'media.parse', version: '1.0', elapsedMs: 312 },
+  },
+  platforms: [
+    ...Object.entries(BUILTIN_NAMES).map(([key, name]) => ({ key, name, source: '内置引擎' })),
+    ...UCMao_PLATFORMS.filter((p) => !['哔哩哔哩', '抖音', '今日头条', '小红书', '快手'].includes(p.name))
+      .map((p) => ({
+        key: p.name,
+        name: p.name,
+        source: LOCAL_EXT_PLATFORMS.some((e) => e.name === p.name && e.handler) ? '本地扩展' : '本地通用',
+      })),
+  ],
+  async handler({ params }) {
+    const raw = params.text ?? params.url ?? params.link;
+    const text = typeof raw === 'string' ? raw.trim() : '';
+    if (!text) {
+      return { status: 400, code: 40001, message: '缺少参数 text（或 url）：请传入分享链接或含链接文本' };
+    }
+    if (text.length > 4096) {
+      return { status: 400, code: 40002, message: '链接文本过长（上限 4096 字符）' };
+    }
+
+    // 1) 内置主力引擎（本地）
+    const builtin = detectPlatform(text);
+    if (builtin) {
+      const r = await parseMedia(text);
+      if (r.ok) return { status: 200, code: 0, message: 'ok', data: normalizeBuiltin(r) };
+      return {
+        status: 422,
+        code: 42201,
+        message: r.message || '解析失败，请检查链接是否有效或稍后重试',
+        data: { platform: builtin, platformName: BUILTIN_NAMES[builtin] || builtin },
+      };
+    }
+
+    // 2) 本地扩展引擎（本地抓取，无上游）
+    const ext = detectExtPlatform(text);
+    if (ext) {
+      try {
+        const data = await parseExtPlatform(ext, text);
+        return { status: 200, code: 0, message: 'ok', data };
+      } catch (e) {
+        return {
+          status: 422,
+          code: 42203,
+          message: e.message || `${ext} 本地解析失败`,
+          data: { platform: ext, platformName: ext },
+        };
+      }
+    }
+
+    return {
+      status: 422,
+      code: 42202,
+      message: '未能识别平台：请检查分享链接是否属于支持列表',
+    };
+  },
+  examples(baseUrl, apiKey) {
+    const key = apiKey || 'YOUR_API_KEY';
+    const url = `${baseUrl}${this.path}`;
+    return {
+      nodejs: `// Node.js 18+（内置 fetch，零依赖）
+const res = await fetch('${url}', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ${key}'
+  },
+  body: JSON.stringify({ text: '粘贴 B站 / 抖音 / 小红书 / 快手 / TikTok / X / Telegram 分享链接' })
+});
+const json = await res.json();
+if (json.ok) {
+  console.log(json.data.platformName, json.data.title, json.data.videoUrl);
+} else {
+  console.error('解析失败:', json.code, json.message);
+}`,
+
+      typescript: `// TypeScript（Node.js 18+）
+interface ApiEnvelope<T> {
+  ok: boolean;
+  code: number;
+  message: string;
+  requestId: string;
+  data: T | null;
+}
+interface ParseData {
+  source: string;
+  platform: string;
+  platformName: string;
+  title: string;
+  author: string;
+  cover: string;
+  videoUrl: string | null;
+  images: string[];
+}
+
+const res = await fetch('${url}', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ${key}'
+  },
+  body: JSON.stringify({ text: 'https://www.bilibili.com/video/BV...' })
+});
+const json = (await res.json()) as ApiEnvelope<ParseData>;
+if (!json.ok || !json.data) throw new Error(json.message);
+console.log(json.data.platformName, json.data.title, json.data.videoUrl);`,
+
+      php: `<?php
+// PHP 8.0+（cURL 扩展，PHP 8.3.38 已验证）
+$ch = curl_init('${url}');
+curl_setopt_array($ch, [
+    CURLOPT_POST => true,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => [
+        'Content-Type: application/json',
+        'Authorization: Bearer ${key}',
+    ],
+    CURLOPT_POSTFIELDS => json_encode([
+        'text' => '粘贴 B站 / 抖音 / 小红书 / 快手 / TikTok / X / Telegram 分享链接',
+    ], JSON_UNESCAPED_UNICODE),
+    CURLOPT_TIMEOUT => 45,
+]);
+$body = curl_exec($ch);
+if ($body === false) {
+    throw new RuntimeException('请求失败: ' . curl_error($ch));
+}
+curl_close($ch);
+$json = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+if (!empty($json['ok'])) {
+    echo $json['data']['platformName'], ' | ', $json['data']['title'], PHP_EOL;
+    echo $json['data']['videoUrl'] ?? '', PHP_EOL;
+} else {
+    fwrite(STDERR, '解析失败: ' . $json['message'] . PHP_EOL);
+}`,
+    };
+  },
+};

@@ -1,0 +1,8 @@
+{
+  "name": "kakake-plugin-parseflow",
+  "displayName": "ParseFlow 视频解析",
+  "author": "ParseFlow",
+  "version": "1.0.0",
+  "entry": "index.mjs",
+  "description": "指令：解析 <链接或含链接文本> / 视频解析 <链接>；通过 API Key 调用本地 ParseFlow 平台"
+}

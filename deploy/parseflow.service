@@ -1,0 +1,26 @@
+[Unit]
+Description=ParseFlow API Platform (多平台媒体解析开放平台)
+Documentation=https://github.com/3671656786/parseflow-api
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=parseflow
+Group=parseflow
+WorkingDirectory=/opt/parseflow-api
+EnvironmentFile=-/opt/parseflow-api/.env
+ExecStart=/usr/bin/node /opt/parseflow-api/src/main.mjs
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/parseflow-api/data
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=parseflow
+
+[Install]
+WantedBy=multi-user.target

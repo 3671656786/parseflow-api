@@ -1,0 +1,47 @@
+<?php
+/**
+ * PHP 8.0+ 示例（已在 PHP 8.3.38 验证）
+ * 用法：API_KEY=apk_xxx php examples/php/parse.php "https://www.bilibili.com/video/BV..."
+ */
+declare(strict_types=1);
+
+$baseUrl = getenv('API_BASE_URL') ?: 'http://127.0.0.1:8790';
+$apiKey = getenv('API_KEY') ?: 'YOUR_API_KEY';
+$text = $argv[1] ?? '粘贴分享链接或含链接文本';
+
+$ch = curl_init($baseUrl . '/api/v1/media/parse');
+curl_setopt_array($ch, [
+    CURLOPT_POST => true,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => [
+        'Content-Type: application/json; charset=utf-8',
+        'Authorization: Bearer ' . $apiKey,
+    ],
+    CURLOPT_POSTFIELDS => json_encode(['text' => $text], JSON_UNESCAPED_UNICODE),
+    CURLOPT_TIMEOUT => 45,
+    CURLOPT_SSL_VERIFYPEER => true,
+]);
+$body = curl_exec($ch);
+$error = curl_error($ch);
+$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+curl_close($ch);
+
+if ($body === false) {
+    fwrite(STDERR, "请求失败：{$error}\n");
+    exit(1);
+}
+
+$json = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+if (empty($json['ok'])) {
+    fwrite(STDERR, sprintf("解析失败 [HTTP %d / code %d]：%s\n", $status, $json['code'] ?? -1, $json['message'] ?? '未知错误'));
+    exit(1);
+}
+
+$data = $json['data'];
+echo '平台：', $data['platformName'] ?? '未知', PHP_EOL;
+echo '标题：', $data['title'] ?? '', PHP_EOL;
+echo '作者：', $data['author'] ?? '', PHP_EOL;
+echo '封面：', $data['cover'] ?? '', PHP_EOL;
+echo '视频：', $data['videoUrl'] ?? '（无）', PHP_EOL;
+echo '图集：', count($data['images'] ?? []), ' 张', PHP_EOL;
+echo '耗时：', $json['meta']['elapsedMs'] ?? 0, ' ms', PHP_EOL;

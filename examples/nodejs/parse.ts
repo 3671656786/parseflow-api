@@ -1,0 +1,45 @@
+// TypeScript 示例（Node.js 18+）：保存为 parse.ts 后可用 tsx parse.ts 运行
+// 用法：API_KEY=apk_xxx npx tsx examples/nodejs/parse.ts "https://www.bilibili.com/video/BV..."
+interface Envelope<T> {
+  ok: boolean;
+  code: number;
+  message: string;
+  requestId: string;
+  data: T | null;
+  meta?: { api: string; version: string; elapsedMs: number };
+}
+interface MediaData {
+  source: 'builtin' | 'local-ext';
+  platform: string;
+  platformName: string;
+  type: string;
+  title: string;
+  description: string;
+  author: string;
+  cover: string;
+  videoUrl: string | null;
+  images: string[];
+  audioUrl: string;
+}
+
+const baseUrl = process.env.API_BASE_URL ?? 'http://127.0.0.1:8790';
+const apiKey = process.env.API_KEY ?? 'YOUR_API_KEY';
+const text = process.argv[2] ?? '粘贴分享链接或含链接文本';
+
+async function parse(text: string): Promise<MediaData> {
+  const res = await fetch(`${baseUrl}/api/v1/media/parse`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({ text }),
+  });
+  const json = (await res.json()) as Envelope<MediaData>;
+  if (!json.ok || !json.data) throw new Error(`[${json.code}] ${json.message}`);
+  return json.data;
+}
+
+parse(text).then((d) => {
+  console.log(d.platformName, '|', d.title, '|', d.videoUrl ?? d.cover);
+}).catch((e: unknown) => {
+  console.error('解析失败:', e instanceof Error ? e.message : e);
+  process.exitCode = 1;
+});

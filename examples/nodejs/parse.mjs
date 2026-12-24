@@ -1,0 +1,32 @@
+// Node.js 18+ 示例：零依赖，直接运行
+// 用法：API_KEY=apk_xxx node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
+const baseUrl = process.env.API_BASE_URL || 'http://127.0.0.1:8790';
+const apiKey = process.env.API_KEY || 'YOUR_API_KEY';
+const text = process.argv[2] || '7.22 复制打开抖音，看看【示例作品】https://v.douyin.com/xxxxx/';
+
+async function main() {
+  const res = await fetch(`${baseUrl}/api/v1/media/parse`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({ text }),
+  });
+  const json = await res.json();
+  if (!json.ok) {
+    console.error(`解析失败 [${json.code}] ${json.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  const d = json.data;
+  console.log('平台：', d.platformName, `(source=${d.source})`);
+  console.log('标题：', d.title);
+  console.log('作者：', d.author);
+  console.log('封面：', d.cover);
+  console.log('视频：', d.videoUrl || '（无）');
+  console.log('图集：', d.images?.length || 0, '张');
+  console.log('耗时：', json.meta?.elapsedMs, 'ms');
+}
+
+main().catch((e) => { console.error(e); process.exitCode = 1; });

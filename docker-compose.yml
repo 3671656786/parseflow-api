@@ -1,0 +1,15 @@
+services:
+  parseflow:
+    build: .
+    container_name: parseflow
+    restart: unless-stopped
+    ports:
+      - "8790:8790"
+    environment:
+      API_PLATFORM_HOST: 0.0.0.0
+      API_PLATFORM_PORT: 8790
+      API_PLATFORM_ADMIN_PASSWORD: ${API_PLATFORM_ADMIN_PASSWORD:-}
+      API_PLATFORM_RATE_LIMIT: ${API_PLATFORM_RATE_LIMIT:-60}
+      API_PLATFORM_TRUSTED_PROXIES: ${API_PLATFORM_TRUSTED_PROXIES:-}
+    volumes:
+      - ./data:/app/data

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#e6f7f5" />
+  <title>ParseFlow · 析流 API 平台</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-bg" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#/home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none"><path d="M8 6h16M8 16h12M8 26h16" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="23" cy="16" r="3" fill="currentColor"/></svg>
+        </span>
+        <span class="brand-text"><strong>ParseFlow</strong><small>析流 · 开放 API 平台</small></span>
+      </a>
+      <nav class="nav" id="mainNav" aria-label="主导航"></nav>
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn" id="themeToggle" title="切换明暗主题" aria-label="切换明暗主题">◐</button>
+        <div id="authArea"></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="app"><div class="loading">正在加载平台…</div></main>
+
+  <footer class="footer">
+    <span>ParseFlow · 独立可扩展 API 运营平台</span>
+    <span>内置 8 平台解析引擎 · 兼容 ucmao/media-parser 50 平台</span>
+  </footer>
+
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-head">
+        <h3 id="modalTitle">登录 / 注册</h3>
+        <button type="button" class="icon-btn" id="modalClose" aria-label="关闭">✕</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

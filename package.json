@@ -1,0 +1,16 @@
+{
+  "name": "api-platform",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "独立可扩展 API 平台 · 内置多平台视频解析引擎，支持 Python / Node.js / PHP 调用",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/main.mjs",
+    "dev": "node --watch src/main.mjs",
+    "build:engine": "node vendor/build-engine.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
