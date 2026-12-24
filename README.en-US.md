@@ -1,0 +1,231 @@
+# ParseFlow
+
+[![Version](https://img.shields.io/badge/version-1.0.0-2dd4bf?style=flat-square)](https://github.com/3671656786/parseflow-api)
+[![License](https://img.shields.io/github/license/3671656786/parseflow-api?color=2dd4bf)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-brightgreen?style=flat-square)](https://nodejs.org/)
+
+A self-hosted, extensible SaaS API platform for multi-platform media parsing. Built on Node.js native ESM with **zero runtime third-party dependencies**, one-click setup for Windows / Ubuntu 22.04, and **100% local parsing — no upstream services**. [简体中文](README.md) | English
+
+## Features
+
+- 🔗 **Multi-platform parsing**: 8 built-in platforms (Bilibili / Douyin / Toutiao / Xiaohongshu / Kuaishou / TikTok / X / Telegram) + 45 local extended platforms (TS/JS implementations referencing the MIT rules of `ucmao/media-parser`)
+- 🧩 **Share-text input**: pass an entire share message containing a URL; the link is extracted automatically
+- 🛡️ **Complete SaaS ops**: landing demo page, user center, admin console, registration/login, API keys, credit billing, 3-tier QPS rate limiting, call logs
+- 📚 **Built-in API docs**: full reference, runnable Node.js / TypeScript / PHP / cURL examples, live playground
+- 🤖 **kakake plugin adapter**: `integrations/kakake-plugin/kakake-plugin-parseflow` drops straight into kakake's `plugins/`
+- ⬆️ **One-click scripts**: `install.*` and `onekey.*` for Windows and Linux; Linux system command `apikzt`
+- 🌏 **Cross-platform & reverse proxy**: Ubuntu 22.04 systemd / Docker Compose; trusted Nginx real-IP detection
+
+## Architecture
+
+```
+                    ┌──────────────────────────────────┐
+                    │  Nginx (80/443)  optional        │
+                    │  TLS + reverse proxy + real IP   │
+                    └──────────────┬───────────────────┘
+                                   │ :8790
+              ┌────────────────────▼─────────────────────┐
+              │   Single Node.js process (src/main.mjs)  │
+              │  Demo / API Docs / User / Admin Console  │
+              │  /api/v1/* + auth / limits / credits     │
+              └──────────────┬───────────────────────────┘
+                             │
+        ┌────────────────────┴────────────────────┐
+        │ 8 built-in engines │ 45 local extensions│
+        └────────────────────┴────────────────────┘
+                             │
+                      data/db.json (atomic)
+```
+
+**Why fully local?** No third-party parsing service means no upstream outages, quotas, or data leakage. Only Node.js 20+ is required — no Python, no browser, no external database.
+
+## Project Layout
+
+| Path | Description |
+|---|---|
+| `src/main.mjs` | Zero-dependency HTTP entry |
+| `src/engines/media-engine.mjs` | Bundled 8-platform parser engine |
+| `src/engines/local-platforms.mjs` | 45 local TS/JS platform parsers |
+| `src/registry/` | Declarative API registry & platform domain catalog |
+| `src/server/` | Open API / auth / user center / admin console |
+| `web/` | Demo page / API docs / user center / admin console |
+| `integrations/kakake-plugin/` | kakake plugin adapter (ESM JS) |
+| `examples/` | Node.js / TypeScript / PHP examples |
+| `scripts/` | `control.js`, `menu.js`, `register-cli.sh` |
+| `install.bat` / `install.sh` | One-click installer (deps + start) |
+| `onekey.bat` / `onekey.sh` | Interactive ops menu |
+| `deploy/` | `parseflow.service`, `nginx-parseflow.conf` |
+| `scripts/install-ubuntu22.sh` | Ubuntu 22.04 systemd installer |
+
+---
+
+## Quick Start
+
+### Requirements
+
+- **Node.js ≥ 20** (22 LTS recommended; no runtime npm packages required)
+- Windows 10/11 or Ubuntu 22.04 LTS (other Linux / macOS also supported)
+- Optional: Nginx (reverse proxy + HTTPS)
+
+### One-Click Install (Recommended)
+
+**Linux / Ubuntu 22.04** — clones, checks/installs dependencies, creates `.env`, registers `apikzt`, and starts:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/3671656786/parseflow-api/main/install.sh | sudo bash
+# Custom directory:
+curl -fsSL https://raw.githubusercontent.com/3671656786/parseflow-api/main/install.sh | sudo bash -s -- /opt/parseflow-api
+# Private repo: GITHUB_TOKEN=ghp_xxx bash -c 'curl -fsSL .../install.sh | bash'
+```
+
+**Windows** — download and double-click `install.bat`, or:
+
+```powershell
+Invoke-WebRequest -Uri https://raw.githubusercontent.com/3671656786/parseflow-api/main/install.bat -OutFile install.bat
+.\install.bat
+```
+
+Both scripts preserve existing `data/` and `.env` on update.
+
+### Manual Run (Windows / Linux)
+
+```bash
+npm install --omit=dev       # zero runtime deps, can be skipped
+cp .env.example .env         # optional: port & initial admin password
+node src/main.mjs
+# Console: http://127.0.0.1:8790
+# API:     http://127.0.0.1:8790/api/v1/media/parse
+```
+
+On Windows run `onekey.bat`; on Linux run `apikzt` for the colored ops menu.
+
+### Ops Menu & System Command
+
+| Action | Windows | Linux (after registration) |
+|---|---|---|
+| Ops menu | `onekey.bat` | `apikzt` |
+| Start / Stop / Restart | `onekey.bat` → 1/2/3 | `apikzt start\|stop\|restart` |
+| Status / Logs | `onekey.bat` → 4/9 | `apikzt status` / `apikzt logs` |
+| Backup / Restore / Update | `onekey.bat` → 6/7/8 | `apikzt backup\|restore\|update` |
+
+Register the Linux command manually:
+
+```bash
+sudo bash scripts/register-cli.sh /opt/parseflow-api
+```
+
+---
+
+## Open API
+
+### `POST /api/v1/media/parse` (also `GET`)
+
+Auth: `Authorization: Bearer <API_KEY>`, `X-API-Key: <API_KEY>`, or `?key=<API_KEY>`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `text` | string | **URL or share text containing a URL** |
+| `url` / `link` | string | Alias of `text` |
+
+```bash
+curl -X POST http://127.0.0.1:8790/api/v1/media/parse \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer apk_YOUR_KEY' \
+  -d '{"text":"Check out this video https://www.bilibili.com/video/BV1xx411c7mD"}'
+```
+
+Success response:
+
+```json
+{
+  "ok": true, "code": 0, "message": "ok", "requestId": "uuid",
+  "data": {
+    "source": "builtin", "platform": "blbl", "platformName": "Bilibili",
+    "type": "video", "title": "Example title", "author": "Creator",
+    "cover": "https://...", "videoUrl": "https://...",
+    "videoList": ["https://..."], "images": [],
+    "stats": { "views": 12345, "likes": 678 }
+  },
+  "meta": { "api": "media.parse", "version": "1.0", "elapsedMs": 312 }
+}
+```
+
+Error codes: `40001–40003` bad request · `40101` invalid key · `40301–40304` disabled / insufficient credits / IP blocked · `42201–42203` parse failure · `42901–42903` rate limits · `50300` API disabled.
+
+## Client Examples
+
+- Node.js: `examples/nodejs/parse.mjs`
+- TypeScript: `examples/nodejs/parse.ts`
+- PHP: `examples/php/parse.php` (verified on PHP 8.3.38)
+
+```bash
+API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
+API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 php examples/php/parse.php "https://www.bilibili.com/video/BV..."
+```
+
+## kakake Plugin Adapter
+
+Copy `integrations/kakake-plugin/kakake-plugin-parseflow` into kakake's `plugins/` and create `data/kakake-plugin-parseflow/config.json`:
+
+```json
+{ "baseUrl": "http://127.0.0.1:8790", "apiKey": "apk_YOUR_KEY" }
+```
+
+Send `解析 <link or share text>` in chat; other plugins can reuse `ctx.getPluginExports('kakake-plugin-parseflow').parse(text)`.
+
+## Ubuntu 22.04 & Nginx
+
+systemd one-click install (preserves `data/` and `.env`):
+
+```bash
+git clone git@github.com:3671656786/parseflow-api.git
+cd parseflow-api
+sudo bash scripts/install-ubuntu22.sh
+```
+
+Docker Compose:
+
+```bash
+API_PLATFORM_ADMIN_PASSWORD='your-password' docker compose up -d --build
+```
+
+See `deploy/nginx-parseflow.conf` and set trusted proxies:
+
+```env
+API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
+```
+
+`X-Real-IP` / `X-Forwarded-For` are honored only when the TCP peer matches the trusted list, preventing spoofed IPs from bypassing limits or blacklists. On Linux the parser engine defaults to direct connections; set `HTTP_PROXY` / `HTTPS_PROXY` / `X_PROXY_URL` if needed.
+
+## Environment Variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `API_PLATFORM_HOST` | `0.0.0.0` | Listen address |
+| `API_PLATFORM_PORT` | `8790` | Listen port |
+| `API_PLATFORM_ADMIN_PASSWORD` | generated | Initial `admin` password |
+| `API_PLATFORM_RATE_LIMIT` | `60` | Default per-key QPS (per minute) |
+| `API_PLATFORM_CORS_ORIGINS` | `*` | Allowed CORS origins |
+| `API_PLATFORM_TRUSTED_PROXIES` | empty | Trusted Nginx proxy IPs / CIDRs |
+| `API_PLATFORM_PUBLIC_URL` | request Host | Public base URL shown in docs |
+| `API_PLATFORM_DATA_DIR` | `./data` | Data directory |
+
+## Adding a New API
+
+Create a definition file in `src/registry/` (with `id / path / methods / params / handler / examples`) and add it to `APIS` in `src/registry/index.mjs`. Docs, auth, rate limiting, logs, and examples are generated automatically.
+
+## Tests
+
+```bash
+npm test
+```
+
+## Security Notes
+
+1. `.env`, `data/db.json`, and `data/secret.json` contain credentials and are excluded by `.gitignore`.
+2. Online updates (`apikzt update` / `onekey.bat → 8`) back up `data/` and `.env` first, then only replace code.
+3. For public deployment use HTTPS, configure trusted Nginx proxies, and rotate admin passwords and API keys regularly.
+
+## License & Disclaimer
+
+MIT License. The parsing engine references/ports open-source implementations from [ucmao/media-parser](https://github.com/ucmao/media-parser) (MIT) and [kakake](https://github.com/tc-404/kakake) (MIT). Intended for technical research and lawful integration of public UGC content; comply with each platform's terms and applicable laws.
