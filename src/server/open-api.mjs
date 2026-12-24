@@ -2,6 +2,7 @@
 import { config } from '../config.mjs';
 import { extractBearer } from '../auth.mjs';
 import { findKeyBySecret, getUserById, touchKey, appendLog, chargeCredits, getSettings } from '../store.mjs';
+import { ledger } from '../billing.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
 import { corsHeaders, sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp } from '../http.mjs';
 import { getApiByPath } from '../registry/index.mjs';
@@ -36,11 +37,12 @@ export async function handleOpenApi(req, res, url) {
       keyId: finish._keyId || '',
       keyName: finish._keyName || '',
       status,
-      ok: Boolean(body.ok),
+      ok: status >= 200 && status < 300,
       code: body.code ?? 0,
       message: body.message || '',
       elapsedMs: Date.now() - started,
       creditsCost: finish._creditsCost || 0,
+      platform: finish._platform || '',
       ip,
     });
   };
@@ -73,12 +75,19 @@ export async function handleOpenApi(req, res, url) {
   finish._keyId = key.id;
   finish._keyName = key.name;
   if (!key.enabled) {
-    return finish(403, errEnvelope({ code: 40303, message: 'API Key 已禁用', rid }));
+    return finish(403, errEnvelope({ code: 40301, message: 'API Key 已禁用', rid }));
+  }
+  if (key.expiresAt && key.expiresAt <= Date.now()) {
+    return finish(403, errEnvelope({ code: 40301, message: 'API Key 已过期', rid }));
+  }
+  if (key.ipWhitelist?.length && !key.ipWhitelist.includes(ip)) {
+    return finish(403, errEnvelope({ code: 40304, message: '来源 IP 不在该密钥白名单内', rid }));
   }
 
   // 2) 三级限流：全局 QPS → 用户 QPS → Key QPS
   const globalLimit = takeRateToken('global', settings.globalQps);
-  const userLimit = takeRateToken(`user:${user.id}`, user.qps || settings.defaultQps);
+  const userQps = user.role === 'admin' && !user.qps ? 0 : (user.qps || settings.defaultQps);
+  const userLimit = takeRateToken(`user:${user.id}`, userQps);
   const keyLimit = takeRateToken(`key:${key.id}`, key.rateLimit || user.defaultKeyRateLimit || config.defaultRateLimit);
   const rateHeaders = {
     'X-RateLimit-Limit': String(keyLimit.limit),
@@ -93,11 +102,19 @@ export async function handleOpenApi(req, res, url) {
   if (!keyLimit.allowed) {
     return finish(429, errEnvelope({ code: 42901, message: `密钥请求过于频繁：每分钟最多 ${keyLimit.limit} 次`, rid }), rateHeaders);
   }
+  // 单 Key 单日额度
+  if (key.dailyLimit > 0) {
+    const dayKey = `daily:${key.id}:${new Date().toISOString().slice(0, 10)}`;
+    const dayLimit = takeRateToken(dayKey, key.dailyLimit);
+    if (!dayLimit.allowed) {
+      return finish(429, errEnvelope({ code: 42904, message: `密钥单日额度已用尽（${key.dailyLimit} 次/天）`, rid }), rateHeaders);
+    }
+  }
 
   // 3) 积分预检（管理员账号不计积分）
   const cost = user.role === 'admin' ? 0 : Math.max(0, Number(settings.creditCostPerCall) || 0);
   if (cost > 0 && settings.strictCredits && user.credits < cost) {
-    return finish(403, errEnvelope({ code: 40304, message: '积分不足，请联系管理员充值', rid, data: { credits: user.credits, cost } }), rateHeaders);
+    return finish(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: user.credits, cost } }), rateHeaders);
   }
 
   // 4) 注册表路由
@@ -127,17 +144,20 @@ export async function handleOpenApi(req, res, url) {
 
   // 6) 执行 & 成功后扣积分
   try {
-    const result = await api.handler({ params, req, key, user });
+    const result = await api.handler({ params, req, key, user, method });
     const status = result.status || 200;
     const elapsedMs = Date.now() - started;
-    if (status === 200 && cost > 0) {
+    const success = status >= 200 && status < 300;
+    if (success && cost > 0) {
       const charge = chargeCredits(user.id, cost);
       if (!charge.ok) {
-        return finish(403, errEnvelope({ code: 40304, message: '积分不足，请联系管理员充值', rid }), rateHeaders);
+        return finish(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid }), rateHeaders);
       }
+      ledger(user.id, -cost, `API 调用：${api.id}`, key.name);
       finish._creditsCost = cost;
     }
-    const body = status === 200
+    finish._platform = result.data?.platform || '';
+    const body = success
       ? okEnvelope({ data: result.data, api: api.id, version: api.version, elapsedMs, rateLimit: keyLimit, rid, message: result.message })
       : errEnvelope({ code: result.code || 42200, message: result.message || '处理失败', rid, data: result.data ?? null, meta: { api: api.id, elapsedMs, rateLimit: keyLimit } });
     touchKey(key.id);

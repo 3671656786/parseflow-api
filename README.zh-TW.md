@@ -1,0 +1,239 @@
+# ParseFlow · 析流
+
+[![版本](https://img.shields.io/badge/version-1.0.0-2dd4bf?style=flat-square)](https://github.com/3671656786/parseflow-api)
+[![License](https://img.shields.io/github/license/3671656786/parseflow-api?color=2dd4bf)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-brightgreen?style=flat-square)](https://nodejs.org/)
+
+獨立、可自架設的多平台媒體解析 SaaS API 平台。基於 Node.js 原生 ESM，**執行期零第三方依賴**，支援 Windows / Ubuntu 22.04 一鍵部署，**全程本機解析、不依賴任何上游服務**。[简体中文](README.md) | 繁體中文 | [English](README.en-US.md)
+
+## 特性
+
+- 🔗 **多平台解析**：內建 8 平台（嗶哩嗶哩 / 抖音 / 今日頭條 / 小紅書 / 快手 / TikTok / X / Telegram）＋ 本地擴充 45 平台（參考 `ucmao/media-parser` MIT 規則以 TS/JS 實作）
+- 🧩 **支援含連結文字**：`text` 參數可直接傳入整段中文分享文案，自動擷取連結
+- 🛡️ **完整營運 SaaS**：前台體驗頁、使用者中心、管理後台、註冊登入、API Key、積分扣費、三級 QPS 限流、呼叫日誌
+- 📚 **API 文件與範例**：網站內建完整文件與線上除錯，附 Node.js / TypeScript / PHP / cURL 可執行範例
+- 🤖 **咔咔珂外掛適配**：`integrations/kakake-plugin/kakake-plugin-parseflow` 可直接放入 kakake 的 `plugins/`
+- ⬆️ **一鍵腳本**：Windows / Linux 雙端 `install.*` 與 `onekey.*`，Linux 註冊系統指令 `apikzt`
+- 🌏 **跨系統與反向代理**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真實 IP 辨識（防偽造）
+- 🌐 **多語言介面**：網站一鍵切換簡體中文 / 繁體中文 / English，所有介面同步適配
+
+## 架構
+
+```
+                    ┌──────────────────────────────────┐
+                    │  Nginx (80/443)  選用            │
+                    │  TLS 終止 + 反代 + 傳 X-Real-IP  │
+                    └──────────────┬───────────────────┘
+                                   │ :8790
+              ┌────────────────────▼─────────────────────┐
+              │   單一 Node.js 行程 (src/main.mjs)        │
+              │  前台體驗 / API 文件 / 使用者 / 管理後台   │
+              │  /api/v1/* 開放介面 + 鑑權/限流/積分/日誌 │
+              └──────────────┬───────────────────────────┘
+                             │
+        ┌────────────────────┴────────────────────┐
+        │ 內建 8 平台引擎   │  本地擴充 45 平台    │
+        └────────────────────┴────────────────────┘
+                             │
+                      data/db.json (原子寫)
+```
+
+**為什麼全本地？** 解析鏈路不呼叫任何第三方解析服務，避免上游失效、配額與隱私外洩；伺服器只需 Node.js 20+，無 Python、無瀏覽器、無外部資料庫。
+
+## 目錄結構
+
+| 路徑 | 說明 |
+|---|---|
+| `src/main.mjs` | HTTP 入口，零第三方依賴 |
+| `src/engines/media-engine.mjs` | 內建 8 平台解析引擎（esbuild 打包） |
+| `src/engines/local-platforms.mjs` | 本地擴充 45 平台 TS/JS 解析器 |
+| `src/registry/` | 宣告式 API 註冊表與平台網域目錄 |
+| `src/server/` | 開放介面 / 認證 / 使用者中心 / 管理後台 |
+| `web/` | 前台體驗頁 / API 文件 / 使用者中心 / 管理後台 / `i18n.js` |
+| `integrations/kakake-plugin/` | 咔咔珂外掛適配（ESM JS） |
+| `examples/` | Node.js / TypeScript / PHP 範例 |
+| `scripts/` | `control.js`（控制中心）、`menu.js`、`register-cli.sh` |
+| `install.bat` / `install.sh` | Windows / Linux 一鍵安裝（自動下載依賴 + 啟動） |
+| `onekey.bat` / `onekey.sh` | Windows / Linux 一鍵運維選單 |
+| `deploy/` | `parseflow.service`、`nginx-parseflow.conf` |
+| `scripts/install-ubuntu22.sh` | Ubuntu 22.04 systemd 一鍵安裝 |
+
+---
+
+## 快速開始
+
+### 環境要求
+
+- **Node.js ≥ 20**（建議 22 LTS；無需安裝執行期依賴）
+- Windows 10/11 或 Ubuntu 22.04 LTS（亦支援其它 Linux / macOS）
+- 選用：Nginx（反向代理 + HTTPS）
+
+### 一鍵安裝（建議，自動下載依賴 + 啟動）
+
+**Linux / Ubuntu 22.04**（一行指令完成複製 + 檢查依賴 + 產生 `.env` + 註冊 `apikzt` + 啟動）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/3671656786/parseflow-api/main/install.sh | sudo bash
+# 指定目錄:
+curl -fsSL https://raw.githubusercontent.com/3671656786/parseflow-api/main/install.sh | sudo bash -s -- /opt/parseflow-api
+```
+
+**Windows**：下載 `install.bat` 雙擊執行，或：
+
+```powershell
+Invoke-WebRequest -Uri https://raw.githubusercontent.com/3671656786/parseflow-api/main/install.bat -OutFile install.bat
+.\install.bat
+```
+
+兩個腳本都會自動檢查/安裝 Node.js 與依賴、複製或更新程式碼、產生 `.env`（含隨機初始管理員密碼），且**保留既有 `data/` 與 `.env`**。
+
+### 手動執行（Windows / Linux 通用）
+
+```bash
+npm install --omit=dev       # 執行期零第三方依賴，可略過
+cp .env.example .env         # 選用：設定埠與初始管理員密碼
+node src/main.mjs
+# 控制台: http://127.0.0.1:8790
+# 介面:   http://127.0.0.1:8790/api/v1/media/parse
+```
+
+Windows 可雙擊 `onekey.bat`，Linux 可執行 `apikzt` 開啟彩色運維選單。
+
+### 運維選單與系統指令
+
+| 操作 | Windows | Linux（註冊後） |
+|---|---|---|
+| 開啟運維選單 | `onekey.bat` | `apikzt` |
+| 啟動 / 停止 / 重啟 | `onekey.bat` → 1/2/3 | `apikzt start\|stop\|restart` |
+| 狀態 / 日誌 | `onekey.bat` → 4/9 | `apikzt status` / `apikzt logs` |
+| 備份 / 還原 / 更新 | `onekey.bat` → 6/7/8 | `apikzt backup\|restore\|update` |
+
+手動註冊 Linux 系統指令：
+
+```bash
+sudo bash scripts/register-cli.sh /opt/parseflow-api
+```
+
+---
+
+## 開放介面
+
+### `POST /api/v1/media/parse`（亦支援 `GET`）
+
+鑑權：`Authorization: Bearer <API_KEY>` 或 `X-API-Key: <API_KEY>` 或 `?key=<API_KEY>`。
+
+| 參數 | 類型 | 說明 |
+| --- | --- | --- |
+| `text` | string | **連結或含連結文字**，支援整段中文分享文案 |
+| `url` / `link` | string | `text` 的別名，方便直接傳 URL |
+
+```bash
+curl -X POST http://127.0.0.1:8790/api/v1/media/parse \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer apk_你的金鑰' \
+  -d '{"text":"7.22 複製開啟抖音，看看【範例作品】https://v.douyin.com/xxxxx/"}'
+```
+
+**統一以 HTTP 狀態碼判斷成敗，回應不含 `ok` 欄位**（完整碼表：`GET /status-codes.json`）：200 成功 · 202 批次受理 · 400 參數錯誤 · 401 金鑰無效 · 403 停用/積分不足/權限不足 · 404 不存在 · 405 方法不允許 · 422 解析失敗 · 429 三級限流 · 500 內部錯誤 · 503 服務不可用。
+
+成功回應：
+
+```json
+{
+  "code": 0, "message": "ok", "requestId": "uuid",
+  "data": {
+    "source": "builtin", "platform": "blbl", "platformName": "嗶哩嗶哩",
+    "type": "video", "title": "範例影片標題", "author": "UP主名稱",
+    "cover": "https://...", "videoUrl": "https://...",
+    "videoList": ["https://..."], "images": [],
+    "stats": { "views": 12345, "likes": 678 }
+  },
+  "meta": { "api": "media.parse", "version": "1.0", "elapsedMs": 312 }
+}
+```
+
+錯誤碼：`40001–40003` 參數錯誤 · `40101` 金鑰無效 · `40301–40304` 停用/積分不足/IP 封鎖 · `42201–42203` 解析失敗 · `42901–42903` 三級限流 · `50300` 總開關關閉。
+
+## 多語言呼叫範例
+
+- Node.js：`examples/nodejs/parse.mjs`
+- TypeScript：`examples/nodejs/parse.ts`
+- PHP：`examples/php/parse.php`（PHP 8.3.38 實測通過）
+
+```bash
+API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
+API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 php examples/php/parse.php "https://www.bilibili.com/video/BV..."
+```
+
+## 咔咔珂（kakake）外掛適配
+
+將 `integrations/kakake-plugin/kakake-plugin-parseflow` 整個目錄放入 kakake 的 `plugins/`，並建立 `data/kakake-plugin-parseflow/config.json`：
+
+```json
+{ "baseUrl": "http://127.0.0.1:8790", "apiKey": "apk_你的金鑰" }
+```
+
+群聊/私聊傳送 `解析 <連結或含連結文字>` 即可；其它外掛可透過 `ctx.getPluginExports('kakake-plugin-parseflow').parse(text)` 複用。
+
+## Ubuntu 22.04 與 Nginx 反向代理
+
+systemd 一鍵安裝（保留 `data/` 與 `.env`）：
+
+```bash
+git clone git@github.com:3671656786/parseflow-api.git
+cd parseflow-api
+sudo bash scripts/install-ubuntu22.sh
+```
+
+Docker Compose：
+
+```bash
+API_PLATFORM_ADMIN_PASSWORD='你的初始密碼' docker compose up -d --build
+```
+
+Nginx 反向代理參考 `deploy/nginx-parseflow.conf`，並設定可信代理來源：
+
+```env
+API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
+```
+
+僅當 TCP 對端命中可信清單時才採信 `X-Real-IP` / `X-Forwarded-For`，真實 IP 寫入呼叫日誌並用於限流與黑名單；Linux 解析引擎預設直連，需代理時設定 `HTTP_PROXY` / `HTTPS_PROXY` / `X_PROXY_URL`。
+
+## 環境變數
+
+| 變數 | 預設值 | 說明 |
+| --- | --- | --- |
+| `API_PLATFORM_HOST` | `0.0.0.0` | 監聽位址 |
+| `API_PLATFORM_PORT` | `8790` | 監聽埠 |
+| `API_PLATFORM_ADMIN_PASSWORD` | 自動產生 | 首次初始化 `admin` 密碼 |
+| `API_PLATFORM_RATE_LIMIT` | `60` | 單 Key 預設 QPS（次/分） |
+| `API_PLATFORM_CORS_ORIGINS` | `*` | 跨域來源，逗號分隔 |
+| `API_PLATFORM_TRUSTED_PROXIES` | 空 | 可信 Nginx 代理 IP/CIDR |
+| `API_PLATFORM_PUBLIC_URL` | 依請求 Host | 文件顯示的對外位址 |
+| `API_PLATFORM_DATA_DIR` | `./data` | 資料目錄 |
+
+## 擴充新 API
+
+在 `src/registry/` 新增定義檔（含 `id / path / methods / params / handler / examples`），並加入 `src/registry/index.mjs` 的 `APIS` 陣列即可。控制台清單、文件、範例、鑑權、限流與日誌全部自動生效。
+
+## 站內教程與安全設定
+
+- 網站「使用教程」頁內建 8 篇簡體/繁體教程與英文教程，倉庫對應 `使用教程/` 目錄。
+- 註冊需郵箱驗證碼：複製 `.env.example` 為 `.env` 並填寫 `SMTP_*`（QQ 郵箱用授權碼）；`.env` 已加入 `.gitignore`，絕不上傳隱私資訊。
+- 埠在 `.env` 的 `API_PLATFORM_PORT` 修改，預設 8790；無 `.env` 時使用預設埠，**網站與 API 始終共用同一埠**。
+
+## 測試
+
+```bash
+npm test
+```
+
+## 安全須知
+
+1. `.env`、`data/db.json`、`data/secret.json` 含憑據，已在 `.gitignore` 排除，絕不入庫。
+2. 線上更新（`apikzt update` / `onekey.bat → 8`）只覆寫程式碼，先自動備份 `data/` 與 `.env`。
+3. 公開網路部署請設定 HTTPS、Nginx 可信代理與防火牆，並定期更換管理員密碼與 API Key。
+
+## 授權與聲明
+
+MIT License。解析引擎參考/移植 [ucmao/media-parser](https://github.com/ucmao/media-parser)（MIT）與 [kakake](https://github.com/tc-404/kakake)（MIT）的開源實作；僅用於公開 UGC 內容的技術研究與合法整合，請遵守各平台服務條款與相關法規。

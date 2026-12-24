@@ -47,7 +47,8 @@ const trustedProxies = (Array.isArray(proxyRaw) ? proxyRaw : String(proxyRaw).sp
 
 export const config = {
   host: process.env.API_PLATFORM_HOST || FILE_CONFIG.host || '0.0.0.0',
-  port: intEnv('API_PLATFORM_PORT', FILE_CONFIG.port || 8790),
+  // 端口以 .env / 环境变量为准；无 .env 时固定默认 8790（网站与 API 共用同一端口）
+  port: intEnv('API_PLATFORM_PORT', 8790),
   adminPassword: (process.env.API_PLATFORM_ADMIN_PASSWORD || '').trim() || FILE_CONFIG.adminPassword || '',
   defaultRateLimit: intEnv('API_PLATFORM_RATE_LIMIT', FILE_CONFIG.defaultRateLimit || 60),
   corsOrigins,

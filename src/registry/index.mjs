@@ -4,8 +4,10 @@
  * 控制台列表、文档、在线调试、示例与限流日志自动生效。
  */
 import { mediaParseApi } from './media-parse.mjs';
+import { mediaBatchApi } from './media-batch.mjs';
+import { mediaInspectApi } from './media-inspect.mjs';
 
-export const APIS = [mediaParseApi];
+export const APIS = [mediaParseApi, mediaBatchApi, mediaInspectApi];
 
 const BY_PATH = new Map(APIS.map((a) => [a.path, a]));
 

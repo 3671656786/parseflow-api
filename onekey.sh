@@ -5,8 +5,11 @@
 cd "$(dirname "$0")" || exit 1
 
 VERSION=$(node -p "require('./package.json').version" 2>/dev/null || echo "unknown")
-PORT=$(node -p "require('./config.json').port || 8790" 2>/dev/null || echo 8790)
-PORT="${API_PLATFORM_PORT:-$PORT}"
+PORT="${API_PLATFORM_PORT:-}"
+if [ -z "$PORT" ] && [ -f .env ]; then
+  PORT=$(sed -n 's/^[[:space:]]*API_PLATFORM_PORT[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' .env | head -1)
+fi
+PORT="${PORT:-8790}"
 
 if [ -t 1 ] && [ "${NO_COLOR:-}" = "" ]; then
   C_DIM=$'\033[2m'; C_B=$'\033[1m'; C_CYAN=$'\033[36m'; C_GREEN=$'\033[32m'

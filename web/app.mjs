@@ -1,4 +1,5 @@
-/* ParseFlow 控制台：前台体验 / 用户中心 / 管理后台（零依赖，兼容桌面与移动端） */
+/* ParseFlow 控制台：前台体验 / API 文档 / 用户中心 / 管理后台（零依赖，兼容桌面与移动端） */
+import { getLang, setLang, applyI18n, translateText } from './i18n.js';
 const $ = (sel, root = document) => root.querySelector(sel);
 const app = $('#app');
 const navEl = $('#mainNav');
@@ -21,6 +22,8 @@ const state = {
   parseResult: null,
   parsing: false,
   selectedKey: '',
+  tutorialDocs: [],
+  tutorialIndex: 0,
 };
 
 function esc(v) {
@@ -36,7 +39,7 @@ function fmtNum(n) {
 function toast(msg, isError = false) {
   const el = document.createElement('div');
   el.className = `toast${isError ? ' error' : ''}`;
-  el.textContent = msg;
+  el.textContent = translateText(msg, getLang());
   toastStack.appendChild(el);
   setTimeout(() => el.remove(), 4200);
 }
@@ -47,8 +50,8 @@ async function api(path, options = {}) {
     ...options,
     body: options.body && typeof options.body !== 'string' ? JSON.stringify(options.body) : options.body,
   });
-  const json = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` }));
-  return { status: res.status, ...json };
+  const json = await res.json().catch(() => ({ code: res.status, message: `HTTP ${res.status}` }));
+  return { ...json, status: res.status, ok: res.status >= 200 && res.status < 300 };
 }
 function codeExamples(baseUrl, apiKey) {
   const url = `${baseUrl}/api/v1/media/parse`;
@@ -80,7 +83,7 @@ async function parse(text) {
     body: JSON.stringify({ text }),
   });
   const json = await res.json();
-  if (!json.ok) throw new Error('[' + json.code + '] ' + json.message);
+  if (res.status < 200 || res.status >= 300) throw new Error('HTTP ' + res.status + ' [' + json.code + '] ' + json.message);
   return json;
 }
 
@@ -117,7 +120,7 @@ export async function parseShareText(text: string): Promise<Envelope<MediaData>>
     body: JSON.stringify({ text }), // text 可为纯链接或含链接文本
   });
   const json = (await res.json()) as Envelope<MediaData>;
-  if (!json.ok || !json.data) throw new Error('[' + json.code + '] ' + json.message);
+  if (res.status < 200 || res.status >= 300 || !json.data) throw new Error('HTTP ' + res.status + ' [' + json.code + '] ' + json.message);
   return json;
 }
 
@@ -168,7 +171,7 @@ echo '图集：', count($data['images'] ?? []), ' 张', PHP_EOL;`,
 function   syncRoute() {
   const hash = (location.hash || '#/home').replace(/^#\/?/, '');
   const [route] = hash.split('/');
-  state.route = ['home', 'docs', 'user', 'admin'].includes(route) ? route : 'home';
+  state.route = ['home', 'docs', 'tutorials', 'user', 'admin'].includes(route) ? route : 'home';
   if (state.route === 'user' && !state.user) state.route = 'home';
   if (state.route === 'admin' && state.user?.role !== 'admin') state.route = 'home';
 }
@@ -177,10 +180,13 @@ function renderNav() {
   const items = [
     { key: 'home', label: '前台体验', href: '#/home' },
     { key: 'docs', label: 'API 文档', href: '#/docs' },
+    { key: 'tutorials', label: '使用教程', href: '#/tutorials' },
     ...(state.user ? [{ key: 'user', label: '用户中心', href: '#/user' }] : []),
     ...(state.user?.role === 'admin' ? [{ key: 'admin', label: '管理后台', href: '#/admin' }] : []),
   ];
   navEl.innerHTML = items.map((it) => `<a href="${it.href}" class="${state.route === it.key ? 'active' : ''}">${esc(it.label)}</a>`).join('');
+  const langBtn = $('#langBtn');
+  if (langBtn) langBtn.textContent = { 'zh-CN': '简', 'zh-TW': '繁', en: 'EN' }[getLang()] || '简';
   authArea.innerHTML = state.user
     ? `<span class="chip ${state.user.role === 'admin' ? 'builtin' : ''}">${esc(state.user.username)}${state.user.role === 'admin' ? ' · 管理员' : ''} · ${fmtNum(state.user.credits)} 积分</span>
        <button type="button" class="btn btn-soft btn-sm" data-action="logout">退出</button>`
@@ -308,7 +314,7 @@ async function runParse() {
     ? await api('/api/user/demo', { method: 'POST', body: payload })
     : await api('/api/auth/public', { method: 'GET' }).then(async (p) => {
         // 未登录用户提示登录（体验页与用户积分绑定）
-        return { ok: false, code: 40101, message: '请先登录后再使用在线解析体验' };
+        return { status: 401, ok: false, code: 40101, message: '请先登录后再使用在线解析体验' };
       });
   state.parsing = false;
   state.parseResult = res;
@@ -570,11 +576,69 @@ function renderDocs() {
   ${content}`;
 }
 
+/* ───────────── 使用教程（从 使用教程/*.md 加载） ───────────── */
+
+function mdToHtml(md) {
+  const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
+  let html = '', inCode = false, inTable = false;
+  for (const line of lines) {
+    if (/^```/.test(line)) {
+      if (inCode) { html += '</code></pre>'; inCode = false; }
+      else { html += '<pre class="code"><code>'; inCode = true; }
+      continue;
+    }
+    if (inCode) { html += esc(line) + '\n'; continue; }
+    if (/^\|/.test(line)) {
+      if (!inTable) { html += '<table><thead><tr>'; inTable = 'head'; }
+      const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+      if (inTable === 'head') { html += cells.map((c) => `<th>${esc(c)}</th>`).join('') + '</tr></thead><tbody>'; inTable = 'body'; }
+      else if (!/^[\s|:-]+$/.test(line)) html += '<tr>' + cells.map((c) => `<td>${esc(c)}</td>`).join('') + '</tr>';
+      continue;
+    }
+    if (inTable) { html += '</tbody></table>'; inTable = false; }
+    if (/^#\s/.test(line)) html += `<h1>${esc(line.replace(/^#\s/, ''))}</h1>`;
+    else if (/^##\s/.test(line)) html += `<h2>${esc(line.replace(/^##\s/, ''))}</h2>`;
+    else if (/^###\s/.test(line)) html += `<h3>${esc(line.replace(/^###\s/, ''))}</h3>`;
+    else if (/^\s*[-*]\s/.test(line)) html += `<li>${esc(line.replace(/^\s*[-*]\s/, ''))}</li>`;
+    else if (line.trim()) html += `<p>${esc(line).replace(/`([^`]+)`/g, '<code>$1</code>')}</p>`;
+  }
+  if (inCode) html += '</code></pre>';
+  if (inTable) html += '</tbody></table>';
+  return html;
+}
+
+async function loadTutorials() {
+  const lang = getLang() === 'en' ? 'en' : 'zh';
+  const res = await api(`/api/tutorials?lang=${encodeURIComponent(lang)}`);
+  state.tutorialDocs = res.ok && Array.isArray(res.data?.items) ? res.data.items : [];
+  if (state.tutorialIndex >= state.tutorialDocs.length) state.tutorialIndex = 0;
+  renderView();
+}
+
+function renderTutorials() {
+  const docs = state.tutorialDocs;
+  if (!docs.length) {
+    app.innerHTML = `<div class="section-head"><div><h1>使用教程</h1><p>加载中…</p></div></div><div class="card">正在加载教程…</div>`;
+    if (!state._tutorialLoaded) { state._tutorialLoaded = true; void loadTutorials(); }
+    return;
+  }
+  const cur = docs[state.tutorialIndex] || docs[0];
+  app.innerHTML = `
+  <div class="section-head"><div><h1>使用教程</h1><p>从入门到部署与二次开发，完整操作指南</p></div>
+    <span class="chip builtin">${docs.length} 篇文档</span></div>
+  <div class="doc-layout">
+    <div class="card doc-nav">${docs.map((d, i) => `<button type="button" class="${i === state.tutorialIndex ? 'active' : ''}" data-action="tutorial" data-value="${i}">${esc(d.title)}</button>`).join('')}</div>
+    <div class="card doc-body">${mdToHtml(cur.content)}</div>
+  </div>`;
+}
+
 function renderView() {
-  if (state.route === 'docs') renderDocs();
+  if (state.route === 'tutorials') renderTutorials();
+  else if (state.route === 'docs') renderDocs();
   else if (state.route === 'user') renderUserCenter();
   else if (state.route === 'admin') renderAdmin();
   else renderHome();
+  applyI18n(app, getLang());
 }
 
 /* ───────────── 登录 / 注册弹窗 ───────────── */
@@ -588,8 +652,15 @@ function openAuth(mode = 'login') {
     </div>
     <div class="field"><label>用户名</label><input class="input" id="authUser" autocomplete="username" placeholder="3-32 位字母、数字、下划线" /></div>
     <div class="field"><label>密码</label><input class="input" id="authPass" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" placeholder="至少 6 位" /></div>
+    ${mode === 'register' ? `
+      <div class="field"><label>邮箱（用于接收验证码）</label><input class="input" id="authEmail" type="email" placeholder="you@example.com" /></div>
+      <div class="field"><label>邮箱验证码</label>
+        <div style="display:flex;gap:8px"><input class="input" id="authCode" placeholder="6 位验证码" /><button type="button" class="btn btn-soft btn-sm" data-action="send-email-code" style="white-space:nowrap">发送验证码</button></div>
+      </div>
+      ${state.publicSettings.smtpConfigured === false ? '<div class="warn-box" style="margin-bottom:12px">邮件服务尚未配置：请在 .env 填写 SMTP_* 后重启服务（见 .env.example 与「使用教程」）。</div>' : ''}
+    ` : '<div class="field"><label>2FA 动态验证码（若已开启）</label><input class="input" id="authTotp" placeholder="6 位动态码，未开启可留空" /></div>'}
     <div class="btn-row"><button type="button" class="btn btn-primary" style="flex:1" data-action="auth-submit" data-value="${mode}">${mode === 'login' ? '登录' : '注册并登录'}</button></div>
-    ${mode === 'register' ? `<p class="muted" style="font-size:12px;margin:10px 0 0">注册即赠送 ${fmtNum(state.publicSettings.defaultCredits ?? 100)} 积分，可立即创建 API Key。</p>` : ''}`;
+    ${mode === 'register' ? `<p class="muted" style="font-size:12px;margin:10px 0 0">注册需邮箱验证，即赠送 ${fmtNum(state.publicSettings.defaultCredits ?? 100)} 积分。</p>` : ''}`;
   backdrop.hidden = false;
 }
 function closeAuth() { backdrop.hidden = true; }
@@ -597,7 +668,10 @@ function closeAuth() { backdrop.hidden = true; }
 async function submitAuth(mode) {
   const username = $('#authUser')?.value.trim();
   const password = $('#authPass')?.value || '';
-  const res = await api(`/api/auth/${mode}`, { method: 'POST', body: { username, password } });
+  const payload = mode === 'register'
+    ? { username, password, email: $('#authEmail')?.value.trim(), code: $('#authCode')?.value.trim() }
+    : { username, password, totpCode: $('#authTotp')?.value.trim() };
+  const res = await api(`/api/auth/${mode}`, { method: 'POST', body: payload });
   if (!res.ok) return toast(res.message || '操作失败', true);
   closeAuth();
   toast(mode === 'register' ? '注册成功，欢迎使用' : '登录成功');
@@ -641,6 +715,14 @@ document.addEventListener('click', async (e) => {
   if (action === 'utab') { state.userTab = value; return renderView(); }
   if (action === 'atab') { state.adminTab = value; return renderView(); }
   if (action === 'dtab') { state.docsTab = value; return renderView(); }
+  if (action === 'tutorial') { state.tutorialIndex = Number(value) || 0; return renderView(); }
+  if (action === 'send-email-code') {
+    const email = $('#authEmail')?.value.trim();
+    if (!email) return toast('请先填写邮箱', true);
+    const r = await api('/api/auth/email/code', { method: 'POST', body: { email } });
+    toast(r.ok ? '验证码已发送，请查收邮箱' : (r.message || '发送失败'), !r.ok);
+    return;
+  }
   if (action === 'elang') { state.exampleLang = value; return renderView(); }
   if (action === 'docs-try') {
     const text = $('#tryText')?.value.trim();
@@ -651,9 +733,10 @@ document.addEventListener('click', async (e) => {
     const headers = { 'Content-Type': 'application/json' };
     if (k) headers.Authorization = `Bearer ${k}`;
     const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ text }) });
-    state.tryResult = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` }));
+    state.tryResult = await res.json().catch(() => ({ code: res.status, message: `HTTP ${res.status}` }));
+    state.tryResult.httpStatus = res.status;
     renderView();
-    if (!state.tryResult.ok) toast(state.tryResult.message || '请求失败', true);
+    if (res.status < 200 || res.status >= 300) toast(state.tryResult.message || '请求失败', true);
     return;
   }
 
@@ -738,14 +821,27 @@ $('#modalClose').addEventListener('click', closeAuth);
 backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeAuth(); });
 $('#themeToggle').addEventListener('click', () => {
   const cur = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  document.documentElement.dataset.theme = cur === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('pf_theme', document.documentElement.dataset.theme);
+  const next = cur === 'dark' ? 'light' : 'dark';
+  if (typeof window.__setTheme === 'function') window.__setTheme(next);
+  else { document.documentElement.dataset.theme = next; localStorage.setItem('pf_theme', next); }
 });
 window.addEventListener('hashchange', () => { syncRoute(); renderNav(); renderView(); });
+$('#langBtn').addEventListener('click', () => {
+  const order = ['zh-CN', 'zh-TW', 'en'];
+  const next = order[(order.indexOf(getLang()) + 1) % order.length];
+  setLang(next);
+  document.documentElement.lang = next === 'zh-TW' ? 'zh-Hant' : next === 'zh-CN' ? 'zh-Hans' : 'en';
+  // 重新渲染整页（从简体中文源生成），确保所有界面与提示同步切换
+  renderNav();
+  if (state.route === 'tutorials') { state._tutorialLoaded = false; state.tutorialDocs = []; void loadTutorials(); }
+  else { renderView(); applyI18n(document.body, next); }
+});
 
 (function initTheme() {
   const saved = localStorage.getItem('pf_theme');
   document.documentElement.dataset.theme = saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 })();
+document.documentElement.lang = getLang() === 'zh-TW' ? 'zh-Hant' : getLang() === 'zh-CN' ? 'zh-Hans' : 'en';
+applyI18n(document.body, getLang());
 
 refreshState();

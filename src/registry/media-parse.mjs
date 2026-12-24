@@ -5,6 +5,19 @@
 import { parseMedia, detectPlatform } from '../engines/media-engine.mjs';
 import { LOCAL_EXT_PLATFORMS, detectExtPlatform, parseExtPlatform } from '../engines/local-platforms.mjs';
 import { UCMao_PLATFORMS } from './ucmao-catalog.mjs';
+import { cacheGet, cacheSet, cacheKey, withPlatformSlot } from '../cache.mjs';
+import { dispatchWebhooks } from '../webhooks.mjs';
+
+const DOWNLOAD_HEADERS = {
+  blbl: { Referer: 'https://www.bilibili.com/', 'User-Agent': 'Mozilla/5.0' },
+  dy: { Referer: 'https://www.douyin.com/', 'User-Agent': 'Mozilla/5.0' },
+  xhs: { Referer: 'https://www.xiaohongshu.com/', 'User-Agent': 'Mozilla/5.0' },
+  ks: { Referer: 'https://www.kuaishou.com/', 'User-Agent': 'Mozilla/5.0' },
+  toutiao: { Referer: 'https://www.toutiao.com/', 'User-Agent': 'Mozilla/5.0' },
+  tt: { Referer: 'https://www.tiktok.com/', 'User-Agent': 'Mozilla/5.0' },
+  tg: { Referer: 'https://t.me/', 'User-Agent': 'Mozilla/5.0' },
+  x: { Referer: 'https://x.com/', 'User-Agent': 'Mozilla/5.0' },
+};
 
 const BUILTIN_NAMES = {
   blbl: '哔哩哔哩',
@@ -58,7 +71,6 @@ export const mediaParseApi = {
     { name: 'url', type: 'string', required: '与 text 二选一', description: 'text 的别名，便于直接传 URL' },
   ],
   responseExample: {
-    ok: true,
     code: 0,
     message: 'ok',
     requestId: 'b3f7...',
@@ -88,7 +100,7 @@ export const mediaParseApi = {
         source: LOCAL_EXT_PLATFORMS.some((e) => e.name === p.name && e.handler) ? '本地扩展' : '本地通用',
       })),
   ],
-  async handler({ params }) {
+  async handler({ params, key, user }) {
     const raw = params.text ?? params.url ?? params.link;
     const text = typeof raw === 'string' ? raw.trim() : '';
     if (!text) {
@@ -98,40 +110,64 @@ export const mediaParseApi = {
       return { status: 400, code: 40002, message: '链接文本过长（上限 4096 字符）' };
     }
 
-    // 1) 内置主力引擎（本地）
     const builtin = detectPlatform(text);
-    if (builtin) {
-      const r = await parseMedia(text);
-      if (r.ok) return { status: 200, code: 0, message: 'ok', data: normalizeBuiltin(r) };
-      return {
-        status: 422,
-        code: 42201,
-        message: r.message || '解析失败，请检查链接是否有效或稍后重试',
-        data: { platform: builtin, platformName: BUILTIN_NAMES[builtin] || builtin },
-      };
+    const ext = builtin ? null : detectExtPlatform(text);
+    const platform = builtin || ext || '';
+    const platformName = builtin ? (BUILTIN_NAMES[builtin] || builtin) : (ext || '');
+
+    // Key 平台白名单校验
+    if (key?.platforms?.length && !key.platforms.includes(platformName) && !key.platforms.includes(platform)) {
+      return { status: 403, code: 40304, message: `当前 API Key 不允许调用平台「${platformName || '未知'}」` };
     }
 
-    // 2) 本地扩展引擎（本地抓取，无上游）
-    const ext = detectExtPlatform(text);
-    if (ext) {
-      try {
-        const data = await parseExtPlatform(ext, text);
-        return { status: 200, code: 0, message: 'ok', data };
-      } catch (e) {
+    const done = (result) => {
+      if (user?.id) {
+        dispatchWebhooks({
+          userId: user.id,
+          event: result.status === 200 ? 'parse.success' : 'parse.failed',
+          payload: { input: text, platform: platformName, status: result.status, code: result.code, data: result.data || null },
+        });
+      }
+      return result;
+    };
+
+    // 热点缓存（成功结果，5 分钟）
+    const ck = cacheKey(text);
+    if (!params.skipCache) {
+      const hit = cacheGet(ck);
+      if (hit) return done({ status: 200, code: 0, message: 'ok', data: { ...hit, cached: true } });
+    }
+
+    // 单平台并发控制
+    return done(await withPlatformSlot(platform || 'unknown', async () => {
+      if (builtin) {
+        const r = await parseMedia(text);
+        if (r.ok) {
+          const data = { ...normalizeBuiltin(r), downloadHeaders: DOWNLOAD_HEADERS[builtin] || { 'User-Agent': 'Mozilla/5.0' }, cached: false };
+          cacheSet(ck, data);
+          return { status: 200, code: 0, message: 'ok', data };
+        }
         return {
-          status: 422,
-          code: 42203,
-          message: e.message || `${ext} 本地解析失败`,
-          data: { platform: ext, platformName: ext },
+          status: 422, code: 42201,
+          message: r.message || '解析失败，请检查链接是否有效或稍后重试',
+          data: { platform: builtin, platformName: BUILTIN_NAMES[builtin] || builtin },
         };
       }
-    }
-
-    return {
-      status: 422,
-      code: 42202,
-      message: '未能识别平台：请检查分享链接是否属于支持列表',
-    };
+      if (ext) {
+        try {
+          const data = { ...await parseExtPlatform(ext, text), downloadHeaders: DOWNLOAD_HEADERS[ext] || { 'User-Agent': 'Mozilla/5.0' }, cached: false };
+          cacheSet(ck, data);
+          return { status: 200, code: 0, message: 'ok', data };
+        } catch (e) {
+          return {
+            status: 422, code: 42203,
+            message: e.message || `${ext} 本地解析失败`,
+            data: { platform: ext, platformName: ext },
+          };
+        }
+      }
+      return { status: 422, code: 42202, message: '未能识别平台：请检查分享链接是否属于支持列表' };
+    }));
   },
   examples(baseUrl, apiKey) {
     const key = apiKey || 'YOUR_API_KEY';
@@ -147,15 +183,14 @@ const res = await fetch('${url}', {
   body: JSON.stringify({ text: '粘贴 B站 / 抖音 / 小红书 / 快手 / TikTok / X / Telegram 分享链接' })
 });
 const json = await res.json();
-if (json.ok) {
+if (res.status >= 200 && res.status < 300) {
   console.log(json.data.platformName, json.data.title, json.data.videoUrl);
 } else {
-  console.error('解析失败:', json.code, json.message);
+  console.error('解析失败 HTTP', res.status, json.code, json.message);
 }`,
 
       typescript: `// TypeScript（Node.js 18+）
 interface ApiEnvelope<T> {
-  ok: boolean;
   code: number;
   message: string;
   requestId: string;
@@ -181,7 +216,7 @@ const res = await fetch('${url}', {
   body: JSON.stringify({ text: 'https://www.bilibili.com/video/BV...' })
 });
 const json = (await res.json()) as ApiEnvelope<ParseData>;
-if (!json.ok || !json.data) throw new Error(json.message);
+if (res.status < 200 || res.status >= 300 || !json.data) throw new Error('HTTP ' + res.status + ': ' + json.message);
 console.log(json.data.platformName, json.data.title, json.data.videoUrl);`,
 
       php: `<?php
@@ -200,16 +235,17 @@ curl_setopt_array($ch, [
     CURLOPT_TIMEOUT => 45,
 ]);
 $body = curl_exec($ch);
+$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
 if ($body === false) {
     throw new RuntimeException('请求失败: ' . curl_error($ch));
 }
 curl_close($ch);
 $json = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
-if (!empty($json['ok'])) {
+if ($status >= 200 && $status < 300) {
     echo $json['data']['platformName'], ' | ', $json['data']['title'], PHP_EOL;
     echo $json['data']['videoUrl'] ?? '', PHP_EOL;
 } else {
-    fwrite(STDERR, '解析失败: ' . $json['message'] . PHP_EOL);
+    fwrite(STDERR, '解析失败 HTTP ' . $status . ': ' . $json['message'] . PHP_EOL);
 }`,
     };
   },

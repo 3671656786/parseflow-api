@@ -56,11 +56,7 @@ else
   mkdir -p "$TARGET"
   cd "$TARGET"
   info "克隆仓库..."
-  if [ -n "${GITHUB_TOKEN:-}" ]; then
-    git clone --depth 1 --branch main "https://${GITHUB_TOKEN}@github.com/3671656786/parseflow-api.git" . || fail "克隆失败（私有仓库请设置 GITHUB_TOKEN）"
-  else
-    git clone --depth 1 --branch main "$REPO" . || fail "克隆失败，请检查网络或代理"
-  fi
+  git clone --depth 1 --branch main "$REPO" . || fail "克隆失败，请检查网络或代理"
 fi
 
 # 3. 生成 .env（不覆盖已有）

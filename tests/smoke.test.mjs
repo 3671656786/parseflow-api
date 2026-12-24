@@ -61,24 +61,38 @@ test.after(() => {
 test('健康检查与静态控制台', async () => {
   const h = await req('/health');
   assert.equal(h.status, 200);
-  assert.equal(h.json.ok, true);
+  assert.equal(h.json.status, 'ok');
+  assert.equal('ok' in h.json, false);
   const html = await (await fetch(`${BASE}/`)).text();
   assert.match(html, /ParseFlow/);
 });
 
-test('管理员登录与用户注册登录', async () => {
+test('管理员登录、邮箱验证与用户创建', async () => {
   const login = await req('/api/auth/login', { method: 'POST', body: { username: 'admin', password: 'test123456' } });
   assert.equal(login.status, 200);
   assert.equal(login.json.data.user.role, 'admin');
+  const adminToken = login.json.data.token;
 
-  const reg = await req('/api/auth/register', { method: 'POST', body: { username: 'tester', password: 'secret123' } });
-  assert.equal(reg.status, 200);
-  assert.equal(reg.json.data.user.role, 'user');
-  assert.ok(reg.json.data.user.credits > 0);
+  // 注册必须邮箱验证：无验证码一律 400
+  const badReg = await req('/api/auth/register', { method: 'POST', body: { username: 'tester', password: 'secret123', email: 'a@b.com' } });
+  assert.equal(badReg.status, 400);
+  assert.equal(badReg.json.code, 40001);
+
+  // 未配置 SMTP 时发送验证码返回 503
+  const code = await req('/api/auth/email/code', { method: 'POST', body: { email: 'a@b.com' } });
+  assert.equal(code.status, 503);
+  assert.equal(code.json.code, 50301);
+
+  // 管理员可直接创建用户
+  const created = await req('/admin/api/users', { method: 'POST', token: adminToken, body: { username: 'tester', password: 'secret123' } });
+  assert.equal(created.status, 200);
+  assert.equal(created.json.data.role, 'user');
+  assert.ok(created.json.data.credits > 0);
 });
 
 test('API Key 创建、鉴权、限流与 CORS', async () => {
   const reg = await req('/api/auth/login', { method: 'POST', body: { username: 'tester', password: 'secret123' } });
+  assert.equal(reg.status, 200);
   const token = reg.json.data.token;
 
   const created = await req('/api/user/keys', { method: 'POST', token, body: { name: '测试密钥', rateLimit: 2 } });

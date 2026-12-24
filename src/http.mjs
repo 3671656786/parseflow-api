@@ -32,7 +32,6 @@ export function sendJson(res, status, data, extra = {}) {
 
 export function okEnvelope({ data, api, version = '1.0', elapsedMs, rateLimit, rid, message = 'ok' }) {
   return {
-    ok: true,
     code: 0,
     message,
     requestId: rid,
@@ -47,7 +46,7 @@ export function okEnvelope({ data, api, version = '1.0', elapsedMs, rateLimit, r
 }
 
 export function errEnvelope({ code, message, rid, data = null, meta = {} }) {
-  return { ok: false, code, message, requestId: rid, data, meta };
+  return { code, message, requestId: rid, data, meta };
 }
 
 export function readJsonBody(req, maxBytes = 1024 * 1024) {

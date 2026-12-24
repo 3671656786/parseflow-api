@@ -49,13 +49,9 @@ if exist ".git" (
         echo  [INFO] Source directory detected, skip clone.
     ) else (
         echo  [INFO] Cloning repository...
-        if defined GITHUB_TOKEN (
-            git clone --depth 1 --branch main "https://%GITHUB_TOKEN%@github.com/3671656786/parseflow-api.git" .
-        ) else (
-            git clone --depth 1 --branch main "%REPO%" .
-        )
+        git clone --depth 1 --branch main "%REPO%" .
         if errorlevel 1 (
-            echo  [FAIL] Clone failed. Set GITHUB_TOKEN for private repo.
+            echo  [FAIL] Clone failed. Check network or proxy.
             goto :END
         )
     )

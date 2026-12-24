@@ -36,8 +36,8 @@ export async function parse(text, options = {}) {
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ text: String(text || '').trim() }),
   });
-  const json = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` }));
-  if (!json.ok) throw new Error(json.message || `解析失败（code ${json.code}）`);
+  const json = await res.json().catch(() => ({ code: res.status, message: `HTTP ${res.status}` }));
+  if (res.status < 200 || res.status >= 300) throw new Error(json.message || `解析失败（HTTP ${res.status} / code ${json.code}）`);
   return json.data;
 }
 

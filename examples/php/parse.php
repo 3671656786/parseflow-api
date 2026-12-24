@@ -32,7 +32,7 @@ if ($body === false) {
 }
 
 $json = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
-if (empty($json['ok'])) {
+if ($status < 200 || $status >= 300) {
     fwrite(STDERR, sprintf("解析失败 [HTTP %d / code %d]：%s\n", $status, $json['code'] ?? -1, $json['message'] ?? '未知错误'));
     exit(1);
 }

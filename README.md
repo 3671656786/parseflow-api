@@ -8,6 +8,8 @@
 
 ## 特性
 
+- 📐 **「温暖纸张 × 森林青绿」设计系统**：OKLCH 色彩、衬线标题、纸张纹理、明暗主题与手机 / 平板 / 桌面响应式
+- 🌐 **三语一键切换**：简体中文 / 繁體中文 / English，新增界面自动适配
 - 🔗 **多平台解析**：内置 8 平台（B站 / 抖音 / 今日头条 / 小红书 / 快手 / TikTok / X / Telegram）+ 本地扩展 45 平台（参考 `ucmao/media-parser` MIT 规则以 TS/JS 实现）
 - 🧩 **支持含链接文本**：`text` 参数直接吃整段中文分享文案，自动提取链接
 - 🛡️ **完整运营 SaaS**：前台体验页、用户中心、管理后台、注册登录、API Key、积分扣费、三级 QPS 限流、调用日志
@@ -15,6 +17,8 @@
 - 🤖 **咔咔珂插件适配**：`integrations/kakake-plugin/kakake-plugin-parseflow` 可直接装入 kakake 的 `plugins/`
 - ⬆️ **一键脚本**：Windows / Linux 双端 `install.*` 与 `onekey.*`，Linux 注册系统命令 `apikzt`
 - 🌏 **跨系统与反代**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真实 IP 识别（防伪造）
+- 📦 **完整运营能力**：批量解析队列、直链诊断（零流量代理）、OpenAPI / Postman / SDK、套餐与积分流水、Webhook 回调、统计看板、Key 精细化权限、热点缓存与并发控制、定时监控、2FA 与审计、注册邮箱验证码
+- 📖 **站内教程**：8 篇简体/繁體教程 + 英文教程，网站「使用教程」页直接阅读
 
 ## 架构
 
@@ -77,7 +81,6 @@
 curl -fsSL https://raw.githubusercontent.com/3671656786/parseflow-api/main/install.sh | sudo bash
 # 指定目录:
 curl -fsSL https://raw.githubusercontent.com/3671656786/parseflow-api/main/install.sh | sudo bash -s -- /opt/parseflow-api
-# 私有仓库: GITHUB_TOKEN=ghp_xxx bash -c 'curl -fsSL .../install.sh | bash'
 ```
 
 **Windows**：下载 `install.bat` 双击运行，或：
@@ -136,11 +139,13 @@ curl -X POST http://127.0.0.1:8790/api/v1/media/parse \
   -d '{"text":"7.22 复制打开抖音，看看【示例作品】https://v.douyin.com/xxxxx/"}'
 ```
 
+**统一以 HTTP 状态码判断成败，响应不含 `ok` 字段**（完整码表见 `GET /status-codes.json`）：200 成功 · 202 批量受理 · 400 参数错误 · 401 密钥无效 · 403 禁用/积分不足/权限不足 · 404 不存在 · 405 方法不允许 · 422 解析失败 · 429 三级限流 · 500 内部错误 · 503 服务不可用。
+
 成功响应：
 
 ```json
 {
-  "ok": true, "code": 0, "message": "ok", "requestId": "uuid",
+  "code": 0, "message": "ok", "requestId": "uuid",
   "data": {
     "source": "builtin", "platform": "blbl", "platformName": "哔哩哔哩",
     "type": "video", "title": "示例视频标题", "author": "UP主名称",
@@ -215,6 +220,12 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 ## 扩展新 API
 
 在 `src/registry/` 新建定义文件（含 `id / path / methods / params / handler / examples`），加入 `src/registry/index.mjs` 的 `APIS` 数组即可。控制台列表、文档、示例、鉴权、限流与日志全部自动生效。
+
+## 站内教程与安全配置
+
+- 网站「使用教程」页内置 8 篇简体/繁體教程与英文教程，仓库对应 `使用教程/` 目录（含 SMTP 邮箱配置、咔咔珂插件、Ubuntu 部署、Webhook、2FA 等）。
+- 注册需邮箱验证码：复制 `.env.example` 为 `.env` 并填写 `SMTP_*`（QQ 邮箱用授权码而非登录密码）；`.env` 已加入 `.gitignore`，绝不上传隐私信息。
+- 端口在 `.env` 的 `API_PLATFORM_PORT` 修改，默认 8790；无 `.env` 时使用默认端口，**网站与 API 始终共用同一端口**。
 
 ## 测试
 

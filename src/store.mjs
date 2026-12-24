@@ -25,10 +25,11 @@ export const DEFAULT_SETTINGS = {
   creditCostPerCall: 1,
   strictCredits: true,
   ipBlacklist: [],
+  autoBanThreshold: 10,
 };
 
 function emptyDb() {
-  return { users: [], keys: [], logs: [], settings: { ...DEFAULT_SETTINGS }, signups: {}, createdAt: Date.now() };
+  return { users: [], keys: [], logs: [], settings: { ...DEFAULT_SETTINGS }, signups: {}, emailCodes: {}, createdAt: Date.now() };
 }
 
 function readJson(file, fallback) {
@@ -149,7 +150,7 @@ export function getUserByName(username) {
   return db().users.find((u) => u.username.toLowerCase() === name) || null;
 }
 
-export function createUser({ username, password, role = 'user' }) {
+export function createUser({ username, password, role = 'user', email = '', emailVerified = false }) {
   const d = db();
   const clean = String(username || '').trim();
   if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(clean)) {
@@ -168,6 +169,10 @@ export function createUser({ username, password, role = 'user' }) {
     passwordSalt: salt,
     passwordHash: hash,
     role,
+    email: String(email || '').trim().toLowerCase(),
+    emailVerified: Boolean(emailVerified),
+    totpSecret: '',
+    totpEnabled: false,
     credits: Number(d.settings.defaultCredits) || 0,
     qps: Number(d.settings.defaultQps) || 30,
     enabled: true,
@@ -202,6 +207,9 @@ export function publicUserView(u) {
     id: u.id,
     username: u.username,
     role: u.role,
+    email: u.email || '',
+    emailVerified: Boolean(u.emailVerified),
+    totpEnabled: Boolean(u.totpEnabled),
     credits: u.credits,
     qps: u.qps,
     enabled: u.enabled,
@@ -254,7 +262,7 @@ export function listKeys(userId = null) {
   return userId ? keys.filter((k) => k.userId === userId) : keys;
 }
 
-export function createKey({ userId, name, note = '', rateLimit = 0 }) {
+export function createKey({ userId, name, note = '', rateLimit = 0, platforms = [], ipWhitelist = [], expiresAt = null, dailyLimit = 0 }) {
   const secret = KEY_PREFIX + randomBytes(24).toString('hex');
   const index = secret.slice(0, KEY_INDEX_LEN);
   const { salt, hash } = hashSecret(secret);
@@ -269,6 +277,10 @@ export function createKey({ userId, name, note = '', rateLimit = 0 }) {
     hash,
     enabled: true,
     rateLimit: Number(rateLimit) > 0 ? Math.floor(Number(rateLimit)) : 0,
+    platforms: Array.isArray(platforms) ? platforms.map(String).filter(Boolean) : [],
+    ipWhitelist: Array.isArray(ipWhitelist) ? ipWhitelist.map(String).filter(Boolean) : [],
+    expiresAt: expiresAt ? Number(expiresAt) : null,
+    dailyLimit: Number(dailyLimit) > 0 ? Math.floor(Number(dailyLimit)) : 0,
     createdAt: Date.now(),
     lastUsedAt: null,
     calls: 0,
@@ -326,10 +338,44 @@ export function publicKeyView(k) {
     mask: `${k.index}${'*'.repeat(16)}`,
     enabled: k.enabled,
     rateLimit: k.rateLimit,
+    platforms: k.platforms || [],
+    ipWhitelist: k.ipWhitelist || [],
+    expiresAt: k.expiresAt || null,
+    dailyLimit: k.dailyLimit || 0,
     createdAt: k.createdAt,
     lastUsedAt: k.lastUsedAt,
     calls: k.calls || 0,
   };
+}
+
+/* ───────────── 邮箱验证码 ───────────── */
+
+export function saveEmailCode(email, code, ttlMs = 10 * 60_000) {
+  const d = db();
+  if (!d.emailCodes) d.emailCodes = {};
+  const { salt, hash } = hashSecret(code);
+  d.emailCodes[String(email).toLowerCase()] = { salt, hash, expireAt: Date.now() + ttlMs, sentAt: Date.now() };
+  saveDb();
+}
+
+export function verifyEmailCode(email, code) {
+  const d = db();
+  const rec = d.emailCodes?.[String(email || '').toLowerCase()];
+  if (!rec || rec.expireAt <= Date.now()) return false;
+  return verifySecret(code, rec.salt, rec.hash);
+}
+
+export function consumeEmailCode(email) {
+  const d = db();
+  if (d.emailCodes) delete d.emailCodes[String(email || '').toLowerCase()];
+  saveDb();
+}
+
+export function emailCodeCooldown(email) {
+  const d = db();
+  const rec = d.emailCodes?.[String(email || '').toLowerCase()];
+  if (!rec) return 0;
+  return Math.max(0, 60_000 - (Date.now() - rec.sentAt));
 }
 
 /* ───────────── 调用日志 ───────────── */

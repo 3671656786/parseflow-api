@@ -14,10 +14,13 @@ const C = useColor
   : Object.fromEntries(['cyan', 'green', 'yellow', 'red', 'dim', 'bold', 'gray', 'rst'].map((k) => [k, '']));
 
 function readPort() {
+  if (process.env.API_PLATFORM_PORT) return Number(process.env.API_PLATFORM_PORT) || 8790;
   try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
-    return Number(process.env.API_PLATFORM_PORT || cfg.port || 8790);
-  } catch { return 8790; }
+    const env = fs.readFileSync(path.join(ROOT, '.env'), 'utf8');
+    const m = /^\s*API_PLATFORM_PORT\s*=\s*(\d+)/m.exec(env);
+    if (m) return Number(m[1]) || 8790;
+  } catch { /* .env 可选 */ }
+  return 8790;
 }
 
 async function serviceState() {

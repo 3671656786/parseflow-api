@@ -1,7 +1,6 @@
 // TypeScript 示例（Node.js 18+）：保存为 parse.ts 后可用 tsx parse.ts 运行
 // 用法：API_KEY=apk_xxx npx tsx examples/nodejs/parse.ts "https://www.bilibili.com/video/BV..."
 interface Envelope<T> {
-  ok: boolean;
   code: number;
   message: string;
   requestId: string;
@@ -33,7 +32,9 @@ async function parse(text: string): Promise<MediaData> {
     body: JSON.stringify({ text }),
   });
   const json = (await res.json()) as Envelope<MediaData>;
-  if (!json.ok || !json.data) throw new Error(`[${json.code}] ${json.message}`);
+  if (res.status < 200 || res.status >= 300 || !json.data) {
+    throw new Error(`HTTP ${res.status} [${json.code}] ${json.message}`);
+  }
   return json.data;
 }
 

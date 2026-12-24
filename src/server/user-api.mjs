@@ -4,6 +4,11 @@ import { currentSessionUser } from '../auth.mjs';
 import { listKeys, publicKeyView, createKey, getKeyById, updateKey, deleteKey, listLogs, clearLogs, getSettings, chargeCredits } from '../store.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
 import { publicApiList, getApiByPath } from '../registry/index.mjs';
+import { publicBilling, redeemInvite } from '../billing.mjs';
+import { listWebhooks, addWebhook, deleteWebhook } from '../webhooks.mjs';
+import { listTasks, addTask, deleteTask, runTaskNow } from '../scheduler.mjs';
+import { buildAnalytics } from '../analytics.mjs';
+import { cacheStats, cacheClear } from '../cache.mjs';
 
 export async function handleUserApi(req, res, url) {
   const rid = requestId();
@@ -49,6 +54,10 @@ export async function handleUserApi(req, res, url) {
       name: body.name,
       note: body.note,
       rateLimit: body.rateLimit || user.defaultKeyRateLimit || 0,
+      platforms: body.platforms || [],
+      ipWhitelist: body.ipWhitelist || [],
+      expiresAt: body.expiresAt || null,
+      dailyLimit: body.dailyLimit || 0,
     });
     return send(200, okEnvelope({ data: { key: publicKeyView(record), secret }, api: 'user.key.create', version: '1.0', elapsedMs: 0, rid }));
   }
@@ -99,6 +108,67 @@ export async function handleUserApi(req, res, url) {
       ? okEnvelope({ data: result.data, api: api.id, version: api.version, elapsedMs, rid })
       : errEnvelope({ code: result.code || 42200, message: result.message, rid, data: result.data ?? null });
     return send(result.status, payload);
+  }
+
+  // 套餐、积分流水与邀请码
+  if (path === '/api/user/billing' && method === 'GET') {
+    return send(200, okEnvelope({ data: publicBilling(user.id, user.role === 'admin'), api: 'user.billing', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/redeem' && method === 'POST') {
+    const r = redeemInvite(user.id, body.code);
+    return send(r.ok ? 200 : 400, r.ok ? okEnvelope({ data: r, api: 'user.redeem', version: '1.0', elapsedMs: 0, rid }) : errEnvelope({ code: 40005, message: r.message, rid }));
+  }
+
+  // Webhook 管理
+  if (path === '/api/user/webhooks' && method === 'GET') {
+    return send(200, okEnvelope({ data: { webhooks: listWebhooks(user.id) }, api: 'user.webhooks', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/webhooks' && method === 'POST') {
+    try {
+      const h = addWebhook({ userId: user.id, url: body.url, events: body.events, secret: body.secret });
+      return send(200, okEnvelope({ data: { webhook: h }, api: 'user.webhook.create', version: '1.0', elapsedMs: 0, rid }));
+    } catch (e) { return send(e.status || 400, errEnvelope({ code: 40001, message: e.message, rid })); }
+  }
+  const whMatch = /^\/api\/user\/webhooks\/([a-f0-9]+)$/.exec(path);
+  if (whMatch && method === 'DELETE') {
+    const deleted = deleteWebhook(whMatch[1], user.id);
+    return send(deleted ? 200 : 404, deleted
+      ? okEnvelope({ data: { deleted: true }, api: 'user.webhook.delete', version: '1.0', elapsedMs: 0, rid })
+      : errEnvelope({ code: 40401, message: 'Webhook 不存在', rid }));
+  }
+
+  // 定时任务与监控
+  if (path === '/api/user/tasks' && method === 'GET') {
+    return send(200, okEnvelope({ data: { tasks: listTasks(user.id) }, api: 'user.tasks', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/tasks' && method === 'POST') {
+    try {
+      const t = addTask({ userId: user.id, name: body.name, text: body.text, intervalMinutes: body.intervalMinutes, notify: body.notify });
+      return send(200, okEnvelope({ data: { task: t }, api: 'user.task.create', version: '1.0', elapsedMs: 0, rid }));
+    } catch (e) { return send(400, errEnvelope({ code: 40001, message: e.message, rid })); }
+  }
+  const taskMatch = /^\/api\/user\/tasks\/([a-f0-9]+)$/.exec(path);
+  if (taskMatch && method === 'DELETE') {
+    const deleted = deleteTask(taskMatch[1], user.id);
+    return send(deleted ? 200 : 404, deleted
+      ? okEnvelope({ data: { deleted: true }, api: 'user.task.delete', version: '1.0', elapsedMs: 0, rid })
+      : errEnvelope({ code: 40401, message: '任务不存在', rid }));
+  }
+  const taskRun = /^\/api\/user\/tasks\/([a-f0-9]+)\/run$/.exec(path);
+  if (taskRun && method === 'POST') {
+    if (!runTaskNow(taskRun[1], user.id)) return send(404, errEnvelope({ code: 40401, message: '任务不存在', rid }));
+    return send(200, okEnvelope({ data: { triggered: true }, api: 'user.task.run', version: '1.0', elapsedMs: 0, rid }));
+  }
+
+  if (path === '/api/user/analytics' && method === 'GET') {
+    return send(200, okEnvelope({ data: buildAnalytics({ userId: user.id }), api: 'user.analytics', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/cache' && method === 'GET') {
+    return send(200, okEnvelope({ data: cacheStats(), api: 'user.cache', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/cache' && method === 'DELETE') {
+    cacheClear();
+    return send(200, okEnvelope({ data: { cleared: true }, api: 'user.cache.clear', version: '1.0', elapsedMs: 0, rid }));
   }
 
   return send(404, errEnvelope({ code: 40401, message: '用户接口不存在', rid }));

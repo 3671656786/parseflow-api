@@ -15,10 +15,14 @@ const BACKUP_DIR = path.join(DATA, 'backup');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
 function readPort() {
+  if (process.env.API_PLATFORM_PORT) return Number(process.env.API_PLATFORM_PORT) || 8790;
+  // 优先从 .env 读取；无 .env 时默认 8790
   try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
-    return Number(process.env.API_PLATFORM_PORT || cfg.port || 8790);
-  } catch { return 8790; }
+    const env = fs.readFileSync(path.join(ROOT, '.env'), 'utf8');
+    const m = /^\s*API_PLATFORM_PORT\s*=\s*(\d+)/m.exec(env);
+    if (m) return Number(m[1]) || 8790;
+  } catch { /* .env 可选 */ }
+  return 8790;
 }
 const PORT = readPort();
 const BASE = `http://127.0.0.1:${PORT}`;

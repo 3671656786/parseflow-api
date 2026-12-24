@@ -9,6 +9,13 @@ import {
 } from '../store.mjs';
 import { publicApiList, getApiByPath } from '../registry/index.mjs';
 import { LOCAL_EXT_PLATFORMS } from '../engines/local-platforms.mjs';
+import { buildAnalytics } from '../analytics.mjs';
+import { listAudit, audit } from '../audit.mjs';
+import { publicBilling, createInvite, savePlan, recordLedgerEntry } from '../billing.mjs';
+import { listWebhooks } from '../webhooks.mjs';
+import { listTasks } from '../scheduler.mjs';
+import { cacheStats, cacheClear, concurrencyStats } from '../cache.mjs';
+import { statusCatalog } from '../status-codes.mjs';
 
 export async function handleAdminApi(req, res, url) {
   const rid = requestId();
@@ -83,7 +90,12 @@ export async function handleAdminApi(req, res, url) {
     if (body.defaultKeyRateLimit !== undefined) patch.defaultKeyRateLimit = Math.max(0, Math.floor(Number(body.defaultKeyRateLimit) || 0));
     if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
     if (body.password) patch.password = String(body.password);
+    const oldCredits = target.credits || 0;
     updateUser(target.id, patch);
+    if (patch.credits !== undefined && patch.credits !== oldCredits) {
+      recordLedgerEntry(target.id, patch.credits - oldCredits, '管理员调整', user.username);
+    }
+    audit({ action: 'admin.user.update', target: target.username, ip: 'console' });
     return send(200, okEnvelope({ data: publicUserView(getUserById(target.id)), api: 'admin.user.update', version: VERSION, elapsedMs: 0, rid }));
   }
 
@@ -139,6 +151,41 @@ export async function handleAdminApi(req, res, url) {
     } catch (e) {
       return send(500, errEnvelope({ code: 50000, message: e.message || '调试执行异常', rid }));
     }
+  }
+
+  if (path === '/admin/api/analytics' && method === 'GET') {
+    return send(200, okEnvelope({ data: buildAnalytics({ limit: 2000 }), api: 'admin.analytics', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/audit' && method === 'GET') {
+    return send(200, okEnvelope({ data: { logs: listAudit(Number(url.searchParams.get('limit')) || 100) }, api: 'admin.audit', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/billing' && method === 'GET') {
+    return send(200, okEnvelope({ data: publicBilling(null, true), api: 'admin.billing', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/invites' && method === 'POST') {
+    const rec = createInvite(body);
+    audit({ action: 'invite.create', target: rec.code, ip: 'console' });
+    return send(200, okEnvelope({ data: { invite: rec }, api: 'admin.invite.create', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/plans' && method === 'POST') {
+    const plans = savePlan(body);
+    return send(200, okEnvelope({ data: { plans }, api: 'admin.plans', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/webhooks' && method === 'GET') {
+    return send(200, okEnvelope({ data: { webhooks: listWebhooks() }, api: 'admin.webhooks', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/tasks' && method === 'GET') {
+    return send(200, okEnvelope({ data: { tasks: listTasks() }, api: 'admin.tasks', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/cache' && method === 'GET') {
+    return send(200, okEnvelope({ data: { ...cacheStats(), ...concurrencyStats() }, api: 'admin.cache', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/cache' && method === 'DELETE') {
+    cacheClear();
+    return send(200, okEnvelope({ data: { cleared: true }, api: 'admin.cache.clear', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/status-codes' && method === 'GET') {
+    return send(200, okEnvelope({ data: statusCatalog(), api: 'admin.status-codes', version: VERSION, elapsedMs: 0, rid }));
   }
 
   return send(404, errEnvelope({ code: 40401, message: '管理接口不存在', rid }));

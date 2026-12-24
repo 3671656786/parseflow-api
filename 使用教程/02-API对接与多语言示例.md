@@ -1,0 +1,37 @@
+# 02 · API 对接与多语言示例
+
+## 接口
+`POST /api/v1/media/parse`（亦支持 `GET`），鉴权头 `Authorization: Bearer <API_KEY>`（或 `X-API-Key`）。
+
+参数：`text`（链接或含链接文本，支持整段中文分享文案）、`url` / `link`（别名）、`skipCache`（可选，跳过缓存）。
+
+## HTTP 状态码（统一成败标准，响应无 ok 字段）
+| HTTP | 含义 |
+|---|---|
+| 200 | 成功 |
+| 202 | 批量任务已受理 |
+| 400 | 参数错误 |
+| 401 | 密钥缺失或无效 |
+| 403 | 禁用 / 积分不足 / 权限不足 / IP 黑名单 |
+| 404 | 资源不存在 |
+| 405 | 方法不允许 |
+| 422 | 平台未识别或解析失败 |
+| 429 | 触发限流 |
+| 500 | 服务内部错误 |
+| 503 | 服务暂停或依赖不可用 |
+
+完整码表：`GET /status-codes.json`。
+
+## 示例
+- Node.js：`examples/nodejs/parse.mjs`
+- TypeScript：`examples/nodejs/parse.ts`
+- PHP：`examples/php/parse.php`
+- 网站「API 文档」页提供 cURL / Node.js / TypeScript / PHP 完整代码与在线调试
+- 自动生成的规范：`/openapi.json`、`/postman.json`，SDK 下载：`/sdk/nodejs`、`/sdk/typescript`、`/sdk/php`
+
+## 批量与直链诊断
+- `POST /api/v1/media/batch` `{ "items": ["链接1", "链接2"] }` → 202 + `jobId`
+- `GET /api/v1/media/batch?jobId=...&format=csv` → 导出 CSV / JSON
+- `POST /api/v1/media/inspect` `{ "url": "https://...", "platform": "blbl" }` → HEAD 探测直链状态与所需下载请求头
+
+**下载流量说明**：服务器只返回可直接下载的 CDN 直链与 `downloadHeaders`（Referer/UA 提示），不读取、不代理文件本体，下载流量由客户端直连 CDN，不消耗服务器带宽。

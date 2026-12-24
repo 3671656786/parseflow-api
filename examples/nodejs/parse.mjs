@@ -14,8 +14,8 @@ async function main() {
     body: JSON.stringify({ text }),
   });
   const json = await res.json();
-  if (!json.ok) {
-    console.error(`解析失败 [${json.code}] ${json.message}`);
+  if (res.status < 200 || res.status >= 300) {
+    console.error(`解析失败 HTTP ${res.status} [${json.code}] ${json.message}`);
     process.exitCode = 1;
     return;
   }

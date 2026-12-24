@@ -75,7 +75,6 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 curl -fsSL https://raw.githubusercontent.com/3671656786/parseflow-api/main/install.sh | sudo bash
 # Custom directory:
 curl -fsSL https://raw.githubusercontent.com/3671656786/parseflow-api/main/install.sh | sudo bash -s -- /opt/parseflow-api
-# Private repo: GITHUB_TOKEN=ghp_xxx bash -c 'curl -fsSL .../install.sh | bash'
 ```
 
 **Windows** — download and double-click `install.bat`, or:
@@ -134,11 +133,13 @@ curl -X POST http://127.0.0.1:8790/api/v1/media/parse \
   -d '{"text":"Check out this video https://www.bilibili.com/video/BV1xx411c7mD"}'
 ```
 
+**Success/failure is determined by HTTP status codes; responses contain no `ok` field** (full catalog: `GET /status-codes.json`): 200 success · 202 batch accepted · 400 bad request · 401 invalid key · 403 forbidden/credits · 404 not found · 405 method · 422 parse failure · 429 rate limits · 500 internal · 503 unavailable.
+
 Success response:
 
 ```json
 {
-  "ok": true, "code": 0, "message": "ok", "requestId": "uuid",
+  "code": 0, "message": "ok", "requestId": "uuid",
   "data": {
     "source": "builtin", "platform": "blbl", "platformName": "Bilibili",
     "type": "video", "title": "Example title", "author": "Creator",
@@ -213,6 +214,12 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 ## Adding a New API
 
 Create a definition file in `src/registry/` (with `id / path / methods / params / handler / examples`) and add it to `APIS` in `src/registry/index.mjs`. Docs, auth, rate limiting, logs, and examples are generated automatically.
+
+## In-app Tutorials & Security
+
+- The site's "Tutorials" tab includes 8 Chinese guides plus English guides (`使用教程/`).
+- Registration requires email verification: copy `.env.example` to `.env` and fill `SMTP_*` (use an app password, not your login password). `.env` is gitignored — private credentials are never uploaded.
+- Port is configurable via `API_PLATFORM_PORT` in `.env` (default 8790 when absent). Website and API always share the same port.
 
 ## Tests
 

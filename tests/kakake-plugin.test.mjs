@@ -22,7 +22,7 @@ test.before(async () => {
     assert.equal(req.url, '/api/v1/media/parse');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
-      ok: true, code: 0, message: 'ok', requestId: 'test',
+      code: 0, message: 'ok', requestId: 'test',
       data: {
         source: 'builtin', platform: 'blbl', platformName: '哔哩哔哩',
         title: '插件测试标题', author: '测试UP主', cover: 'https://example.com/c.jpg',

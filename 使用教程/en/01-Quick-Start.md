@@ -1,0 +1,19 @@
+# 01 · Quick Start
+
+## Requirements
+- Node.js >= 20 (22 LTS recommended), Windows 10/11 or Ubuntu 22.04 LTS
+- Zero runtime third-party dependencies; no `npm install` needed
+
+## One-click install
+- Windows: double-click `install.bat`
+- Linux: `curl -fsSL https://raw.githubusercontent.com/3671656786/parseflow-api/main/install.sh | sudo bash`
+
+## Manual start
+```bash
+node src/main.mjs
+```
+Website and API share the same port (default 8790, configurable via `API_PLATFORM_PORT` in `.env`). Without `.env`, port 8790 is used.
+
+## Ops menu
+- Windows: `onekey.bat`
+- Linux: `apikzt` (or `bash onekey.sh`)
