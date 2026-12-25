@@ -104,6 +104,28 @@ test('已有 .env 自动补齐 Redis 等可选配置且不覆盖已有值', () =
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+test('重新加载 .env 可即时生效且不改端口/数据目录', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-env-reload-'));
+  try {
+    const r = isolated(`
+      import fs from 'node:fs';
+      import { reloadEnvFile } from ${JSON.stringify(pathToFileURL(path.join(ROOT, 'src', 'config.mjs')).href)};
+      fs.writeFileSync(${JSON.stringify(path.join(tmp, '.env'))}, 'API_PLATFORM_PORT=8790\\nOTP_REDIS_ENABLED=true\\nREDIS_URL=redis://:pw@127.0.0.1:6379/0\\n');
+      const before = process.env.API_PLATFORM_PORT;
+      const res = reloadEnvFile(${JSON.stringify(path.join(tmp, '.env'))});
+      console.log(JSON.stringify({ ...res, enabled: process.env.OTP_REDIS_ENABLED, url: process.env.REDIS_URL, portSame: process.env.API_PLATFORM_PORT === before }));
+    `, tmp);
+    assert.equal(r.status, 0, r.stderr);
+    const d = JSON.parse(r.stdout.trim().split('\n').pop());
+    assert.equal(d.ok, true);
+    assert.equal(d.enabled, 'true');
+    assert.equal(d.url, 'redis://:pw@127.0.0.1:6379/0');
+    assert.equal(d.portSame, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('data/ 与 .env 不入库，自动更新不会覆盖数据目录', () => {
   const gitignore = fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8');
   assert.match(gitignore, /^data\/$/m);

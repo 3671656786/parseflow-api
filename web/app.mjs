@@ -1287,6 +1287,7 @@ function renderAdmin() {
         <button type="button" class="btn btn-soft btn-sm" data-action="sys-test-mail">发送测试邮件</button></div>
       <div class="switch-row"><div><strong>验证码存储</strong><small>${sys.otp?.redisEnabled ? (sys.otp.reachable ? `Redis 已启用并连接 · ${esc(sys.otp.redisUrl)}` : `Redis 已开启但暂不可达，已回退本地数据库 · ${esc(sys.otp.lastError || '')}`) : '本地数据库表（按 expireAt 过滤 + 每 10 分钟清理过期行）；可在 .env 开启 Redis'}</small></div>
         <span class="tag ${sys.otp?.redisEnabled && sys.otp?.reachable ? 'ok' : ''}">${sys.otp?.redisEnabled && sys.otp?.reachable ? 'Redis' : '本地表'}</span></div>
+      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn btn-soft btn-sm" data-action="reload-env">重新加载 .env（SMTP / Redis 立即生效）</button></div>
       ${upd ? `<div class="sys-log ${upd.kind === 'err' ? 'err' : ''}">${upd.lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>` : ''}
       <div class="warn-box" style="margin-top:14px">一键安全更新会先备份 data / .env / config.json，再快进拉取代码；若检测到本地已修改的跟踪文件会直接中止，绝不覆盖你的修改。更新成功后点击「重启服务」生效（页面会自动重连）。命令行等价操作：<code class="mono">apikzt update</code>。</div>
       <p class="muted" style="font-size:12px;margin:10px 0 0">数据目录：<span class="mono">${esc(sys.dataDir || '')}</span> · 日志目录：<span class="mono">logs/</span>（或 PM2_LOG_DIR）</p>
@@ -2284,6 +2285,12 @@ document.addEventListener('click', async (e) => {
     if (!res.ok) return toast(res.message || '发送失败', true);
     toast('测试邮件已发送，请查收');
     return;
+  }
+  if (action === 'reload-env') {
+    const res = await api('/admin/api/system/reload-env', { method: 'POST' });
+    if (!res.ok) return toast(res.message || '重新加载失败', true);
+    toast(`已重新加载 .env（${res.data.count} 项），SMTP / Redis 已刷新`);
+    return refreshState();
   }
   if (action === 'sys-clear-cache') {
     const res = await api('/admin/api/cache', { method: 'DELETE' });

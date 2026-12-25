@@ -51,6 +51,28 @@ export function ensureEnvKeys(envPath = path.join(ROOT, '.env'), example = path.
 }
 ensureEnvKeys();
 
+/** 运行时重新读取 .env（管理后台修改 SMTP / Redis 后无需重启即可生效） */
+const IMMUTABLE_ON_RELOAD = new Set(['API_PLATFORM_PORT', 'API_PLATFORM_HOST', 'API_PLATFORM_DATA_DIR', 'API_PLATFORM_LOG_DIR']);
+export function reloadEnvFile(envPath = path.join(ROOT, '.env')) {
+  if (!fs.existsSync(envPath)) return { ok: false, message: '.env 不存在', count: 0 };
+  ensureEnvKeys();
+  const text = fs.readFileSync(envPath, 'utf8').replace(/\r\n?/g, '\n');
+  let count = 0;
+  for (const line of text.split('\n')) {
+    const s = line.trim();
+    if (!s || s.startsWith('#')) continue;
+    const eq = s.indexOf('=');
+    if (eq <= 0) continue;
+    const k = s.slice(0, eq).trim().replace(/^export\s+/, '');
+    if (!k || IMMUTABLE_ON_RELOAD.has(k)) continue;
+    let v = s.slice(eq + 1).trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+    process.env[k] = v;
+    count += 1;
+  }
+  return { ok: true, count };
+}
+
 // 优先使用 dotenv 解析 .env（支持引号/注释/export），未安装依赖时降级到内置轻量解析
 try {
   const dotenv = await import('dotenv');
@@ -76,7 +98,7 @@ export const DATA_DIR = process.env.API_PLATFORM_DATA_DIR
 export const LOG_DIR = (process.env.API_PLATFORM_LOG_DIR || process.env.PM2_LOG_DIR)
   ? path.resolve(process.env.API_PLATFORM_LOG_DIR || process.env.PM2_LOG_DIR)
   : path.join(ROOT, 'logs');
-export const VERSION = '1.1.4';
+export const VERSION = '1.1.5';
 
 const FILE_CONFIG = (() => {
   try {

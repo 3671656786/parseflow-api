@@ -23,6 +23,8 @@ export {
 };
 
 export const BACKUP_DIR = path.join(DATA_DIR, 'backup');
+export const MAX_BACKUPS = 5;
+const BACKUP_NAME_RE = /^\d{4}-\d{2}-\d{2}T/;
 const IS_WIN = process.platform === 'win32';
 
 function run(cmd, args, { cwd = ROOT, timeout = 60000 } = {}) {
@@ -63,25 +65,28 @@ export function backupData() {
   if (fs.existsSync(env)) { fs.copyFileSync(env, path.join(dest, '.env')); files += 1; }
   const cfg = path.join(ROOT, 'config.json');
   if (fs.existsSync(cfg)) { fs.copyFileSync(cfg, path.join(dest, 'config.json')); files += 1; }
-  // 最多保留最近 30 份备份，避免无限占用磁盘
+  // 只保留最新 5 份备份，超出自动删除（scripts-* 脚本备份不占用配额）
   try {
-    const dirs = fs.readdirSync(BACKUP_DIR).filter((d) => fs.statSync(path.join(BACKUP_DIR, d)).isDirectory()).sort();
-    for (const old of dirs.slice(0, Math.max(0, dirs.length - 30))) {
+    const dirs = fs.readdirSync(BACKUP_DIR)
+      .filter((d) => BACKUP_NAME_RE.test(d) && fs.statSync(path.join(BACKUP_DIR, d)).isDirectory())
+      .sort();
+    for (const old of dirs.slice(0, Math.max(0, dirs.length - MAX_BACKUPS))) {
       fs.rmSync(path.join(BACKUP_DIR, old), { recursive: true, force: true });
     }
   } catch { /* ignore */ }
-  return { dir: dest, name: ts, files };
+  return { dir: dest, name: ts, files, maxBackups: MAX_BACKUPS };
 }
 
 export function listBackups() {
   if (!fs.existsSync(BACKUP_DIR)) return [];
   return fs.readdirSync(BACKUP_DIR)
     .filter((d) => {
+      if (!BACKUP_NAME_RE.test(d)) return false;
       try { return fs.statSync(path.join(BACKUP_DIR, d)).isDirectory(); } catch { return false; }
     })
     .sort()
     .reverse()
-    .slice(0, 50);
+    .slice(0, MAX_BACKUPS);
 }
 
 /** 从指定备份恢复数据（兼容旧版扁平备份结构） */

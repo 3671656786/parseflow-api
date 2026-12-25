@@ -22,6 +22,7 @@ import {
   pingUpdateSources, fetchLatestRelease,
 } from '../maintenance.mjs';
 import { smtpConfig, sendMail } from '../mailer.mjs';
+import { reloadEnvFile } from '../config.mjs';
 import { otpBackendInfo } from '../otp-store.mjs';
 
 function csvCell(v) {
@@ -248,6 +249,19 @@ export async function handleAdminApi(req, res, url) {
         otp: await otpBackendInfo(),
       },
       api: 'admin.system', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/admin/api/system/reload-env' && method === 'POST') {
+    const r = reloadEnvFile();
+    audit({ action: 'system.reloadEnv', target: '', result: r.ok ? 'ok' : 'failed', ip: 'console' });
+    const c = smtpConfig();
+    return send(r.ok ? 200 : 400, okEnvelope({
+      data: {
+        ...r,
+        smtp: { configured: c.enabled, host: c.host, port: c.port, secure: c.secure, authMethod: c.authMethod || 'auto' },
+        otp: await otpBackendInfo(),
+      },
+      api: 'admin.system.reloadEnv', version: VERSION, elapsedMs: 0, rid,
     }));
   }
   if (path === '/admin/api/system/test-mail' && method === 'POST') {

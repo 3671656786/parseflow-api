@@ -693,6 +693,8 @@ const EN_PHRASES = [
   ["请先勾选要填充的平台（可点表头全选）", "Select platforms to fill first (click header to select all)"],
   ["请先勾选要清空的平台", "Select platforms to clear first"],
   ["已清空全部平台单独定价，保存后生效", "Cleared all platform prices; save to apply"],
+  ["重新加载 .env（SMTP / Redis 立即生效）", "Reload .env (apply SMTP / Redis immediately)"],
+  ["重新加载失败", "Reload failed"],
 ];
 
 
