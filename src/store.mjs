@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { randomBytes, scryptSync, timingSafeEqual, createCipheriv, createDecipheriv, createHash } from 'node:crypto';
 import { DATA_DIR, ensureDataDir } from './config.mjs';
 
 const FILES = {
@@ -106,6 +106,30 @@ export function getServerSecret() {
   const secret = randomBytes(32).toString('hex');
   writeJson(FILES.secret, { secret, createdAt: Date.now() });
   return secret;
+}
+
+function dataKey() {
+  return createHash('sha256').update('parseflow:key-enc:' + getServerSecret()).digest();
+}
+
+/** 以服务端主密钥 AES-256-GCM 加密 API Key 副本，仅用于密码校验后的本人找回 */
+export function encryptSecret(secret) {
+  const iv = randomBytes(12);
+  const c = createCipheriv('aes-256-gcm', dataKey(), iv);
+  const enc = Buffer.concat([c.update(String(secret), 'utf8'), c.final()]);
+  return `${iv.toString('hex')}:${c.getAuthTag().toString('hex')}:${enc.toString('hex')}`;
+}
+
+export function decryptSecret(payload) {
+  if (!payload || typeof payload !== 'string') return null;
+  try {
+    const [ivHex, tagHex, encHex] = payload.split(':');
+    const d = createDecipheriv('aes-256-gcm', dataKey(), Buffer.from(ivHex, 'hex'));
+    d.setAuthTag(Buffer.from(tagHex, 'hex'));
+    return Buffer.concat([d.update(Buffer.from(encHex, 'hex')), d.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
 }
 
 /* ───────────── 管理员初始化 ───────────── */
@@ -266,6 +290,7 @@ export function createKey({ userId, name, note = '', rateLimit = 0, platforms = 
   const secret = KEY_PREFIX + randomBytes(24).toString('hex');
   const index = secret.slice(0, KEY_INDEX_LEN);
   const { salt, hash } = hashSecret(secret);
+  const enc = encryptSecret(secret);
   const d = db();
   const record = {
     id: randomBytes(8).toString('hex'),
@@ -275,6 +300,7 @@ export function createKey({ userId, name, note = '', rateLimit = 0, platforms = 
     index,
     salt,
     hash,
+    enc,
     enabled: true,
     rateLimit: Number(rateLimit) > 0 ? Math.floor(Number(rateLimit)) : 0,
     platforms: Array.isArray(platforms) ? platforms.map(String).filter(Boolean) : [],
@@ -300,6 +326,18 @@ export function findKeyBySecret(secret) {
 
 export function getKeyById(id) {
   return (db().keys || []).find((k) => k.id === id) || null;
+}
+
+/** 校验本人密码后解密返回密钥明文；历史无密文副本的密钥无法找回 */
+export function revealKey(id, userId, password) {
+  const user = db().users.find((u) => u.id === userId);
+  const key = getKeyById(id);
+  if (!user || !key || key.userId !== userId) return { ok: false, message: '密钥不存在' };
+  if (!verifySecret(password || '', user.passwordSalt, user.passwordHash)) return { ok: false, message: '登录密码错误' };
+  if (!key.enc) return { ok: false, message: '历史密钥未保存可解密副本，无法找回，请新建密钥' };
+  const secret = decryptSecret(key.enc);
+  if (!secret) return { ok: false, message: '密钥解密失败，请新建密钥' };
+  return { ok: true, secret, name: key.name };
 }
 
 export function updateKey(id, patch) {
@@ -335,7 +373,7 @@ export function publicKeyView(k) {
     userId: k.userId,
     name: k.name,
     note: k.note,
-    mask: `${k.index}${'*'.repeat(16)}`,
+    mask: `${String(k.index || '').slice(0, 8)}••••`,
     enabled: k.enabled,
     rateLimit: k.rateLimit,
     platforms: k.platforms || [],

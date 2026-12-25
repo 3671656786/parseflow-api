@@ -23,6 +23,7 @@ const state = {
   exampleBase: '',
   platformFilter: 'builtin',
   parseResult: null,
+  parseInput: '',
   parsing: false,
   selectedKey: '',
   tutorialDocs: [],
@@ -355,7 +356,7 @@ function renderHome() {
   <div class="hero">
     <div class="parse-panel">
       <label class="field-label" for="parseInput">链接或含链接文本</label>
-      <textarea id="parseInput" class="parse-textarea" placeholder="粘贴 B 站 / 抖音 / 小红书 / 快手 / TikTok / X(推特) / Telegram 分享链接..."></textarea>
+      <textarea id="parseInput" class="parse-textarea" placeholder="粘贴 B 站 / 抖音 / 小红书 / 快手 / TikTok / X(推特) / Telegram 分享链接...">${esc(state.parseInput)}</textarea>
       <div class="btn-row">
         <button type="button" class="btn btn-primary" data-action="parse" ${state.parsing ? 'disabled' : ''}>${state.parsing ? '解析中…' : '<svg class="parse-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg> 解析'}</button>
         <button type="button" class="btn btn-soft" data-action="clear-input">清空</button>
@@ -390,6 +391,7 @@ async function runParse() {
   const input = $('#parseInput');
   const text = input?.value.trim();
   if (!text) return toast('请先粘贴链接或含链接文本', true);
+  state.parseInput = input?.value || text;
   state.parsing = true;
   renderHome();
   const payload = { text };
@@ -526,7 +528,7 @@ function renderUserCenter() {
       ${s.keys.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>掩码</th><th>限流</th><th>调用次数</th><th>状态</th><th>操作</th></tr></thead><tbody>
         ${s.keys.map((k) => `<tr><td>${esc(k.name)}</td><td class="mono">${esc(k.mask)}</td><td>${k.rateLimit || '跟随账号'}</td><td>${fmtNum(k.calls)}</td>
           <td><span class="tag ${k.enabled ? 'ok' : 'off'}">${k.enabled ? '启用' : '禁用'}</span></td>
-          <td><button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(k.mask)}">复制掩码</button>
+          <td><button type="button" class="btn btn-soft btn-sm" data-action="reveal-key" data-value="${esc(k.id)}" data-name="${esc(k.name)}">查看密钥</button>
             <button type="button" class="btn btn-soft btn-sm" data-action="toggle-key" data-value="${esc(k.id)}">${k.enabled ? '禁用' : '启用'}</button>
             <button type="button" class="btn btn-danger btn-sm" data-action="delete-key" data-value="${esc(k.id)}">删除</button></td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">还没有 API Key，先创建一个吧</div>'}</div>`;
@@ -925,6 +927,32 @@ function openAuth(mode = 'login') {
 }
 function closeAuth() { backdrop.hidden = true; }
 
+function openRevealKey(id, name) {
+  modalTitle.textContent = '查看完整 API Key';
+  modalBody.innerHTML = `
+    <p class="muted" style="font-size:12.5px;margin:0 0 14px">密钥 <strong>${esc(name || '')}</strong> 仅支持本人输入登录密码后查看，操作会记入安全审计。</p>
+    <div class="field"><label>登录密码</label><input class="input" id="revealPass" type="password" autocomplete="current-password" placeholder="请输入登录密码" /></div>
+    <div class="btn-row"><button type="button" class="btn btn-primary" style="flex:1" data-action="reveal-key-submit" data-value="${esc(id)}">验证并查看</button></div>
+    <div id="revealSlot"></div>`;
+  backdrop.hidden = false;
+  $('#revealPass')?.focus();
+}
+
+async function submitRevealKey(id) {
+  const password = $('#revealPass')?.value || '';
+  if (!password) return toast('请输入登录密码', true);
+  const res = await api(`/api/user/keys/${id}/reveal`, { method: 'POST', body: { password } });
+  if (!res.ok) return toast(res.message || '验证失败', true);
+  const slot = $('#revealSlot');
+  if (slot) slot.innerHTML = `<div class="secret-box" style="margin-top:14px;flex-wrap:wrap">
+      <code class="mono" style="flex:1;word-break:break-all">${esc(res.data.secret)}</code>
+      <button type="button" class="btn btn-primary btn-sm" data-action="copy" data-value="${esc(res.data.secret)}">复制完整密钥</button>
+    </div>
+    <p class="muted" style="font-size:11.5px;margin:8px 0 0">请勿在公开渠道分享此密钥；如怀疑泄露请立即禁用并重建。</p>`;
+  $('#revealPass').value = '';
+  toast('已验证，密钥仅本次显示');
+}
+
 async function submitAuth(mode) {
   const username = $('#authUser')?.value.trim();
   const password = $('#authPass')?.value || '';
@@ -940,6 +968,9 @@ async function submitAuth(mode) {
 
 /* ───────────── 事件委托 ───────────── */
 
+document.addEventListener('input', (e) => {
+  if (e.target?.id === 'parseInput') state.parseInput = e.target.value;
+});
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
@@ -958,10 +989,11 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'parse') return runParse();
   if (action === 'clear-input') {
-    const input = $('#parseInput');
-    if (input) { input.value = ''; input.focus(); }
+    state.parseInput = '';
     state.parseResult = null;
-    return renderView();
+    renderView();
+    $('#parseInput')?.focus();
+    return;
   }
   if (action === 'filter') { state.platformFilter = value; return renderView(); }
   if (action === 'copy' || action === 'copy-json' || action === 'copy-code') {
@@ -1020,6 +1052,8 @@ document.addEventListener('click', async (e) => {
       <button type="button" class="btn btn-primary btn-sm" data-action="copy" data-value="${esc(res.data.secret)}">复制</button></div>`;
     return;
   }
+  if (action === 'reveal-key') return openRevealKey(value, el.dataset.name);
+  if (action === 'reveal-key-submit') return submitRevealKey(value);
   if (action === 'toggle-key' || action === 'delete-key') {
     const url = action === 'toggle-key' ? `/api/user/keys/${value}/toggle` : `/api/user/keys/${value}`;
     const res = await api(url, { method: action === 'toggle-key' ? 'POST' : 'DELETE' });

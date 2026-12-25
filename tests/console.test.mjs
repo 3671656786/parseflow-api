@@ -69,6 +69,31 @@ test('后端依赖声明与自动安装脚本就位', () => {
   assert.match(installSh, /npm install --omit=dev/);
 });
 
+test('密钥掩码精简且支持密码校验后找回', async () => {
+  const login = await fetch(`${BASE}/api/auth/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'test123456' }),
+  }).then((r) => r.json());
+  const token = login.data.token;
+  const auth = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+  const created = await fetch(`${BASE}/api/user/keys`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ name: 'security-probe' }),
+  }).then((r) => r.json());
+  const { secret, key } = created.data;
+  assert.match(key.mask, /^apk_[a-f0-9]{4}••••$/, '掩码不应出现大量星号');
+  assert.ok(key.mask.length <= 12);
+
+  const bad = await fetch(`${BASE}/api/user/keys/${key.id}/reveal`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ password: 'wrong' }),
+  });
+  assert.equal(bad.status, 403);
+  const good = await fetch(`${BASE}/api/user/keys/${key.id}/reveal`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ password: 'test123456' }),
+  });
+  assert.equal(good.status, 200);
+  assert.equal((await good.json()).data.secret, secret);
+});
+
 test('控制台响应式断点齐全', () => {
   const css = fs.readFileSync(path.join(ROOT, 'web', 'styles.css'), 'utf8');
   for (const bp of ['860px', '600px', '1180px', '960px']) {

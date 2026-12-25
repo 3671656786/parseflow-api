@@ -255,6 +255,7 @@ npm test
 1. `.env`, `data/db.json`, and `data/secret.json` contain credentials and are excluded by `.gitignore`.
 2. Online updates (`apikzt update` / `onekey.bat → 8`) back up `data/` and `.env` first, then only replace code.
 3. For public deployment use HTTPS, configure trusted Nginx proxies, and rotate admin passwords and API keys regularly.
+4. Key lists show only a short prefix mask (`apk_xxxx••••`); owners can reveal/copy the full key in "User Center → API Keys" after login-password verification (audited). Copies are encrypted at rest with AES-256-GCM using the server master key; legacy keys without an encrypted copy cannot be recovered and should be rotated.
 
 ## License & Disclaimer
 

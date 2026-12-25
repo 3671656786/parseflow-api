@@ -485,6 +485,16 @@ const EN_PHRASES = [
   ['示例地址已更新', 'Example base URL updated'],
   ['[渲染异常]', '[Render error]'],
   ['创建 API Key', 'Create API Key'],
+  ['请输入登录密码', 'Enter your login password'],
+  ['查看完整 API Key', 'Reveal full API Key'],
+  ['验证失败', 'Verification failed'],
+  ['已验证，密钥仅本次显示', 'Verified — key shown only this time'],
+  ['查看密钥', 'Reveal key'],
+  ['验证并查看', 'Verify & reveal'],
+  ['复制完整密钥', 'Copy full key'],
+  ['登录密码', 'Login password'],
+  ['仅支持本人输入登录密码后查看，操作会记入安全审计。', 'Only the account owner can reveal it after password verification; the action is audited.'],
+  ['请勿在公开渠道分享此密钥；如怀疑泄露请立即禁用并重建。', 'Never share this key publicly; disable and rotate it immediately if compromised.'],
 ];
 
 const TW_PHRASE_RE = new RegExp(TW_PHRASES.map(([k]) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length).join('|'), 'g');

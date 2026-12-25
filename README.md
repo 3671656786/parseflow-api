@@ -263,6 +263,7 @@ npm test
 1. `.env`、`data/db.json`、`data/secret.json` 含凭据，已在 `.gitignore` 排除，绝不入库。
 2. 在线更新（`apikzt update` / `onekey.bat → 8`）只覆盖代码，先自动备份 `data/` 与 `.env`。
 3. 公网部署请配置 HTTPS、Nginx 可信代理与防火墙，并定期更换管理员密码与 API Key。
+4. 密钥列表仅显示精简前缀掩码（`apk_xxxx••••`）；用户可在「用户中心 → API 密钥」输入登录密码校验后查看/复制完整密钥，操作会记入安全审计（密钥副本以服务端主密钥 AES-256-GCM 加密存储）。历史密钥无加密副本时无法找回，请新建替换。
 
 ## 许可与声明
 

@@ -256,6 +256,7 @@ npm test
 1. `.env`、`data/db.json`、`data/secret.json` 含憑據，已在 `.gitignore` 排除，絕不入庫。
 2. 線上更新（`apikzt update` / `onekey.bat → 8`）只覆寫程式碼，先自動備份 `data/` 與 `.env`。
 3. 公開網路部署請設定 HTTPS、Nginx 可信代理與防火牆，並定期更換管理員密碼與 API Key。
+4. 金鑰清單僅顯示精簡前綴遮罩（`apk_xxxx••••`）；使用者可在「使用者中心 → API 金鑰」輸入登入密碼驗證後查看/複製完整金鑰，操作會記入安全稽核（金鑰副本以服務端主金鑰 AES-256-GCM 加密儲存）。歷史金鑰無加密副本時無法找回，請新建替換。
 
 ## 授權與聲明
 

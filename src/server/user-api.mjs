@@ -1,7 +1,8 @@
 /** 用户中心：/api/user/* —— 个人 Key、积分、日志、体验页解析 */
 import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp, baseUrlOf } from '../http.mjs';
 import { currentSessionUser } from '../auth.mjs';
-import { listKeys, publicKeyView, createKey, getKeyById, updateKey, deleteKey, listLogs, clearLogs, getSettings, chargeCredits } from '../store.mjs';
+import { listKeys, publicKeyView, createKey, getKeyById, revealKey, updateKey, deleteKey, listLogs, clearLogs, getSettings, chargeCredits } from '../store.mjs';
+import { audit } from '../audit.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
 import { publicApiList, getApiByPath } from '../registry/index.mjs';
 import { publicBilling, redeemInvite } from '../billing.mjs';
@@ -60,6 +61,14 @@ export async function handleUserApi(req, res, url) {
       dailyLimit: body.dailyLimit || 0,
     });
     return send(200, okEnvelope({ data: { key: publicKeyView(record), secret }, api: 'user.key.create', version: '1.0', elapsedMs: 0, rid }));
+  }
+
+  const revealMatch = /^\/api\/user\/keys\/([a-f0-9]+)\/reveal$/.exec(path);
+  if (revealMatch && method === 'POST') {
+    const r = revealKey(revealMatch[1], user.id, body.password);
+    if (!r.ok) return send(403, errEnvelope({ code: 40301, message: r.message, rid }));
+    audit({ action: 'key.reveal', target: revealMatch[1], username: user.username, ip: clientIp(req) });
+    return send(200, okEnvelope({ data: { secret: r.secret, name: r.name }, api: 'user.key.reveal', version: '1.0', elapsedMs: 0, rid }));
   }
 
   const toggleMatch = /^\/api\/user\/keys\/([a-f0-9]+)\/toggle$/.exec(path);
