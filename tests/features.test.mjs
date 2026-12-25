@@ -73,9 +73,9 @@ test('OpenAPI / Postman / SDK / 状态码 / 教程接口', async () => {
   }
   const tut = await req('/api/tutorials?lang=zh');
   assert.equal(tut.status, 200);
-  assert.ok(tut.json.items.length >= 8);
+  assert.ok(tut.json.data.items.length >= 8);
   const tutEn = await req('/api/tutorials?lang=en');
-  assert.ok(tutEn.json.items.length >= 2);
+  assert.ok(tutEn.json.data.items.length >= 2);
 });
 
 test('批量解析任务队列（202 + 轮询 + CSV 导出）', async () => {

@@ -84,7 +84,7 @@ if /i not "!ANS!"=="n" (
             goto :END
         )
     )
-    echo  [OK] Dependencies ready ^(runtime has zero third-party deps^).
+    echo  [OK] Dependencies ready ^(npm install --omit=dev^).
 )
 
 REM ---------- 6. Start ----------

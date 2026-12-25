@@ -11,6 +11,11 @@
     "start": "node src/main.mjs",
     "dev": "node --watch src/main.mjs",
     "build:engine": "node vendor/build-engine.mjs",
+    "deps": "npm install --omit=dev --no-audit --no-fund",
+    "deps:update": "npm update --omit=dev --no-audit --no-fund",
     "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "dotenv": "^16.6.1"
   }
 }

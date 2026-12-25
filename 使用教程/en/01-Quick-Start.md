@@ -4,7 +4,7 @@
 
 ## Requirements
 - Node.js >= 20 (22 LTS recommended), Windows 10/11 or Ubuntu 22.04 LTS
-- Zero runtime third-party dependencies; no `npm install` needed
+- Minimal backend dependencies (`dotenv` only); setup scripts run `npm install --omit=dev` automatically
 
 ## One-click install
 - Windows: double-click `install.bat`

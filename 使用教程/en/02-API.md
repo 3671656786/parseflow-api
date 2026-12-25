@@ -8,6 +8,25 @@ Parameter `text` accepts a URL or full share text containing a URL; `url` / `lin
 200 success · 202 batch accepted · 400 bad request · 401 invalid key · 403 forbidden/credits · 404 not found · 405 method · 422 parse failure · 429 rate limit · 500 internal · 503 unavailable.
 Full catalog: `GET /status-codes.json`.
 
+## Flexible configuration (avoid hardcoding)
+All examples read the base URL and API key from environment variables and accept any link as a CLI argument, so you can switch between localhost, a domain, or a reverse proxy without editing code:
+
+```bash
+export API_BASE_URL="https://api.your-domain.com"   # or http://127.0.0.1:8790
+export API_KEY="apk_your_key"
+
+node examples/nodejs/parse.mjs "paste any link or share text"
+npx tsx examples/nodejs/parse.ts "https://www.bilibili.com/video/BV..."
+php examples/php/parse.php "paste any link or share text"
+
+curl -X POST "$API_BASE_URL/api/v1/media/parse" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"paste any link or share text"}'
+```
+
+You can also change the example base URL live in the site's "User Center → Examples" tab.
+
 ## Examples
 - Node.js: `examples/nodejs/parse.mjs`
 - TypeScript: `examples/nodejs/parse.ts`

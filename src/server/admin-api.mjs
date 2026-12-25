@@ -184,6 +184,9 @@ export async function handleAdminApi(req, res, url) {
     cacheClear();
     return send(200, okEnvelope({ data: { cleared: true }, api: 'admin.cache.clear', version: VERSION, elapsedMs: 0, rid }));
   }
+  if (path === '/admin/api/analytics' && method === 'GET') {
+    return send(200, okEnvelope({ data: buildAnalytics({ limit: 5000 }), api: 'admin.analytics', version: VERSION, elapsedMs: 0, rid }));
+  }
   if (path === '/admin/api/status-codes' && method === 'GET') {
     return send(200, okEnvelope({ data: statusCatalog(), api: 'admin.status-codes', version: VERSION, elapsedMs: 0, rid }));
   }

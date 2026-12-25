@@ -70,7 +70,7 @@ else
   info "已存在 .env，保留原配置"
 fi
 
-# 4. 自动下载依赖（运行时零依赖，仍执行 npm install 便于后续扩展）
+# 4. 自动下载依赖（npm install --omit=dev，支持 package.json 声明的后端依赖）
 info "检查 / 安装依赖..."
 cd "$TARGET"
 if ! npm install --omit=dev --silent; then

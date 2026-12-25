@@ -2,23 +2,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// 轻量 .env 加载（不覆盖已存在的环境变量）
-(() => {
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// 优先使用 dotenv 解析 .env（支持引号/注释/export），未安装依赖时降级到内置轻量解析
+try {
+  const dotenv = await import('dotenv');
+  dotenv.config({ path: path.join(ROOT, '.env'), override: false });
+} catch {
   try {
-    const text = fs.readFileSync(path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), '.env'), 'utf8');
+    const text = fs.readFileSync(path.join(ROOT, '.env'), 'utf8');
     for (const line of text.split(/\r?\n/)) {
       const s = line.trim();
       if (!s || s.startsWith('#')) continue;
       const i = s.indexOf('=');
       if (i <= 0) continue;
-      const k = s.slice(0, i).trim();
-      const v = s.slice(i + 1).trim();
+      const k = s.slice(0, i).trim().replace(/^export\s+/, '');
+      const v = s.slice(i + 1).trim().replace(/^["']|["']$/g, '');
       if (k && !(k in process.env)) process.env[k] = v;
     }
   } catch { /* .env 可选 */ }
-})();
-
-export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+}
 export const DATA_DIR = process.env.API_PLATFORM_DATA_DIR
   ? path.resolve(process.env.API_PLATFORM_DATA_DIR)
   : path.join(ROOT, 'data');

@@ -174,13 +174,15 @@ export const mediaParseApi = {
     const url = `${baseUrl}${this.path}`;
     return {
       nodejs: `// Node.js 18+（内置 fetch，零依赖）
-const res = await fetch('${url}', {
+// 运行：API_BASE_URL=https://your-domain API_KEY=apk_xxx node parse.mjs "粘贴任意链接或含链接文本"
+const BASE = process.env.API_BASE_URL || '${baseUrl}';
+const API_KEY = process.env.API_KEY || '${key}';
+const TEXT = process.argv[2] || '粘贴 B站 / 抖音 / 小红书 / 快手 / TikTok / X / Telegram 分享链接';
+
+const res = await fetch(BASE + '${this.path}', {
   method: 'POST',
-  headers: {
-    'Content-Type': 'application/json',
-    'Authorization': 'Bearer ${key}'
-  },
-  body: JSON.stringify({ text: '粘贴 B站 / 抖音 / 小红书 / 快手 / TikTok / X / Telegram 分享链接' })
+  headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + API_KEY },
+  body: JSON.stringify({ text: TEXT })
 });
 const json = await res.json();
 if (res.status >= 200 && res.status < 300) {
@@ -190,48 +192,51 @@ if (res.status >= 200 && res.status < 300) {
 }`,
 
       typescript: `// TypeScript（Node.js 18+）
+// 运行：API_BASE_URL=https://your-domain API_KEY=apk_xxx npx tsx parse.ts "粘贴任意链接"
 interface ApiEnvelope<T> {
-  code: number;
-  message: string;
-  requestId: string;
-  data: T | null;
+  code: number; message: string; requestId: string; data: T | null;
 }
 interface ParseData {
-  source: string;
-  platform: string;
-  platformName: string;
-  title: string;
-  author: string;
-  cover: string;
-  videoUrl: string | null;
-  images: string[];
+  source: string; platform: string; platformName: string;
+  title: string; author: string; cover: string;
+  videoUrl: string | null; images: string[];
 }
 
-const res = await fetch('${url}', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json',
-    'Authorization': 'Bearer ${key}'
-  },
-  body: JSON.stringify({ text: 'https://www.bilibili.com/video/BV...' })
-});
-const json = (await res.json()) as ApiEnvelope<ParseData>;
-if (res.status < 200 || res.status >= 300 || !json.data) throw new Error('HTTP ' + res.status + ': ' + json.message);
-console.log(json.data.platformName, json.data.title, json.data.videoUrl);`,
+const BASE = process.env.API_BASE_URL ?? '${baseUrl}';
+const API_KEY = process.env.API_KEY ?? '${key}';
+
+export async function parseShareText(text: string): Promise<ApiEnvelope<ParseData>> {
+  const res = await fetch(BASE + '${this.path}', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + API_KEY },
+    body: JSON.stringify({ text })
+  });
+  const json = (await res.json()) as ApiEnvelope<ParseData>;
+  if (res.status < 200 || res.status >= 300 || !json.data) throw new Error('HTTP ' + res.status + ': ' + json.message);
+  return json;
+}
+
+parseShareText(process.argv[2] ?? 'https://www.bilibili.com/video/BV1xx411c7mD')
+  .then((r) => console.log(r.data!.platformName, r.data!.title, r.data!.videoUrl));`,
 
       php: `<?php
 // PHP 8.0+（cURL 扩展，PHP 8.3.38 已验证）
-$ch = curl_init('${url}');
+// 运行：API_BASE_URL=https://your-domain API_KEY=apk_xxx php parse.php "粘贴任意链接"
+declare(strict_types=1);
+
+$baseUrl = getenv('API_BASE_URL') ?: '${baseUrl}';
+$apiKey  = getenv('API_KEY') ?: '${key}';
+$text    = $argv[1] ?? '粘贴 B站 / 抖音 / 小红书 / 快手 / TikTok / X / Telegram 分享链接';
+
+$ch = curl_init($baseUrl . '${this.path}');
 curl_setopt_array($ch, [
     CURLOPT_POST => true,
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_HTTPHEADER => [
         'Content-Type: application/json',
-        'Authorization: Bearer ${key}',
+        'Authorization: Bearer ' . $apiKey,
     ],
-    CURLOPT_POSTFIELDS => json_encode([
-        'text' => '粘贴 B站 / 抖音 / 小红书 / 快手 / TikTok / X / Telegram 分享链接',
-    ], JSON_UNESCAPED_UNICODE),
+    CURLOPT_POSTFIELDS => json_encode(['text' => $text], JSON_UNESCAPED_UNICODE),
     CURLOPT_TIMEOUT => 45,
 ]);
 $body = curl_exec($ch);

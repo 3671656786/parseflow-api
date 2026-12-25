@@ -22,6 +22,26 @@
 
 完整码表：`GET /status-codes.json`。
 
+## 灵活配置（不要写死地址与密钥）
+所有示例均通过环境变量读取服务地址与密钥，链接由命令行参数传入，可随时切换本地 / 域名 / 反代地址：
+
+```bash
+export API_BASE_URL="https://api.your-domain.com"   # 本地开发可设为 http://127.0.0.1:8790
+export API_KEY="apk_你的密钥"
+
+node examples/nodejs/parse.mjs "粘贴任意平台的链接或整段分享文案"
+npx tsx examples/nodejs/parse.ts "https://www.bilibili.com/video/BV..."
+php examples/php/parse.php "7.22 复制打开抖音，看看【示例】https://v.douyin.com/xxxxx/"
+
+# cURL 同样使用变量
+curl -X POST "$API_BASE_URL/api/v1/media/parse" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"粘贴任意链接或含链接文本"}'
+```
+
+在网站「用户中心 → 调用示例」里可直接修改示例 API 地址，实时重新生成各语言代码。如需新增接口，按 `src/registry/api-template.mjs` 注册即可。
+
 ## 示例
 - Node.js：`examples/nodejs/parse.mjs`
 - TypeScript：`examples/nodejs/parse.ts`

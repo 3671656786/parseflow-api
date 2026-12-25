@@ -7,7 +7,7 @@
 
 > ⚠️ **In Development**: the project is actively evolving; API contracts, configuration, and features may change. Not yet recommended for mission-critical production use.
 
-A self-hosted, extensible SaaS API platform for multi-platform media parsing. Built on Node.js native ESM with **zero runtime third-party dependencies** (no `node_modules`, no CDN links), one-click setup for Windows / Ubuntu 22.04, and **100% local parsing — no upstream services**. [简体中文](README.md) | [繁體中文](README.zh-TW.md) | English
+A self-hosted, extensible SaaS API platform for multi-platform media parsing. Built on Node.js native ESM with **minimal backend dependencies** (`dotenv` only, auto-installed/updated by setup scripts, no CDN links), one-click setup for Windows / Ubuntu 22.04, and **100% local parsing — no upstream parsing services**. [简体中文](README.md) | [繁體中文](README.zh-TW.md) | English
 
 ## Features
 
@@ -18,6 +18,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 - 🤖 **kakake plugin adapter**: `integrations/kakake-plugin/kakake-plugin-parseflow` drops straight into kakake's `plugins/`
 - ⬆️ **One-click scripts**: `install.*` and `onekey.*` for Windows and Linux; Linux system command `apikzt`
 - 🌏 **Cross-platform & reverse proxy**: Ubuntu 22.04 systemd / Docker Compose; trusted Nginx real-IP detection
+- 🖥️ **Separate console pages**: `/user` and `/admin` as dedicated pages with a sidebar dashboard, KPI cards, analytics, plans/credits, webhooks, scheduled tasks, cache, and 2FA — responsive on desktop, tablet, and mobile
 
 ## Architecture
 
@@ -92,7 +93,7 @@ Both scripts preserve existing `data/` and `.env` on update.
 ### Manual Run (Windows / Linux)
 
 ```bash
-npm install --omit=dev       # zero runtime deps, can be skipped
+npm install --omit=dev       # install backend deps (also automated by setup/update scripts)
 cp .env.example .env         # optional: port & initial admin password
 node src/main.mjs
 # Console: http://127.0.0.1:8790

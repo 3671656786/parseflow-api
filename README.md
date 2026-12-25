@@ -7,7 +7,7 @@
 
 > ⚠️ **当前处于开发阶段（In Development）**：项目持续迭代中，接口契约、配置与功能可能调整，暂不建议用于生产关键业务。
 
-一个独立、可自托管的多平台媒体解析 SaaS API 平台。基于 Node.js 原生 ESM，**零运行时第三方依赖**（无 `node_modules`、无 CDN 外链），支持 Windows / Ubuntu 22.04 一键部署，**全程本地解析、不依赖任何上游服务**。简体中文 | [繁體中文](README.zh-TW.md) | [English](README.en-US.md)
+一个独立、可自托管的多平台媒体解析 SaaS API 平台。基于 Node.js 原生 ESM，**依赖精简**（仅 `dotenv`，安装脚本自动下载/更新，无 CDN 外链），支持 Windows / Ubuntu 22.04 一键部署，**全程本地解析、不依赖任何上游解析服务**。简体中文 | [繁體中文](README.zh-TW.md) | [English](README.en-US.md)
 
 ## 特性
 
@@ -22,6 +22,7 @@
 - 🌏 **跨系统与反代**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真实 IP 识别（防伪造）
 - 📦 **完整运营能力**：批量解析队列、直链诊断（零流量代理）、OpenAPI / Postman / SDK、套餐与积分流水、Webhook 回调、统计看板、Key 精细化权限、热点缓存与并发控制、定时监控、2FA 与审计、注册邮箱验证码
 - 📖 **站内教程**：8 篇简体/繁體教程 + 英文教程，网站「使用教程」页直接阅读
+- 🖥️ **独立控制台页面**：`/user` 用户中心、`/admin` 管理后台各自独立，左侧边栏工作台 + 概览 KPI、调用统计、套餐积分、Webhook、定时任务、缓存与 2FA，桌面/平板/手机全适配
 - ⚡ **浏览器本地缓存**：静态资源内容哈希版本化 + ETag 304，服务端未更新不重复下载，只传改动文件；图片/附件永久强缓存，回访零流量
 - 🔌 **预留扩展**：声明式 API 注册表与适配器模板，后续新增接口自动接入鉴权、限流、计费、日志、文档与 SDK
 
@@ -54,7 +55,7 @@
 
 | 路径 | 说明 |
 |---|---|
-| `src/main.mjs` | HTTP 入口，零第三方依赖 |
+| `src/main.mjs` | HTTP 入口与静态资源缓存 |
 | `src/engines/media-engine.mjs` | 内置 8 平台解析引擎（esbuild 打包） |
 | `src/engines/local-platforms.mjs` | 本地扩展 45 平台 TS/JS 解析器 |
 | `src/registry/` | 声明式 API 注册表与平台域名目录 |
@@ -100,7 +101,7 @@ Invoke-WebRequest -Uri https://raw.githubusercontent.com/3671656786/parseflow-ap
 ### 手动运行（Windows / Linux 通用）
 
 ```bash
-npm install --omit=dev       # 运行时零第三方依赖，可跳过
+npm install --omit=dev       # 自动安装后端依赖（脚本也会自动执行/更新）
 cp .env.example .env         # 可选：设置端口与初始管理员密码
 node src/main.mjs
 # 控制台: http://127.0.0.1:8790

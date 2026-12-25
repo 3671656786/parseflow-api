@@ -1,8 +1,10 @@
-/* ParseFlow 控制台：前台体验 / API 文档 / 用户中心 / 管理后台（零依赖，兼容桌面与移动端） */
+/* ParseFlow 控制台：前台体验 / API 文档 / 用户中心 / 管理后台（桌面 / 平板 / 手机自适应） */
 import { getLang, setLang, applyI18n, translateText } from './i18n.js';
 const $ = (sel, root = document) => root.querySelector(sel);
 const app = $('#app');
-const navEl = $('#mainNav');
+const navEl = $('#sidebarNav');
+const breadcrumbEl = $('#breadcrumb');
+const PAGE = document.body.dataset.page || 'home';
 const authArea = $('#authArea');
 const backdrop = $('#modalBackdrop');
 const modalBody = $('#modalBody');
@@ -18,12 +20,16 @@ const state = {
   userTab: 'overview',
   adminTab: 'overview',
   exampleLang: 'nodejs',
+  exampleBase: '',
   platformFilter: 'builtin',
   parseResult: null,
   parsing: false,
   selectedKey: '',
   tutorialDocs: [],
   tutorialIndex: 0,
+  tutorialError: '',
+  userExtras: {},
+  health: null,
 };
 
 function esc(v) {
@@ -46,6 +52,7 @@ function toast(msg, isError = false) {
 async function api(path, options = {}) {
   const res = await fetch(path, {
     credentials: 'same-origin',
+    cache: 'no-store',
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...options,
     body: options.body && typeof options.body !== 'string' ? JSON.stringify(options.body) : options.body,
@@ -54,32 +61,36 @@ async function api(path, options = {}) {
   return { ...json, status: res.status, ok: res.status >= 200 && res.status < 300 };
 }
 function codeExamples(baseUrl, apiKey) {
-  const url = `${baseUrl}/api/v1/media/parse`;
+  const base = baseUrl || location.origin;
   const key = apiKey || 'YOUR_API_KEY';
+  const tip = '# 提示：把 API_BASE_URL / API_KEY 配到环境变量，TEXT 或命令行参数换成任意分享链接';
   return {
-    curl: `# POST：链接或含链接文本
-curl -X POST '${url}' \\
+    curl: `${tip}
+BASE="\${API_BASE_URL:-${base}}"
+API_KEY="\${API_KEY:-${key}}"
+TEXT="7.22 复制打开抖音，看看【示例】https://v.douyin.com/xxxxx/"
+
+# POST：链接或含链接文本
+curl -X POST "$BASE/api/v1/media/parse" \\
   -H 'Content-Type: application/json' \\
-  -H 'Authorization: Bearer ${key}' \\
-  -d '{"text":"7.22 复制打开抖音，看看【示例】https://v.douyin.com/xxxxx/"}'
+  -H "Authorization: Bearer $API_KEY" \\
+  --data-binary "$(printf '{"text":"%s"}' "$TEXT")"
 
 # GET：直接传 url 参数（密钥放请求头或 ?key=）
-curl -G '${url}' \\
-  -H 'Authorization: Bearer ${key}' \\
+curl -G "$BASE/api/v1/media/parse" \\
+  -H "Authorization: Bearer $API_KEY" \\
   --data-urlencode 'url=https://www.bilibili.com/video/BV1xx411c7mD'`,
 
-    nodejs: `// Node.js 18+（内置 fetch，零依赖，可直接运行）
-const BASE = '${baseUrl}';
-const API_KEY = '${key}';
-const TEXT = '7.22 复制打开抖音，看看【示例】https://www.bilibili.com/video/BV1xx411c7mD 复制此链接'; // 支持含链接文本
+    nodejs: `// Node.js 18+（内置 fetch，零依赖）
+// 运行：API_BASE_URL=https://your-domain API_KEY=apk_xxx node parse.mjs "粘贴任意链接或含链接文本"
+const BASE = process.env.API_BASE_URL || '${base}';
+const API_KEY = process.env.API_KEY || '${key}';
+const TEXT = process.argv[2] || '7.22 复制打开抖音，看看【示例】https://www.bilibili.com/video/BV1xx411c7mD 复制此链接';
 
 async function parse(text) {
   const res = await fetch(BASE + '/api/v1/media/parse', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + API_KEY,
-    },
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + API_KEY },
     body: JSON.stringify({ text }),
   });
   const json = await res.json();
@@ -98,20 +109,19 @@ parse(TEXT).then(({ data, meta }) => {
 }).catch((e) => { console.error('解析失败：', e.message); process.exitCode = 1; });`,
 
     typescript: `// TypeScript（Node.js 18+，可用 tsx parse.ts 运行）
+// 运行：API_BASE_URL=https://your-domain API_KEY=apk_xxx npx tsx parse.ts "粘贴任意链接"
 interface Envelope<T> {
-  ok: boolean; code: number; message: string; requestId: string;
+  code: number; message: string; requestId: string;
   data: T | null; meta?: { api: string; version: string; elapsedMs: number };
 }
 interface MediaData {
-  source: 'builtin' | 'local-ext';
-  platform: string; platformName: string; type: string;
+  source: string; platform: string; platformName: string; type: string;
   title: string; description: string; author: string;
   cover: string; videoUrl: string | null; images: string[];
-  audioUrl: string; stats: Record<string, number>;
 }
 
-const BASE = '${baseUrl}';
-const API_KEY = '${key}';
+const BASE = process.env.API_BASE_URL ?? '${base}';
+const API_KEY = process.env.API_KEY ?? '${key}';
 
 export async function parseShareText(text: string): Promise<Envelope<MediaData>> {
   const res = await fetch(BASE + '/api/v1/media/parse', {
@@ -124,17 +134,18 @@ export async function parseShareText(text: string): Promise<Envelope<MediaData>>
   return json;
 }
 
-parseShareText('https://www.bilibili.com/video/BV1xx411c7mD')
+parseShareText(process.argv[2] ?? 'https://www.bilibili.com/video/BV1xx411c7mD')
   .then((r) => console.log(r.data!.platformName, r.data!.title, r.data!.videoUrl))
   .catch((e: unknown) => console.error(e));`,
 
     php: `<?php
-// PHP 8.0+（cURL 扩展，PHP 8.3.38 已实测通过）
+// PHP 8.0+（cURL 扩展，PHP 8.3.38 已验证）
+// 运行：API_BASE_URL=https://your-domain API_KEY=apk_xxx php parse.php "粘贴任意链接"
 declare(strict_types=1);
 
-$baseUrl = '${baseUrl}';
-$apiKey  = '${key}';
-$text    = '7.22 复制打开抖音，看看【示例】https://www.bilibili.com/video/BV1xx411c7mD 复制此链接';
+$baseUrl = getenv('API_BASE_URL') ?: '${base}';
+$apiKey  = getenv('API_KEY') ?: '${key}';
+$text    = $argv[1] ?? '7.22 复制打开抖音，看看【示例】https://www.bilibili.com/video/BV1xx411c7mD 复制此链接';
 
 $ch = curl_init($baseUrl . '/api/v1/media/parse');
 curl_setopt_array($ch, [
@@ -149,42 +160,98 @@ curl_setopt_array($ch, [
 ]);
 $body = curl_exec($ch);
 $err  = curl_error($ch);
+$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
 curl_close($ch);
 if ($body === false) throw new RuntimeException('请求失败：' . $err);
 
 $json = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
-if (empty($json['ok'])) {
-    fwrite(STDERR, '解析失败 [' . ($json['code'] ?? -1) . ']：' . ($json['message'] ?? '未知') . PHP_EOL);
+if ($status < 200 || $status >= 300) {
+    fwrite(STDERR, '解析失败 HTTP ' . $status . ': ' . ($json['message'] ?? '未知错误') . PHP_EOL);
     exit(1);
 }
 $data = $json['data'];
-echo '平台：', $data['platformName'], PHP_EOL;
-echo '标题：', $data['title'], PHP_EOL;
-echo '作者：', $data['author'], PHP_EOL;
-echo '视频：', $data['videoUrl'] ?? '（无）', PHP_EOL;
-echo '图集：', count($data['images'] ?? []), ' 张', PHP_EOL;`,
+echo $data['platformName'], ' | ', $data['title'], PHP_EOL;
+echo $data['videoUrl'] ?? '', PHP_EOL;`,
   };
 }
 
 /* ───────────── 导航与登录态 ───────────── */
 
-function   syncRoute() {
-  const hash = (location.hash || '#/home').replace(/^#\/?/, '');
-  const [route] = hash.split('/');
-  state.route = ['home', 'docs', 'tutorials', 'user', 'admin'].includes(route) ? route : 'home';
-  if (state.route === 'user' && !state.user) state.route = 'home';
-  if (state.route === 'admin' && state.user?.role !== 'admin') state.route = 'home';
+function syncRoute() {
+  if (PAGE === 'user') {
+    state.route = 'user';
+    const tab = new URLSearchParams(location.search).get('tab');
+    if (tab) state.userTab = tab;
+  } else if (PAGE === 'admin') {
+    state.route = 'admin';
+    const tab = new URLSearchParams(location.search).get('tab');
+    if (tab) state.adminTab = tab;
+  }
+  else {
+    const hash = (location.hash || '#/home').replace(/^#\/?/, '');
+    const [route] = hash.split('/');
+    state.route = ['home', 'docs', 'tutorials'].includes(route) ? route : 'home';
+  }
+}
+
+function sidebarGroup(label, items, activeKey) {
+  return `<div class="sidebar-group-label">${label}</div><div class="sidebar-group">${items.map((it) => {
+    const active = it.key === activeKey ? ' active' : '';
+    if (it.action) return `<button type="button" class="sidebar-item${active}" data-action="${it.action}" data-value="${esc(it.value || '')}"><span class="si">${it.icon || '·'}</span><span>${esc(it.label)}</span></button>`;
+    return `<a href="${it.href}" class="sidebar-item${active}"><span class="si">${it.icon || '·'}</span><span>${esc(it.label)}</span></a>`;
+  }).join('')}</div>`;
 }
 
 function renderNav() {
-  const items = [
-    { key: 'home', label: '前台体验', href: '#/home' },
-    { key: 'docs', label: 'API 文档', href: '#/docs' },
-    { key: 'tutorials', label: '使用教程', href: '#/tutorials' },
-    ...(state.user ? [{ key: 'user', label: '用户中心', href: '#/user' }] : []),
-    ...(state.user?.role === 'admin' ? [{ key: 'admin', label: '管理后台', href: '#/admin' }] : []),
-  ];
-  navEl.innerHTML = items.map((it) => `<a href="${it.href}" class="${state.route === it.key ? 'active' : ''}">${esc(it.label)}</a>`).join('');
+  let groups = '';
+  let crumb = '控制台 / 概览';
+  if (PAGE === 'user') {
+    const tab = state.userTab;
+    groups = sidebarGroup('概览', [
+      { key: 'overview', label: '概览', icon: '◈', action: 'utab', value: 'overview' },
+      { key: 'analytics', label: '调用统计', icon: '▤', action: 'utab', value: 'analytics' },
+      { key: 'logs', label: '调用日志', icon: '≡', action: 'utab', value: 'logs' },
+    ], tab) + sidebarGroup('API 资源', [
+      { key: 'keys', label: 'API 密钥', icon: '⚿', action: 'utab', value: 'keys' },
+      { key: 'examples', label: '调用示例', icon: '⌘', action: 'utab', value: 'examples' },
+      { key: 'cache', label: '缓存管理', icon: '◌', action: 'utab', value: 'cache' },
+    ], tab) + sidebarGroup('运营', [
+      { key: 'billing', label: '套餐与积分', icon: '▣', action: 'utab', value: 'billing' },
+      { key: 'webhooks', label: 'Webhook', icon: '↗', action: 'utab', value: 'webhooks' },
+      { key: 'tasks', label: '定时任务', icon: '◷', action: 'utab', value: 'tasks' },
+    ], tab) + sidebarGroup('账户', [
+      { key: 'profile', label: '个人资料与安全', icon: '◎', action: 'utab', value: 'profile' },
+      { key: 'home', label: '返回前台', icon: '←', href: '/' },
+      ...(state.user?.role === 'admin' ? [{ key: 'admin', label: '管理后台', icon: '⚙', href: '/admin' }] : []),
+    ], tab);
+    crumb = '控制台 / 用户中心 / ' + ({ overview: '概览', analytics: '调用统计', keys: 'API 密钥', examples: '调用示例', logs: '调用日志', billing: '套餐与积分', webhooks: 'Webhook', tasks: '定时任务', cache: '缓存管理', profile: '个人资料' }[tab] || '概览');
+  } else if (PAGE === 'admin') {
+    const tab = state.adminTab;
+    groups = sidebarGroup('管理', [
+      { key: 'overview', label: '概览', icon: '◈', action: 'atab', value: 'overview' },
+      { key: 'analytics', label: '全站统计', icon: '▤', action: 'atab', value: 'analytics' },
+      { key: 'logs', label: '全站日志', icon: '≡', action: 'atab', value: 'logs' },
+    ], tab) + sidebarGroup('运营', [
+      { key: 'users', label: '用户与积分', icon: '♙', action: 'atab', value: 'users' },
+      { key: 'settings', label: '全局设置', icon: '⚙', action: 'atab', value: 'settings' },
+    ], tab) + sidebarGroup('导航', [
+      { key: 'home', label: '返回前台', icon: '←', href: '/' },
+      { key: 'user', label: '用户中心', icon: '◎', href: '/user' },
+    ], tab);
+    crumb = '控制台 / 管理后台 / ' + ({ overview: '概览', analytics: '全站统计', users: '用户与积分', settings: '全局设置', logs: '全站日志' }[tab] || '概览');
+  } else {
+    groups = sidebarGroup('平台', [
+      { key: 'home', label: '前台体验', icon: '◈', href: '/#/home' },
+      { key: 'docs', label: 'API 文档', icon: '⌘', href: '/#/docs' },
+      { key: 'tutorials', label: '使用教程', icon: '▤', href: '/#/tutorials' },
+    ], state.route) + sidebarGroup('控制台', [
+      { key: 'user', label: '用户中心', icon: '◎', href: '/user' },
+      ...(state.user?.role === 'admin' ? [{ key: 'admin', label: '管理后台', icon: '⚙', href: '/admin' }] : []),
+    ], state.route);
+    crumb = '控制台 / ' + ({ home: '概览', docs: 'API 文档', tutorials: '使用教程' }[state.route] || '概览');
+  }
+  navEl.innerHTML = groups;
+  if (breadcrumbEl) breadcrumbEl.textContent = crumb;
   const langBtn = $('#langBtn');
   if (langBtn) langBtn.textContent = { 'zh-CN': '简', 'zh-TW': '繁', en: 'EN' }[getLang()] || '简';
   authArea.innerHTML = state.user
@@ -212,6 +279,22 @@ async function refreshState() {
   }
   syncRoute();
   renderNav();
+  renderView();
+  void loadExtras();
+}
+
+async function loadExtras() {
+  const h = await api('/health').catch(() => null);
+  if (h?.ok) state.health = h.data;
+  if (state.user && (PAGE === 'user' || PAGE === 'admin')) {
+    const paths = PAGE === 'admin'
+      ? ['/admin/api/analytics', '/api/user/billing', '/api/user/cache']
+      : ['/api/user/analytics', '/api/user/billing', '/api/user/webhooks', '/api/user/tasks', '/api/user/cache'];
+    const results = await Promise.all(paths.map((p) => api(p).catch(() => null)));
+    for (let i = 0; i < paths.length; i++) {
+      if (results[i]?.ok) state.userExtras[paths[i].split('/').pop()] = results[i].data;
+    }
+  }
   renderView();
 }
 
@@ -286,7 +369,7 @@ function renderHome() {
       <div class="stat-card" style="margin-bottom:10px"><small>1 · 注册登录并进入用户中心</small><strong style="font-size:14px">创建 API Key</strong></div>
       <div class="stat-card" style="margin-bottom:10px"><small>2 · 在代码请求头携带密钥</small><strong class="mono" style="font-size:12px">Authorization: Bearer apk_…</strong></div>
       <div class="stat-card"><small>3 · POST 分享链接获取 JSON</small><strong class="mono" style="font-size:12px">/api/v1/media/parse</strong></div>
-      <div class="btn-row"><a class="btn btn-soft btn-sm" href="#/user">查看调用示例 →</a></div>
+      <div class="btn-row"><a class="btn btn-soft btn-sm" href="/user?tab=examples">查看调用示例 →</a></div>
     </div>
   </div>
 
@@ -330,26 +413,107 @@ async function runParse() {
 
 /* ───────────── 用户中心 ───────────── */
 
+function sparkBars(daily) {
+  const list = (daily || []).slice(-7);
+  const totals = [...Array(Math.max(0, 7 - list.length)).fill(0), ...list.map((d) => d.total || 0)];
+  const max = Math.max(1, ...totals);
+  return `<div class="spark">${totals.map((v, i) => `<i class="${i === totals.length - 1 ? 'last' : ''}" style="height:${v ? Math.max(4, Math.round((v / max) * 24)) : 3}px" title="${esc(list[i - (totals.length - list.length)]?.date || '')} · ${v} 次"></i>`).join('')}</div>`;
+}
+
+function ovKpi(label, value, foot, bars) {
+  return `<div class="card ov-kpi"><div><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div><div class="kpi-foot">${foot}</div></div>${bars || ''}</div>`;
+}
+
+function renderUserOverview(s) {
+  const an = state.userExtras.analytics || {};
+  const bill = state.userExtras.billing || {};
+  const daily = an.daily || [];
+  const total = an.total ?? s.stats.totalCalls;
+  const rate = an.successRate ?? (total ? Math.round((s.stats.successCalls / Math.max(1, total)) * 1000) / 10 : 0);
+  const avg = an.avgElapsedMs ?? 0;
+  const quota = Math.max(0, Number(s.user.credits) || 0);
+  const quotaMax = Math.max(100, quota, Number(s.settings.creditCostPerCall || 1) * 100);
+  const pct = Math.min(100, Math.round((quota / quotaMax) * 100));
+  const health = state.health;
+  const base = s.baseUrl || location.origin;
+  return `
+  <div class="section-head"><div><h1>概览</h1><p>用量概览、额度与请求量</p></div><span class="chip builtin">开发阶段</span></div>
+  <div class="ov-grid">
+    ${ovKpi('近 24 小时请求', fmtNum(daily[daily.length - 1]?.total ?? s.stats.totalCalls), '按日聚合的请求量', sparkBars(daily))}
+    ${ovKpi('累计请求', fmtNum(total), `成功 ${fmtNum(an.success ?? s.stats.successCalls)} · 失败 ${fmtNum(an.failed ?? s.stats.failedCalls)}`, sparkBars(daily))}
+    ${ovKpi('成功率 / 平均耗时', `${rate}%`, `平均 ${fmtNum(avg)}ms · 已消耗 ${fmtNum(an.creditsUsed ?? 0)} 积分`)}
+    <div class="ov-quota">
+      <div class="q-title"><span>剩余额度</span><span class="tag ok">正常</span></div>
+      <div class="q-num">${fmtNum(quota)} <small style="font-size:12px;font-weight:500">积分</small></div>
+      <div class="q-bar"><span style="width:${pct}%"></span></div>
+      <div class="q-foot">可用 ${fmtNum(Math.floor(quota / Math.max(1, s.settings.creditCostPerCall || 1)))} 次解析</div>
+      <button type="button" class="btn btn-primary btn-sm" data-action="utab" data-value="billing">兑换 / 套餐 →</button>
+    </div>
+  </div>
+  <div class="ov-panels">
+    <div class="card"><h3 class="card-title">API 信息</h3><p class="card-sub">已配置密钥即可开始调用</p>
+      <div class="kv-table"><table><tbody>
+        <tr><td>接口地址</td><td class="mono">${esc(base)}/api/v1/media/parse</td></tr>
+        <tr><td>支持方法</td><td>POST / GET</td></tr>
+        <tr><td>密钥数量</td><td>${s.keys.filter((k) => k.enabled).length} 个启用</td></tr>
+        <tr><td>状态</td><td><span class="tag ok">在线</span></td></tr>
+      </tbody></table></div>
+      <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(base)}/api/v1/media/parse">复制地址</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="utab" data-value="keys">管理密钥</button></div>
+    </div>
+    <div class="card"><h3 class="card-title">公告</h3><p class="card-sub">最新平台动态与通知</p>
+      <ul class="ov-list">
+        <li>项目当前处于开发阶段，接口与功能持续迭代<small>2026-12-25 · 请关注版本变更</small></li>
+        <li>静态资源已启用内容哈希本地缓存，回访零流量<small>2026-12-25 · 只传改动文件</small></li>
+        <li>注册需邮箱验证码，请在 .env 配置 SMTP<small>安全提示 · 凭授权码登录</small></li>
+      </ul>
+    </div>
+    <div class="card"><h3 class="card-title">运行状态</h3><p class="card-sub">本机服务与解析引擎状态</p>
+      <div class="switch-row"><div><strong>API 服务</strong><small>运行时间 ${health ? Math.floor(health.uptime / 3600) + 'h ' + Math.floor((health.uptime % 3600) / 60) + 'm' : '—'}</small></div><span class="tag ok">正常</span></div>
+      <div class="switch-row"><div><strong>解析引擎</strong><small>内置 8 平台 + 本地扩展 45 平台</small></div><span class="tag ok">本地运行</span></div>
+      <div class="switch-row"><div><strong>下载模式</strong><small>仅返回 CDN 直链，流量不经过服务端</small></div><span class="tag ok">零代理</span></div>
+    </div>
+  </div>
+  <div class="card ov-faq"><h3 class="card-title">常见问题</h3><p class="card-sub">接入前常见疑问</p>
+    <details><summary>如何获取 API Key？</summary><p>进入「API 密钥」创建并立即复制保存，密钥仅完整显示一次；调用时在 Authorization 头传 Bearer &lt;KEY&gt;，或使用 X-API-Key 头。</p></details>
+    <details><summary>支持哪些输入格式？</summary><p>支持纯链接与含链接文本（中文分享文案），自动提取 URL；支持内置 8 平台及本地扩展 45 平台。</p></details>
+    <details><summary>积分如何扣除？</summary><p>每次成功解析扣 ${s.settings.creditCostPerCall} 积分，失败不扣费；可在「套餐与积分」查看流水与兑换码。</p></details>
+    <details><summary>下载会消耗服务器带宽吗？</summary><p>不会。服务端只返回可直接下载的 CDN 直链与防盗链请求头提示，文件本体由客户端直连 CDN。</p></details>
+  </div>`;
+}
+
+function renderAnalyticsBlocks(an) {
+  const daily = an.daily || [];
+  const max = Math.max(1, ...daily.map((d) => d.total || 0));
+  return `<div class="grid-stats">
+    <div class="stat-card"><small>总请求</small><strong>${fmtNum(an.total ?? 0)}</strong></div>
+    <div class="stat-card"><small>成功率</small><strong>${an.successRate ?? 0}%</strong></div>
+    <div class="stat-card"><small>平均耗时</small><strong>${fmtNum(an.avgElapsedMs ?? 0)}ms</strong></div>
+    <div class="stat-card"><small>积分消耗</small><strong>${fmtNum(an.creditsUsed ?? 0)}</strong></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h3 class="card-title">调用趋势</h3><p class="card-sub">最近 ${daily.length} 天</p>
+    ${daily.length ? `<div class="bar-chart">${daily.map((d) => `<div class="bc-col"><div class="bc-bar" style="height:${Math.max(3, Math.round((d.total / max) * 100))}px" title="${esc(d.date)} · ${d.total} 次"></div><span class="bc-label">${esc(d.date.slice(5))}</span></div>`).join('')}</div>` : '<div class="empty">暂无统计数据</div>'}
+  </div>
+  <div class="ov-panels">
+    <div class="card"><h3 class="card-title">按平台</h3>${(an.platforms || []).length ? `<div class="table-wrap"><table class="data"><thead><tr><th>平台</th><th>请求</th><th>成功</th><th>平均耗时</th></tr></thead><tbody>${an.platforms.slice(0, 12).map((p) => `<tr><td>${esc(p.platform)}</td><td>${p.total}</td><td>${p.success}</td><td>${Math.round(p.elapsedMs / Math.max(1, p.total))}ms</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">暂无数据</div>'}</div>
+    <div class="card"><h3 class="card-title">按密钥</h3>${(an.keys || []).length ? `<div class="table-wrap"><table class="data"><thead><tr><th>密钥</th><th>请求</th><th>积分</th></tr></thead><tbody>${an.keys.slice(0, 12).map((k) => `<tr><td>${esc(k.keyName)}</td><td>${k.total}</td><td>${k.credits}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">暂无数据</div>'}</div>
+  </div>`;
+}
+
+function renderUserAnalytics() {
+  return `<div class="section-head"><div><h1>调用统计</h1><p>按平台、密钥与日期聚合的成功率、平均耗时与积分消耗</p></div></div>${renderAnalyticsBlocks(state.userExtras.analytics || {})}`;
+}
+
 function renderUserCenter() {
+  if (!state.user) return app.innerHTML = `<div class="section-head"><div><h1>用户中心</h1><p>请先登录以查看个人信息与 API 密钥</p></div></div>
+    <div class="card"><div class="empty">尚未登录<button type="button" class="btn btn-primary btn-sm" style="margin-left:12px" data-action="open-auth">登录 / 注册</button></div></div>`;
   const s = state.userState;
   if (!s) return app.innerHTML = '<div class="card">正在加载…</div>';
-  const tabs = [
-    ['overview', '概览'], ['keys', 'API Key'], ['examples', '调用示例'], ['logs', '调用日志'],
-  ];
+  if (state.userTab === 'overview') return renderUserOverview(s);
+  if (state.userTab === 'analytics') return renderUserAnalytics();
+
   let content = '';
-  if (state.userTab === 'overview') {
-    content = `<div class="grid-stats">
-        <div class="stat-card"><small>积分余额</small><strong>${fmtNum(s.user.credits)}</strong></div>
-        <div class="stat-card"><small>累计调用</small><strong>${fmtNum(s.stats.totalCalls)}</strong></div>
-        <div class="stat-card"><small>成功 / 失败</small><strong>${fmtNum(s.stats.successCalls)} / ${fmtNum(s.stats.failedCalls)}</strong></div>
-        <div class="stat-card"><small>账号 QPS（次/分）</small><strong>${fmtNum(s.user.qps)}</strong></div>
-      </div>
-      <div class="card" style="margin-top:16px"><h3 class="card-title">计费与限流规则</h3>
-        <p class="card-sub">每次成功解析扣 ${s.settings.creditCostPerCall} 积分；用户 QPS ${s.settings.defaultQps} 次/分；平台全局 QPS ${s.settings.globalQps} 次/分；单 Key 可单独设置上限。</p>
-        <div class="btn-row"><a class="btn btn-primary btn-sm" href="#/user" data-action="utab" data-value="keys">立即创建 API Key</a>
-        <a class="btn btn-soft btn-sm" href="#/user" data-action="utab" data-value="examples">查看多语言示例</a></div>
-      </div>`;
-  } else if (state.userTab === 'keys') {
+  if (state.userTab === 'keys') {
     content = `<div class="card"><h3 class="card-title">创建 API Key</h3><p class="card-sub">密钥仅在创建时完整显示一次，请妥善保存</p>
       <div class="form-grid">
         <div class="field"><label>名称</label><input class="input" id="newKeyName" placeholder="例如：我的生产环境" /></div>
@@ -368,14 +532,75 @@ function renderUserCenter() {
       </tbody></table></div>` : '<div class="empty">还没有 API Key，先创建一个吧</div>'}</div>`;
   } else if (state.userTab === 'examples') {
     const key = state.selectedKey || s.keys.find((k) => k.enabled)?.mask || 'YOUR_API_KEY';
-    const codes = codeExamples(s.baseUrl, key);
-    content = `<div class="card"><h3 class="card-title">多语言调用示例</h3><p class="card-sub">同一接口，Node.js / TypeScript / PHP 均可直接调用</p>
-      <div class="field" style="max-width:320px;margin-bottom:14px"><label>示例使用的密钥（可粘贴完整 Key）</label><input class="input mono" id="exampleKey" value="${esc(key)}" /></div>
+    const base = state.exampleBase || s.baseUrl;
+    const codes = codeExamples(base, key);
+    content = `<div class="card"><h3 class="card-title">多语言调用示例</h3><p class="card-sub">同一接口，Node.js / TypeScript / PHP 均可直接调用；地址与密钥均可通过环境变量配置</p>
+      <div class="form-grid" style="margin-bottom:14px">
+        <div class="field"><label>示例 API 地址（可改为任意部署域名）</label><input class="input mono" id="exampleBase" value="${esc(base)}" /></div>
+        <div class="field"><label>示例使用的密钥（可粘贴完整 Key）</label><input class="input mono" id="exampleKey" value="${esc(key)}" /></div>
+      </div>
+      <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="apply-example-base">应用地址并生成示例</button></div>
       <div class="tabs">${['nodejs', 'typescript', 'php'].map((l) => `<button type="button" class="tab ${state.exampleLang === l ? 'active' : ''}" data-action="elang" data-value="${l}">${l === 'nodejs' ? 'Node.js' : l === 'typescript' ? 'TypeScript' : 'PHP 8.3'}</button>`).join('')}</div>
       <pre class="code"><code>${esc(codes[state.exampleLang])}</code></pre>
       <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="copy-code">复制代码</button>
       <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(s.baseUrl + '/api/v1/media/parse')}">复制接口地址</button></div>
       <div class="warn-box" style="margin-top:14px">GET 方式也支持：<code class="mono">GET ${esc(s.baseUrl)}/api/v1/media/parse?url=ENCODED_URL</code>（密钥放 Authorization 头或 ?key= 参数）。跨域 CORS 已开放。</div>
+    </div>`;
+  } else if (state.userTab === 'billing') {
+    const b = state.userExtras.billing || {};
+    content = `<div class="card"><h3 class="card-title">套餐与积分</h3><p class="card-sub">当前余额 ${fmtNum(s.user.credits)} 积分 · 每次成功解析扣 ${s.settings.creditCostPerCall} 积分</p>
+      <div class="grid-stats">${(b.plans || []).filter((p) => p.enabled).map((p) => `<div class="stat-card"><small>${esc(p.name)}</small><strong>${fmtNum(p.credits)} 积分</strong><small>¥${p.price}${p.validityDays ? ' · ' + p.validityDays + ' 天' : ''}</small></div>`).join('')}</div>
+      <div class="form-grid" style="margin-top:16px"><div class="field"><label>邀请码 / 兑换码</label><input class="input" id="redeemCode" placeholder="输入兑换码" /></div></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="redeem">兑换积分</button></div>
+    </div>
+    <div class="card"><h3 class="card-title">积分流水</h3>${(b.ledger || []).length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>变动</th><th>余额</th><th>说明</th></tr></thead><tbody>
+      ${b.ledger.slice(0, 50).map((l) => `<tr><td>${fmtTime(l.at)}</td><td class="${l.delta >= 0 ? 'tag ok' : ''}">${l.delta >= 0 ? '+' : ''}${l.delta}</td><td>${fmtNum(l.balance)}</td><td>${esc(l.reason)}</td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="empty">暂无流水</div>'}</div>`;
+  } else if (state.userTab === 'webhooks') {
+    const wh = state.userExtras.webhooks?.webhooks || [];
+    content = `<div class="card"><h3 class="card-title">新增 Webhook</h3><p class="card-sub">解析完成/失败时主动 POST 通知，支持 HMAC 签名验签</p>
+      <div class="form-grid"><div class="field"><label>回调地址</label><input class="input" id="whUrl" placeholder="https://example.com/hook" /></div>
+      <div class="field"><label>签名密钥（可选）</label><input class="input" id="whSecret" placeholder="留空自动生成" /></div></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-webhook">添加 Webhook</button></div>
+    </div>
+    <div class="card"><h3 class="card-title">我的 Webhook（${wh.length}）</h3>${wh.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>地址</th><th>事件</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      ${wh.map((w) => `<tr><td class="mono">${esc(w.url)}</td><td>${esc((w.events || []).join(', '))}</td><td><span class="tag ${w.enabled ? 'ok' : 'off'}">${w.enabled ? '启用' : '禁用'}</span></td>
+        <td><button type="button" class="btn btn-danger btn-sm" data-action="delete-webhook" data-value="${esc(w.id)}">删除</button></td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="empty">暂无 Webhook</div>'}</div>`;
+  } else if (state.userTab === 'tasks') {
+    const tasks = state.userExtras.tasks?.tasks || [];
+    content = `<div class="card"><h3 class="card-title">新增定时监控任务</h3><p class="card-sub">定时解析订阅链接并按 Webhook 推送变更</p>
+      <div class="form-grid"><div class="field"><label>任务名称</label><input class="input" id="taskName" placeholder="例如：每日热榜" /></div>
+      <div class="field"><label>链接或含链接文本</label><input class="input" id="taskText" placeholder="https://..." /></div>
+      <div class="field"><label>间隔（分钟）</label><input class="input" id="taskInterval" type="number" min="5" value="60" /></div></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-task">创建任务</button></div>
+    </div>
+    <div class="card"><h3 class="card-title">我的任务（${tasks.length}）</h3>${tasks.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>间隔</th><th>上次运行</th><th>操作</th></tr></thead><tbody>
+      ${tasks.map((t) => `<tr><td>${esc(t.name)}</td><td>${t.intervalMinutes} 分钟</td><td>${fmtTime(t.lastRunAt)}</td>
+        <td><button type="button" class="btn btn-soft btn-sm" data-action="run-task" data-value="${esc(t.id)}">立即运行</button>
+        <button type="button" class="btn btn-danger btn-sm" data-action="delete-task" data-value="${esc(t.id)}">删除</button></td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="empty">暂无定时任务</div>'}</div>`;
+  } else if (state.userTab === 'cache') {
+    const c = state.userExtras.cache || {};
+    content = `<div class="card"><h3 class="card-title">热点缓存</h3><p class="card-sub">相同链接在有效期内直接命中缓存，不重复请求远端</p>
+      <div class="grid-stats"><div class="stat-card"><small>缓存条目</small><strong>${fmtNum(c.entries ?? 0)}</strong></div>
+      <div class="stat-card"><small>命中次数</small><strong>${fmtNum(c.hits ?? 0)}</strong></div></div>
+      <div class="btn-row"><button type="button" class="btn btn-danger btn-sm" data-action="clear-cache">清空缓存</button></div>
+    </div>`;
+  } else if (state.userTab === 'profile') {
+    content = `<div class="card"><h3 class="card-title">个人资料</h3>
+      <div class="kv-table"><table><tbody>
+        <tr><td>用户名</td><td>${esc(state.user.username)}</td></tr>
+        <tr><td>角色</td><td>${state.user.role === 'admin' ? '管理员' : '普通用户'}</td></tr>
+        <tr><td>邮箱</td><td>${esc(state.user.email || '未绑定')}</td></tr>
+        <tr><td>积分余额</td><td>${fmtNum(state.user.credits)}</td></tr>
+        <tr><td>账号 QPS</td><td>${fmtNum(state.user.qps)} 次/分</td></tr>
+      </tbody></table></div>
+    </div>
+    <div class="card"><h3 class="card-title">安全与访问</h3><p class="card-sub">两步验证（2FA）与登录保护</p>
+      <div class="switch-row"><div><strong>两步验证 2FA</strong><small>${state.user.twoFactorEnabled ? '已启用，登录需输入动态验证码' : '未启用，建议开启以提升账号安全'}</small></div>
+        <button type="button" class="btn btn-soft btn-sm" data-action="setup-2fa">${state.user.twoFactorEnabled ? '关闭 2FA' : '启用 2FA'}</button></div>
+      <div id="twoFaSlot"></div>
     </div>`;
   } else {
     content = `<div class="card"><div class="section-head"><div><h2 class="card-title">调用日志</h2><p class="card-sub">最近 100 条个人调用记录</p></div>
@@ -387,21 +612,29 @@ function renderUserCenter() {
       </tbody></table></div>` : '<div class="empty">暂无调用记录</div>'}</div>`;
   }
 
-  app.innerHTML = `
-  <div class="section-head"><div><h1>用户中心</h1><p>${esc(s.user.username)} · 余额 ${fmtNum(s.user.credits)} 积分 · 注册于 ${fmtTime(s.user.createdAt)}</p></div></div>
-  <div class="tabs">${tabs.map(([k, label]) => `<button type="button" class="tab ${state.userTab === k ? 'active' : ''}" data-action="utab" data-value="${k}">${label}</button>`).join('')}</div>
-  ${content}`;
+  return content;
 }
 
 /* ───────────── 管理后台 ───────────── */
 
 function renderAdmin() {
+  if (state.user?.role !== 'admin') return app.innerHTML = `<div class="section-head"><div><h1>管理后台</h1><p>仅管理员可访问</p></div></div>
+    <div class="card"><div class="empty">无管理员权限<a class="btn btn-soft btn-sm" style="margin-left:12px" href="/">返回前台</a></div></div>`;
   const s = state.adminState;
   if (!s) return app.innerHTML = '<div class="card">正在加载…</div>';
-  const tabs = [['overview', '总览与引擎'], ['users', '用户与积分'], ['settings', '全局设置'], ['logs', '全站日志']];
   let content = '';
   if (state.adminTab === 'overview') {
-    content = `<div class="grid-stats">
+    const an = state.userExtras.analytics || {};
+    content = `<div class="section-head"><div><h1>概览</h1><p>全站用量、引擎与密钥状态</p></div><span class="chip builtin">开发阶段</span></div>
+    <div class="ov-grid">
+      ${ovKpi('累计请求', fmtNum(an.total ?? s.stats.successCalls + s.stats.failedCalls), `成功 ${fmtNum(an.success ?? s.stats.successCalls)} · 失败 ${fmtNum(an.failed ?? s.stats.failedCalls)}`, sparkBars(an.daily))}
+      ${ovKpi('成功率', `${an.successRate ?? 0}%`, `平均耗时 ${fmtNum(an.avgElapsedMs ?? 0)}ms`)}
+      ${ovKpi('注册用户 / 密钥', `${fmtNum(s.stats.userCount)} / ${fmtNum(s.stats.keyCount)}`, `积分消耗 ${fmtNum(an.creditsUsed ?? 0)}`)}
+      <div class="ov-quota"><div class="q-title"><span>服务状态</span><span class="tag ok">在线</span></div>
+        <div class="q-num">${esc(s.version)}</div><div class="q-foot">本地解析 · 8 + 45 平台</div>
+        <button type="button" class="btn btn-primary btn-sm" data-action="atab" data-value="settings">全局设置 →</button></div>
+    </div>
+    <div class="grid-stats" style="margin-top:14px">
       <div class="stat-card"><small>注册用户</small><strong>${fmtNum(s.stats.userCount)}</strong></div>
       <div class="stat-card"><small>API Key 总数</small><strong>${fmtNum(s.stats.keyCount)}</strong></div>
       <div class="stat-card"><small>成功调用</small><strong>${fmtNum(s.stats.successCalls)}</strong></div>
@@ -456,6 +689,8 @@ function renderAdmin() {
       </div>
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="save-settings">保存设置</button></div>
     </div>`;
+  } else if (state.adminTab === 'analytics') {
+    content = `<div class="section-head"><div><h1>全站统计</h1><p>按平台、密钥与日期聚合的全站调用分析</p></div></div>${renderAnalyticsBlocks(state.userExtras.analytics || {})}`;
   } else {
     content = `<div class="card"><div class="section-head"><div><h2 class="card-title">全站调用日志</h2><p class="card-sub">最近 200 条</p></div>
       <button type="button" class="btn btn-danger btn-sm" data-action="clear-all-logs">清空全部</button></div>
@@ -465,10 +700,7 @@ function renderAdmin() {
         <td class="mono">${esc(l.ip || '')}</td><td title="${esc(l.message)}">${esc((l.message || '').slice(0, 36))}</td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">暂无调用记录</div>'}</div>`;
   }
-  app.innerHTML = `
-  <div class="section-head"><div><h1>管理后台</h1><p>ParseFlow v${esc(s.version)} · 独立运营控制台</p></div></div>
-  <div class="tabs">${tabs.map(([k, label]) => `<button type="button" class="tab ${state.adminTab === k ? 'active' : ''}" data-action="atab" data-value="${k}">${label}</button>`).join('')}</div>
-  ${content}`;
+  return content;
 }
 
 /* ───────────── API 文档与完整示例 ───────────── */
@@ -578,6 +810,10 @@ function renderDocs() {
 
 /* ───────────── 使用教程（从 使用教程/*.md 加载） ───────────── */
 
+function inlineMd(s) {
+  return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+}
+
 function mdToHtml(md) {
   const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
   let html = '', inCode = false, inTable = false;
@@ -591,16 +827,16 @@ function mdToHtml(md) {
     if (/^\|/.test(line)) {
       if (!inTable) { html += '<table><thead><tr>'; inTable = 'head'; }
       const cells = line.split('|').slice(1, -1).map((c) => c.trim());
-      if (inTable === 'head') { html += cells.map((c) => `<th>${esc(c)}</th>`).join('') + '</tr></thead><tbody>'; inTable = 'body'; }
-      else if (!/^[\s|:-]+$/.test(line)) html += '<tr>' + cells.map((c) => `<td>${esc(c)}</td>`).join('') + '</tr>';
+      if (inTable === 'head') { html += cells.map((c) => `<th>${inlineMd(c)}</th>`).join('') + '</tr></thead><tbody>'; inTable = 'body'; }
+      else if (!/^[\s|:-]+$/.test(line)) html += '<tr>' + cells.map((c) => `<td>${inlineMd(c)}</td>`).join('') + '</tr>';
       continue;
     }
     if (inTable) { html += '</tbody></table>'; inTable = false; }
-    if (/^#\s/.test(line)) html += `<h1>${esc(line.replace(/^#\s/, ''))}</h1>`;
-    else if (/^##\s/.test(line)) html += `<h2>${esc(line.replace(/^##\s/, ''))}</h2>`;
-    else if (/^###\s/.test(line)) html += `<h3>${esc(line.replace(/^###\s/, ''))}</h3>`;
-    else if (/^\s*[-*]\s/.test(line)) html += `<li>${esc(line.replace(/^\s*[-*]\s/, ''))}</li>`;
-    else if (line.trim()) html += `<p>${esc(line).replace(/`([^`]+)`/g, '<code>$1</code>')}</p>`;
+    if (/^#\s/.test(line)) html += `<h1>${inlineMd(line.replace(/^#\s/, ''))}</h1>`;
+    else if (/^##\s/.test(line)) html += `<h2>${inlineMd(line.replace(/^##\s/, ''))}</h2>`;
+    else if (/^###\s/.test(line)) html += `<h3>${inlineMd(line.replace(/^###\s/, ''))}</h3>`;
+    else if (/^\s*[-*]\s/.test(line)) html += `<li>${inlineMd(line.replace(/^\s*[-*]\s/, ''))}</li>`;
+    else if (line.trim()) html += `<p>${inlineMd(line)}</p>`;
   }
   if (inCode) html += '</code></pre>';
   if (inTable) html += '</tbody></table>';
@@ -609,16 +845,35 @@ function mdToHtml(md) {
 
 async function loadTutorials() {
   const lang = getLang() === 'en' ? 'en' : 'zh';
-  const res = await api(`/api/tutorials?lang=${encodeURIComponent(lang)}`);
-  state.tutorialDocs = res.ok && Array.isArray(res.data?.items) ? res.data.items : [];
-  if (state.tutorialIndex >= state.tutorialDocs.length) state.tutorialIndex = 0;
-  renderView();
+  state._tutorialError = '';
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    let res;
+    try {
+      res = await api(`/api/tutorials?lang=${encodeURIComponent(lang)}`, { signal: ctrl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+    state.tutorialDocs = res.ok && Array.isArray(res.data?.items) ? res.data.items : [];
+    if (!res.ok) state._tutorialError = res.message || `HTTP ${res.status}`;
+    if (!state.tutorialDocs.length && !state._tutorialError) state._tutorialError = '暂无教程文档';
+    if (state.tutorialIndex >= state.tutorialDocs.length) state.tutorialIndex = 0;
+  } catch (e) {
+    state._tutorialError = e?.name === 'AbortError' ? '加载超时' : (e?.message || '网络异常');
+    state.tutorialDocs = [];
+  } finally {
+    state._tutorialLoaded = true;
+    renderView();
+  }
 }
 
 function renderTutorials() {
   const docs = state.tutorialDocs;
   if (!docs.length) {
-    app.innerHTML = `<div class="section-head"><div><h1>使用教程</h1><p>加载中…</p></div></div><div class="card">正在加载教程…</div>`;
+    const err = state._tutorialError;
+    app.innerHTML = `<div class="section-head"><div><h1>使用教程</h1><p>${err ? '加载失败' : '加载中…'}</p></div></div>
+      <div class="card"><div class="empty">${err ? esc(err) : '正在加载教程…'}${err ? `<div style="margin-top:12px"><button type="button" class="btn btn-primary btn-sm" data-action="tutorial-retry">重试加载</button></div>` : ''}</div></div>`;
     if (!state._tutorialLoaded) { state._tutorialLoaded = true; void loadTutorials(); }
     return;
   }
@@ -633,12 +888,17 @@ function renderTutorials() {
 }
 
 function renderView() {
-  if (state.route === 'tutorials') renderTutorials();
-  else if (state.route === 'docs') renderDocs();
-  else if (state.route === 'user') renderUserCenter();
-  else if (state.route === 'admin') renderAdmin();
-  else renderHome();
-  applyI18n(app, getLang());
+  try {
+    if (PAGE === 'user') app.innerHTML = renderUserCenter();
+    else if (PAGE === 'admin') app.innerHTML = renderAdmin();
+    else if (state.route === 'tutorials') renderTutorials();
+    else if (state.route === 'docs') renderDocs();
+    else renderHome();
+    applyI18n(app, getLang());
+  } catch (e) {
+    console.error('[渲染异常]', e);
+    app.innerHTML = `<div class="card"><div class="empty">界面渲染异常：${esc(e?.message || e)}</div></div>`;
+  }
 }
 
 /* ───────────── 登录 / 注册弹窗 ───────────── */
@@ -706,16 +966,17 @@ document.addEventListener('click', async (e) => {
   if (action === 'filter') { state.platformFilter = value; return renderView(); }
   if (action === 'copy' || action === 'copy-json' || action === 'copy-code') {
     const text = action === 'copy-json' ? JSON.stringify(state.parseResult, null, 2)
-      : action === 'copy-code' ? codeExamples(state.userState?.baseUrl || location.origin, $('#exampleKey')?.value || 'YOUR_API_KEY')[state.exampleLang]
+      : action === 'copy-code' ? codeExamples($('#exampleBase')?.value || state.userState?.baseUrl || location.origin, $('#exampleKey')?.value || 'YOUR_API_KEY')[state.exampleLang]
       : value || '';
     try { await navigator.clipboard.writeText(text); toast('已复制到剪贴板'); }
     catch { toast('复制失败，请手动选择文本', true); }
     return;
   }
-  if (action === 'utab') { state.userTab = value; return renderView(); }
-  if (action === 'atab') { state.adminTab = value; return renderView(); }
+  if (action === 'utab') { state.userTab = value; renderNav(); closeSidebar(); return renderView(); }
+  if (action === 'atab') { state.adminTab = value; renderNav(); closeSidebar(); return renderView(); }
   if (action === 'dtab') { state.docsTab = value; return renderView(); }
   if (action === 'tutorial') { state.tutorialIndex = Number(value) || 0; return renderView(); }
+  if (action === 'tutorial-retry') { state._tutorialLoaded = false; state.tutorialDocs = []; state._tutorialError = ''; return renderView(); }
   if (action === 'send-email-code') {
     const email = $('#authEmail')?.value.trim();
     if (!email) return toast('请先填写邮箱', true);
@@ -724,6 +985,13 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (action === 'elang') { state.exampleLang = value; return renderView(); }
+  if (action === 'apply-example-base') {
+    const v = $('#exampleBase')?.value.trim();
+    if (!v || !/^https?:\/\//i.test(v)) return toast('请输入合法的 http(s) 地址', true);
+    state.exampleBase = v.replace(/\/+$/, '');
+    state.selectedKey = $('#exampleKey')?.value.trim() || state.selectedKey;
+    toast('示例地址已更新'); return renderView();
+  }
   if (action === 'docs-try') {
     const text = $('#tryText')?.value.trim();
     if (!text) return toast('请输入链接或含链接文本', true);
@@ -764,6 +1032,65 @@ document.addEventListener('click', async (e) => {
     const res = await api('/api/user/logs', { method: 'DELETE' });
     if (!res.ok) return toast(res.message, true);
     toast('已清空'); return refreshState();
+  }
+  if (action === 'redeem') {
+    const res = await api('/api/user/redeem', { method: 'POST', body: { code: $('#redeemCode')?.value.trim() } });
+    if (!res.ok) return toast(res.message, true);
+    toast('兑换成功'); return refreshState();
+  }
+  if (action === 'create-webhook') {
+    const res = await api('/api/user/webhooks', { method: 'POST', body: { url: $('#whUrl')?.value.trim(), secret: $('#whSecret')?.value.trim() } });
+    if (!res.ok) return toast(res.message, true);
+    toast('Webhook 已添加'); return refreshState();
+  }
+  if (action === 'delete-webhook') {
+    const res = await api(`/api/user/webhooks/${value}`, { method: 'DELETE' });
+    if (!res.ok) return toast(res.message, true);
+    toast('已删除'); return refreshState();
+  }
+  if (action === 'create-task') {
+    const res = await api('/api/user/tasks', { method: 'POST', body: { name: $('#taskName')?.value.trim(), text: $('#taskText')?.value.trim(), intervalMinutes: Number($('#taskInterval')?.value) || 60 } });
+    if (!res.ok) return toast(res.message, true);
+    toast('任务已创建'); return refreshState();
+  }
+  if (action === 'run-task') {
+    const res = await api(`/api/user/tasks/${value}/run`, { method: 'POST' });
+    if (!res.ok) return toast(res.message, true);
+    toast('已触发执行'); return refreshState();
+  }
+  if (action === 'delete-task') {
+    const res = await api(`/api/user/tasks/${value}`, { method: 'DELETE' });
+    if (!res.ok) return toast(res.message, true);
+    toast('已删除'); return refreshState();
+  }
+  if (action === 'clear-cache') {
+    const res = await api('/api/user/cache', { method: 'DELETE' });
+    if (!res.ok) return toast(res.message, true);
+    toast('缓存已清空'); return refreshState();
+  }
+  if (action === 'setup-2fa') {
+    const slot = $('#twoFaSlot');
+    if (state.user.twoFactorEnabled) {
+      const code = prompt('请输入 6 位动态验证码或登录密码以关闭 2FA：');
+      if (!code) return;
+      const res = await api('/api/auth/2fa/disable', { method: 'POST', body: { code } });
+      if (!res.ok) return toast(res.message, true);
+      toast('2FA 已关闭'); return refreshState();
+    }
+    const pass = prompt('请输入登录密码以生成 2FA 密钥：');
+    if (!pass) return;
+    const res = await api('/api/auth/2fa/setup', { method: 'POST', body: { password: pass } });
+    if (!res.ok) return toast(res.message, true);
+    if (slot) slot.innerHTML = `<div class="secret-box" style="margin-top:12px"><code class="mono" style="flex:1;word-break:break-all">${esc(res.data.secret)}</code>
+      <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(res.data.secret)}">复制</button></div>
+      <div class="form-grid" style="margin-top:12px"><div class="field"><label>输入验证器中的 6 位动态码以启用</label><input class="input" id="twoFaCode" placeholder="000000" /></div></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="enable-2fa">启用 2FA</button></div>`;
+    return;
+  }
+  if (action === 'enable-2fa') {
+    const res = await api('/api/auth/2fa/enable', { method: 'POST', body: { code: $('#twoFaCode')?.value.trim() } });
+    if (!res.ok) return toast(res.message, true);
+    toast('2FA 已启用'); return refreshState();
   }
   if (action === 'create-user') {
     const res = await api('/admin/api/users', { method: 'POST', body: { username: $('#newUserName')?.value, password: $('#newUserPass')?.value } });
@@ -817,6 +1144,18 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeAuth();
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && state.route === 'home') runParse();
 });
+function closeSidebar() {
+  $('#sidebar')?.classList.remove('open');
+  const mask = $('#sidebarMask');
+  if (mask) mask.hidden = true;
+}
+$('#menuToggle')?.addEventListener('click', () => {
+  const open = $('#sidebar')?.classList.toggle('open');
+  const mask = $('#sidebarMask');
+  if (mask) mask.hidden = !open;
+});
+$('#sidebarMask')?.addEventListener('click', closeSidebar);
+document.addEventListener('click', (e) => { if (e.target.closest('#sidebarNav a')) closeSidebar(); });
 $('#modalClose').addEventListener('click', closeAuth);
 backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeAuth(); });
 $('#themeToggle').addEventListener('click', () => {

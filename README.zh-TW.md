@@ -7,7 +7,7 @@
 
 > ⚠️ **目前處於開發階段（In Development）**：專案持續迭代中，介面契約、設定與功能可能調整，暫不建議用於正式關鍵業務。
 
-獨立、可自架設的多平台媒體解析 SaaS API 平台。基於 Node.js 原生 ESM，**執行期零第三方依賴**（無 `node_modules`、無 CDN 外連），支援 Windows / Ubuntu 22.04 一鍵部署，**全程本機解析、不依賴任何上游服務**。[简体中文](README.md) | 繁體中文 | [English](README.en-US.md)
+獨立、可自架設的多平台媒體解析 SaaS API 平台。基於 Node.js 原生 ESM，**精簡後端依賴**（僅 `dotenv`，安裝腳本自動下載/更新，無 CDN 外連），支援 Windows / Ubuntu 22.04 一鍵部署，**全程本機解析、不依賴任何上游解析服務**。[简体中文](README.md) | 繁體中文 | [English](README.en-US.md)
 
 ## 特性
 
@@ -19,6 +19,7 @@
 - ⬆️ **一鍵腳本**：Windows / Linux 雙端 `install.*` 與 `onekey.*`，Linux 註冊系統指令 `apikzt`
 - 🌏 **跨系統與反向代理**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真實 IP 辨識（防偽造）
 - 🌐 **多語言介面**：網站一鍵切換簡體中文 / 繁體中文 / English，所有介面同步適配
+- 🖥️ **獨立控制台頁面**：`/user` 使用者中心、`/admin` 管理後台各自獨立，左側邊欄工作台＋概覽 KPI、呼叫統計、套餐積分、Webhook、定時任務、快取與 2FA，桌面／平板／手機全適配
 
 ## 架構
 
@@ -47,7 +48,7 @@
 
 | 路徑 | 說明 |
 |---|---|
-| `src/main.mjs` | HTTP 入口，零第三方依賴 |
+| `src/main.mjs` | HTTP 入口與靜態資源快取 |
 | `src/engines/media-engine.mjs` | 內建 8 平台解析引擎（esbuild 打包） |
 | `src/engines/local-platforms.mjs` | 本地擴充 45 平台 TS/JS 解析器 |
 | `src/registry/` | 宣告式 API 註冊表與平台網域目錄 |
@@ -93,7 +94,7 @@ Invoke-WebRequest -Uri https://raw.githubusercontent.com/3671656786/parseflow-ap
 ### 手動執行（Windows / Linux 通用）
 
 ```bash
-npm install --omit=dev       # 執行期零第三方依賴，可略過
+npm install --omit=dev       # 自動安裝後端依賴（腳本也會自動執行/更新）
 cp .env.example .env         # 選用：設定埠與初始管理員密碼
 node src/main.mjs
 # 控制台: http://127.0.0.1:8790

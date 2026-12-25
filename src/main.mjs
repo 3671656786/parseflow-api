@@ -8,7 +8,7 @@ import { handleOpenApi } from './server/open-api.mjs';
 import { handleAuthApi } from './server/auth-api.mjs';
 import { handleUserApi } from './server/user-api.mjs';
 import { handleAdminApi } from './server/admin-api.mjs';
-import { sendJson, baseUrlOf } from './http.mjs';
+import { sendJson, okEnvelope, baseUrlOf } from './http.mjs';
 import { openApiSpec, postmanCollection, sdkSource } from './registry/openapi.mjs';
 import { statusCatalog } from './status-codes.mjs';
 import { loadTasks } from './scheduler.mjs';
@@ -61,15 +61,19 @@ function sendCached(req, res, status, type, bodyBuf, cacheControl, extra = {}) {
 function serveStatic(req, res, url) {
   let rel = decodeURIComponent(url.pathname);
   if (rel === '/' || rel === '') rel = '/index.html';
-  const safe = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
+  const safe = ('/' + path.normalize(rel).replace(/^[\\/]+/, '').replace(/\\/g, '/')).replace(/^(\.\.\/)+/, '');
   const file = path.join(WEB_DIR, safe);
   if (!file.startsWith(WEB_DIR)) {
     res.writeHead(403).end('Forbidden');
     return;
   }
-  const exists = fs.existsSync(file) && fs.statSync(file).isFile();
-  const target = exists ? file : path.join(WEB_DIR, 'index.html');
-  const relTarget = exists ? safe.replace(/^\/+/, '') : 'index.html';
+  const pageAlias = { user: 'user.html', admin: 'admin.html' };
+  const key = safe.replace(/^\/+|\/+$/g, '');
+  const alias = pageAlias[key];
+  const resolved = alias ? path.join(WEB_DIR, alias) : file;
+  const exists = fs.existsSync(resolved) && fs.statSync(resolved).isFile();
+  const target = exists ? resolved : path.join(WEB_DIR, 'index.html');
+  const relTarget = exists ? path.relative(WEB_DIR, target).replace(/\\/g, '/') : 'index.html';
   const ext = path.extname(target).toLowerCase();
   const st = fs.statSync(target);
   const lastModified = new Date(st.mtimeMs).toUTCString();
@@ -121,8 +125,10 @@ const server = http.createServer(async (req, res) => {
           items.push({ name: file, title: content.split('\n')[0].replace(/^#\s*/, '').trim(), content });
         }
       } catch { /* ignore */ }
+      // 固定 rid 保证 ETag 稳定，使未变更时返回 304
+      const payload = okEnvelope({ data: { lang, items }, api: 'tutorials', version: VERSION, elapsedMs: 0, rid: '' });
       return sendCached(req, res, 200, 'application/json; charset=utf-8',
-        Buffer.from(JSON.stringify({ lang, items }), 'utf8'), REVALIDATE, { 'Vary': 'Origin' });
+        Buffer.from(JSON.stringify(payload), 'utf8'), REVALIDATE, { 'Vary': 'Origin' });
     }
     const sdkMatch = /^\/sdk\/(nodejs|typescript|php)$/.exec(p);
     if (sdkMatch) {

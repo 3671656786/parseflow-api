@@ -72,7 +72,7 @@ function installDeps() {
     });
     if (r2.status !== 0) { fail('依赖安装失败，请检查网络'); return false; }
   }
-  ok('依赖检查完成（本平台运行时零第三方依赖）');
+  ok('依赖安装/检查完成');
   return true;
 }
 
@@ -165,6 +165,7 @@ async function update() {
   const r = spawnSync('git', ['pull', '--ff-only'], { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32' });
   if (r.status !== 0) { fail('git pull 失败'); return; }
   ok('代码已更新');
+  installDeps();
   await stop();
   await start();
 }
