@@ -1,0 +1,8 @@
+{
+  "name": "GF-plugin-parseflow",
+  "displayName": "ParseFlow 视频解析",
+  "author": "ParseFlow",
+  "version": "1.2.2",
+  "entry": "index.mjs",
+  "description": "QQ 官方机器人多平台视频解析完整系统：MD按钮菜单、视频分片上传、图集、引用回复、封面、白名单、素材复用、自动重试、自动解析、主人系统、openid查询"
+}

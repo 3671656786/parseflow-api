@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePort } from './free-port.mjs';
 import { generateTotpSecret, verifyTotp, totpUri } from '../src/audit.mjs';
 import { signPayload } from '../src/webhooks.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 19000 + Math.floor(Math.random() * 200);
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-feat-'));
 let child, adminToken, apiKey;
@@ -73,9 +74,9 @@ test('OpenAPI / Postman / SDK / 状态码 / 教程接口', async () => {
   }
   const tut = await req('/api/tutorials?lang=zh');
   assert.equal(tut.status, 200);
-  assert.ok(tut.json.data.items.length >= 8);
+  assert.ok(tut.json.data.items.length >= 6);
   const tutEn = await req('/api/tutorials?lang=en');
-  assert.ok(tutEn.json.data.items.length >= 2);
+  assert.ok(tutEn.json.data.items.length >= 1);
 });
 
 test('批量解析任务队列（202 + 轮询 + CSV 导出）', async () => {

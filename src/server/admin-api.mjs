@@ -1,5 +1,5 @@
-/** 管理后台：/admin/api/* —— 用户/积分/限流/全局设置/全站日志/引擎状态 */
-import { VERSION } from '../config.mjs';
+/** 管理后台：/admin/api/* —— 用户/积分/限流/全局设置/全站日志/引擎状态/兑换码/系统维护 */
+import { VERSION, ROOT, DATA_DIR, config } from '../config.mjs';
 import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, baseUrlOf } from '../http.mjs';
 import { currentSessionUser } from '../auth.mjs';
 import {
@@ -11,11 +11,28 @@ import { publicApiList, getApiByPath } from '../registry/index.mjs';
 import { LOCAL_EXT_PLATFORMS } from '../engines/local-platforms.mjs';
 import { buildAnalytics } from '../analytics.mjs';
 import { listAudit, audit } from '../audit.mjs';
-import { publicBilling, createInvite, savePlan, recordLedgerEntry } from '../billing.mjs';
+import { publicBilling, createInvite, listInvites, listRedemptions, toggleInvite, deleteInvite, savePlan, recordLedgerEntry, billing } from '../billing.mjs';
 import { listWebhooks } from '../webhooks.mjs';
 import { listTasks } from '../scheduler.mjs';
 import { cacheStats, cacheClear, concurrencyStats } from '../cache.mjs';
 import { statusCatalog } from '../status-codes.mjs';
+import {
+  backupData, listBackups, gitInfo, checkUpdate, safeUpdate,
+  UPDATE_SOURCE, UPDATE_SOURCES, ALLOWED_UPDATE_REPOS, ALLOWED_UPDATE_HOSTS,
+  pingUpdateSources, fetchLatestRelease,
+} from '../maintenance.mjs';
+import { smtpConfig, sendMail } from '../mailer.mjs';
+import { otpBackendInfo } from '../otp-store.mjs';
+
+function csvCell(v) {
+  let s = v === null || v === undefined ? '' : String(v);
+  // 防止 CSV 公式注入（以 = + - @ 开头的文本前置单引号）
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+function toCsv(headers, rows) {
+  return '\uFEFF' + [headers.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\r\n') + '\r\n';
+}
 
 export async function handleAdminApi(req, res, url) {
   const rid = requestId();
@@ -85,6 +102,8 @@ export async function handleAdminApi(req, res, url) {
       const val = Number(body.credits);
       if (Number.isFinite(delta) && delta !== 0) patch.credits = Math.max(0, (target.credits || 0) + Math.floor(delta));
       else if (Number.isFinite(val)) patch.credits = Math.max(0, Math.floor(val));
+      // 管理员调整积分视为永久有效，清除过期标记
+      if (patch.credits !== undefined) patch.creditsExpireAt = null;
     }
     if (body.qps !== undefined) patch.qps = Math.max(0, Math.floor(Number(body.qps) || 0));
     if (body.defaultKeyRateLimit !== undefined) patch.defaultKeyRateLimit = Math.max(0, Math.floor(Number(body.defaultKeyRateLimit) || 0));
@@ -162,14 +181,205 @@ export async function handleAdminApi(req, res, url) {
   if (path === '/admin/api/billing' && method === 'GET') {
     return send(200, okEnvelope({ data: publicBilling(null, true), api: 'admin.billing', version: VERSION, elapsedMs: 0, rid }));
   }
+  if (path === '/admin/api/invites' && method === 'GET') {
+    return send(200, okEnvelope({ data: { invites: listInvites() }, api: 'admin.invites', version: VERSION, elapsedMs: 0, rid }));
+  }
   if (path === '/admin/api/invites' && method === 'POST') {
-    const rec = createInvite(body);
-    audit({ action: 'invite.create', target: rec.code, ip: 'console' });
-    return send(200, okEnvelope({ data: { invite: rec }, api: 'admin.invite.create', version: VERSION, elapsedMs: 0, rid }));
+    const count = Math.min(50, Math.max(1, Math.floor(Number(body.count) || 1)));
+    const created = [];
+    try {
+      for (let i = 0; i < count; i++) {
+        created.push(createInvite(body));
+      }
+    } catch (e) {
+      return send(e.status || 400, errEnvelope({ code: 40001, message: e.message, rid }));
+    }
+    audit({ action: 'invite.create', target: created.map((x) => x.code).join(','), count, ip: 'console' });
+    return send(200, okEnvelope({ data: { invite: created[0], invites: created }, api: 'admin.invite.create', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/redemptions' && method === 'GET') {
+    const code = String(url.searchParams.get('code') || '').trim();
+    const limit = Number(url.searchParams.get('limit')) || 500;
+    const redemptions = listRedemptions({ code, limit });
+    const totalCredits = redemptions.reduce((a, r) => a + (Number(r.credits) || 0), 0);
+    return send(200, okEnvelope({ data: { code, redemptions, totalCredits, count: redemptions.length }, api: 'admin.redemptions', version: VERSION, elapsedMs: 0, rid }));
+  }
+  const inviteToggleMatch = /^\/admin\/api\/invites\/([A-Za-z0-9-]+)\/toggle$/.exec(path);
+  if (inviteToggleMatch && method === 'POST') {
+    const list = listInvites();
+    const hit = list.find((x) => x.code === inviteToggleMatch[1]);
+    if (!hit) return send(404, errEnvelope({ code: 40401, message: '兑换码不存在', rid }));
+    const next = body.enabled !== undefined ? Boolean(body.enabled) : !hit.enabled;
+    const rec = toggleInvite(hit.code, next);
+    return send(200, okEnvelope({ data: { invite: rec }, api: 'admin.invite.toggle', version: VERSION, elapsedMs: 0, rid }));
+  }
+  const inviteMatch = /^\/admin\/api\/invites\/([A-Za-z0-9-]+)$/.exec(path);
+  if (inviteMatch && method === 'DELETE') {
+    if (!deleteInvite(inviteMatch[1])) return send(404, errEnvelope({ code: 40401, message: '兑换码不存在', rid }));
+    audit({ action: 'invite.delete', target: inviteMatch[1], ip: 'console' });
+    return send(200, okEnvelope({ data: { deleted: true }, api: 'admin.invite.delete', version: VERSION, elapsedMs: 0, rid }));
   }
   if (path === '/admin/api/plans' && method === 'POST') {
     const plans = savePlan(body);
+    audit({ action: 'plan.save', target: String(body.id || ''), ip: 'console' });
     return send(200, okEnvelope({ data: { plans }, api: 'admin.plans', version: VERSION, elapsedMs: 0, rid }));
+  }
+
+  // 系统维护：版本信息 / 备份 / 检查更新 / 安全更新 / 重启 / 导出
+  if (path === '/admin/api/system' && method === 'GET') {
+    return send(200, okEnvelope({
+      data: {
+        version: VERSION,
+        node: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        pid: process.pid,
+        uptime: Math.floor(process.uptime()),
+        root: ROOT,
+        dataDir: DATA_DIR,
+        publicBaseUrl: config.publicBaseUrl,
+        git: gitInfo(),
+        backups: listBackups(),
+        updateLog: null,
+        smtp: (() => {
+          const c = smtpConfig();
+          return { configured: c.enabled, host: c.host, port: c.port, secure: c.secure, authMethod: c.authMethod || 'auto' };
+        })(),
+        otp: await otpBackendInfo(),
+      },
+      api: 'admin.system', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/admin/api/system/test-mail' && method === 'POST') {
+    const to = String(body.to || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return send(400, errEnvelope({ code: 40001, message: '请填写有效的收件邮箱', rid }));
+    const cfg = smtpConfig();
+    if (!cfg.enabled) return send(503, errEnvelope({ code: 50301, message: 'SMTP 未配置：请在 .env 填写 SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM 后重启', rid }));
+    try {
+      await sendMail(to, 'ParseFlow SMTP 测试邮件', '这是一封来自 ParseFlow 的 SMTP 测试邮件，收到即表示邮件配置可用。');
+      audit({ action: 'system.testMail', target: to, ip: 'console' });
+      return send(200, okEnvelope({ data: { sent: true, to, host: cfg.host, port: cfg.port, secure: cfg.secure }, api: 'admin.system.testMail', version: VERSION, elapsedMs: 0, rid }));
+    } catch (e) {
+      return send(502, errEnvelope({ code: 50201, message: `测试邮件发送失败：${e.message}`, rid }));
+    }
+  }
+  if (path === '/admin/api/system/update-sources' && method === 'GET') {
+    return send(200, okEnvelope({
+      data: {
+        sources: UPDATE_SOURCES,
+        selected: UPDATE_SOURCE.get(),
+        proxy: 'https://gh-proxy.com/',
+        whitelist: {
+          sources: UPDATE_SOURCES.map((s) => s.id),
+          repos: [...ALLOWED_UPDATE_REPOS],
+          hosts: [...ALLOWED_UPDATE_HOSTS],
+        },
+      },
+      api: 'admin.system.updateSources', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/admin/api/system/update-sources' && method === 'POST') {
+    try {
+      const selected = UPDATE_SOURCE.set(String(body.source || 'auto'));
+      audit({ action: 'system.updateSource', target: selected, ip: 'console' });
+      return send(200, okEnvelope({ data: { selected, sources: UPDATE_SOURCES }, api: 'admin.system.updateSources.save', version: VERSION, elapsedMs: 0, rid }));
+    } catch (e) {
+      return send(400, errEnvelope({ code: 40001, message: e.message, rid }));
+    }
+  }
+  if (path === '/admin/api/system/update-sources/ping' && method === 'POST') {
+    try {
+      const r = await pingUpdateSources({ timeoutMs: Math.min(10000, Math.max(800, Number(body.timeoutMs) || 3000)) });
+      return send(200, okEnvelope({ data: { ...r, sources: UPDATE_SOURCES.map((s) => ({ ...s, ...(r.sources.find((x) => x.id === s.id) || {}) })) }, api: 'admin.system.updateSources.ping', version: VERSION, elapsedMs: 0, rid }));
+    } catch (e) { return send(e.status || 400, errEnvelope({ code: 40001, message: e.message, rid })); }
+  }
+  if (path === '/admin/api/system/release' && method === 'POST') {
+    try {
+      const r = await fetchLatestRelease({ source: body.source || UPDATE_SOURCE.get() });
+      return send(200, okEnvelope({ data: r, api: 'admin.system.release', version: VERSION, elapsedMs: 0, rid }));
+    } catch (e) { return send(e.status || 400, errEnvelope({ code: 40001, message: e.message, rid })); }
+  }
+  if (path === '/admin/api/system/check-update' && method === 'POST') {
+    try {
+      const r = await checkUpdate({ source: body.source || UPDATE_SOURCE.get() });
+      return send(200, okEnvelope({ data: r, api: 'admin.system.checkUpdate', version: VERSION, elapsedMs: 0, rid }));
+    } catch (e) { return send(e.status || 400, errEnvelope({ code: 40001, message: e.message, rid })); }
+  }
+  if (path === '/admin/api/system/update' && method === 'POST') {
+    let r;
+    try { r = await safeUpdate({ install: body.install !== false, source: body.source || UPDATE_SOURCE.get() }); }
+    catch (e) { return send(e.status || 400, errEnvelope({ code: 40901, message: e.message, rid })); }
+    audit({ action: 'system.update', target: r.to || '', result: r.ok ? 'ok' : 'blocked', ip: 'console' });
+    if (!r.ok) return send(409, errEnvelope({ code: 40901, message: r.message, rid, data: r }));
+    return send(200, okEnvelope({ data: r, api: 'admin.system.update', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/system/backup' && method === 'POST') {
+    const r = backupData();
+    audit({ action: 'system.backup', target: r.name, ip: 'console' });
+    return send(200, okEnvelope({ data: r, api: 'admin.system.backup', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/system/restart' && method === 'POST') {
+    audit({ action: 'system.restart', target: '', ip: 'console' });
+    const restart = typeof globalThis.__parseflowRestart === 'function' ? globalThis.__parseflowRestart : null;
+    if (!restart) return send(503, errEnvelope({ code: 50301, message: '当前运行模式不支持在线重启，请使用 apikzt restart', rid }));
+    // 先返回响应，再异步重启，避免请求被中断
+    setTimeout(() => { try { restart(); } catch (e) { console.error('[重启失败]', e); } }, 250);
+    return send(200, okEnvelope({ data: { restarting: true }, api: 'admin.system.restart', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/export' && method === 'GET') {
+    const type = String(url.searchParams.get('type') || 'users');
+    let csv = '';
+    let name = 'export.csv';
+    if (type === 'users') {
+      name = 'users.csv';
+      csv = toCsv(
+        ['id', 'uid', 'username', 'role', 'email', 'credits', 'qps', 'enabled', 'inviteCode', 'invitedCount', 'createdAt'],
+        listUsers().map((u) => [u.id, u.uid || '', u.username, u.role, u.email || '', u.credits, u.qps, u.enabled, u.inviteCode || '', u.invitedCount || 0, new Date(u.createdAt || 0).toISOString()]),
+      );
+    } else if (type === 'logs') {
+      name = 'logs.csv';
+      csv = toCsv(
+        ['time', 'username', 'api', 'method', 'status', 'code', 'platform', 'creditsCost', 'elapsedMs', 'ip', 'message'],
+        listLogs({ limit: 2000 }).map((l) => [new Date(l.at || 0).toISOString(), l.username || '', l.api || '', l.method || '', l.status, l.code, l.platform || '', l.creditsCost || 0, l.elapsedMs || 0, l.ip || '', l.message || '']),
+      );
+    } else if (type === 'ledger') {
+      name = 'ledger.csv';
+      csv = toCsv(
+        ['time', 'username', 'delta', 'balance', 'reason', 'ref'],
+        (billing().ledger || []).map((l) => [new Date(l.at || 0).toISOString(), l.username || '', l.delta, l.balance, l.reason || '', l.ref || '']),
+      );
+    } else if (type === 'invites') {
+      name = 'invites.csv';
+      csv = toCsv(
+        ['code', 'rewardType', 'credits', 'creditsMin', 'creditsMax', 'packageDays', 'tiers', 'maxUses', 'perUserLimit', 'used', 'enabled', 'startsAt', 'endsAt', 'audienceUsers', 'audienceEmails', 'note', 'createdAt'],
+        listInvites().map((i) => [
+          i.code, i.rewardType, i.credits, i.creditsMin ?? '', i.creditsMax ?? '', i.packageDays ?? '',
+          (i.tiers || []).map((t) => t.credits).join('/'), i.maxUses, i.perUserLimit, i.used, i.enabled,
+          i.startsAt ? new Date(i.startsAt).toISOString() : '', i.endsAt ? new Date(i.endsAt).toISOString() : '',
+          (i.audienceUsers || []).join('|'), (i.audienceEmails || []).join('|'), i.note || '', new Date(i.createdAt || 0).toISOString(),
+        ]),
+      );
+    } else if (type === 'redemptions') {
+      name = 'redemptions.csv';
+      const codeFilter = String(url.searchParams.get('code') || '').trim();
+      csv = toCsv(
+        ['time', 'code', 'username', 'userId', 'credits', 'rewardType', 'packageDays', 'expireAt', 'userUseIndex', 'ip'],
+        listRedemptions({ code: codeFilter, limit: 2000 }).map((r) => [
+          new Date(r.at || 0).toISOString(), r.code, r.username || '', r.userId || '', r.credits || 0,
+          r.rewardType || '', r.packageDays || 0, r.expireAt ? new Date(r.expireAt).toISOString() : '',
+          r.userUseIndex || '', r.ip || '',
+        ]),
+      );
+    } else {
+      return send(400, errEnvelope({ code: 40001, message: '不支持的导出类型', rid }));
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${name}"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.end(csv);
   }
   if (path === '/admin/api/webhooks' && method === 'GET') {
     return send(200, okEnvelope({ data: { webhooks: listWebhooks() }, api: 'admin.webhooks', version: VERSION, elapsedMs: 0, rid }));

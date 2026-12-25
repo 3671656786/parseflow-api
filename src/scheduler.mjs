@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { DATA_DIR } from './config.mjs';
+import { writeJsonAtomic } from './fs-util.mjs';
 import { getApiByPath } from './registry/index.mjs';
 import { dispatchWebhooks } from './webhooks.mjs';
 
@@ -11,10 +12,7 @@ const tasks = new Map();
 const timers = new Map();
 
 function persist() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = `${FILE}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ tasks: [...tasks.values()].slice(0, 100) }, null, 2) + '\n');
-  fs.renameSync(tmp, FILE);
+  writeJsonAtomic(FILE, { tasks: [...tasks.values()].slice(0, 100) });
 }
 
 function arm(task) {

@@ -7,6 +7,7 @@
 # ============================================================
 set -euo pipefail
 
+# 在线更新白名单：仅允许官方仓库与 gh-proxy.com 加速代理
 REPO="https://github.com/3671656786/parseflow-api.git"
 TARGET="${1:-/opt/parseflow-api}"
 CLI="/usr/local/bin/apikzt"
@@ -46,17 +47,36 @@ if [ "$NEED_NODE" -eq 1 ]; then
 fi
 info "Node.js $(node -v) / npm $(npm -v)"
 
-# 2. 克隆或更新代码（保留 data/ 与 .env）
+# 2. 克隆或更新代码（保留 data/ 与 .env；有本地改动时不覆盖）
+PROXY_REPO="https://gh-proxy.com/https://github.com/3671656786/parseflow-api.git"
 if [ -d "$TARGET/.git" ]; then
   info "检测到已有仓库，更新代码（保留 data/ 与 .env）..."
   cd "$TARGET"
-  git fetch origin main || fail "git fetch 失败，请检查网络"
-  git reset --hard origin/main
+  git config core.filemode false 2>/dev/null || true
+  BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
+  [ "$BRANCH" = "HEAD" ] && BRANCH="main"
+  git fetch origin "$BRANCH" || {
+    warn "GitHub 直连失败，尝试 gh-proxy.com 代理加速..."
+    git fetch "$PROXY_REPO" "$BRANCH" || fail "git fetch 失败，请检查网络或切换下载源（UPDATE_SOURCE）"
+  }
+  if [ -n "$(git status --porcelain -uno 2>/dev/null)" ]; then
+    warn "检测到本地已修改的跟踪文件，已跳过代码覆盖（防止丢失你的修改）。"
+    warn "如需更新，请先 git stash 或提交后再执行；当前继续使用现有代码。"
+  elif git merge --ff-only FETCH_HEAD; then
+    info "代码已更新"
+  else
+    warn "无法快进更新（本地分支与远程分叉），已保留当前代码未改动"
+  fi
 else
   mkdir -p "$TARGET"
   cd "$TARGET"
+  BRANCH="main"
   info "克隆仓库..."
-  git clone --depth 1 --branch main "$REPO" . || fail "克隆失败，请检查网络或代理"
+  git clone --depth 1 --branch "$BRANCH" "$REPO" . || {
+    warn "GitHub 直连失败，尝试 gh-proxy.com 代理加速..."
+    git clone --depth 1 --branch "$BRANCH" "$PROXY_REPO" . || fail "克隆失败，请检查网络或代理"
+  }
+  git config core.filemode false 2>/dev/null || true
 fi
 
 # 3. 生成 .env（不覆盖已有）
@@ -84,9 +104,21 @@ if [ "$(id -u)" -eq 0 ] && [ -f "$TARGET/scripts/register-cli.sh" ]; then
   bash "$TARGET/scripts/register-cli.sh" "$TARGET" || warn "系统命令注册失败，可稍后手动执行"
 fi
 
-# 6. 启动服务（若已由 systemd 托管则提示）
+# 6. 启动服务（systemd / PM2 / 内置后台进程 三选一，均保留 data 与 .env）
 if systemctl is-active --quiet parseflow 2>/dev/null; then
   info "检测到 parseflow.service 已在运行，直接通过 systemd 管理"
+elif [ "${USE_PM2:-0}" = "1" ]; then
+  if ! command -v pm2 >/dev/null 2>&1; then
+    info "安装 PM2..."
+    npm install -g pm2 || warn "PM2 安装失败，回退为内置后台进程启动"
+  fi
+  if command -v pm2 >/dev/null 2>&1; then
+    info "使用 PM2 启动（ecosystem.config.cjs）..."
+    pm2 start "$TARGET/ecosystem.config.cjs" --update-env || node scripts/control.js start
+    pm2 save >/dev/null 2>&1 || true
+  else
+    node scripts/control.js start
+  fi
 else
   node scripts/control.js start
 fi
@@ -97,7 +129,10 @@ echo -e "${GREEN}  安装完成！${NC}"
 echo -e "${GREEN}============================================================${NC}"
 echo "  目录：$TARGET"
 echo "  控制台：http://<服务器IP>:8790"
-echo "  系统命令：apikzt（菜单 / start / stop / restart / status / logs / update）"
+echo "  系统命令：apikzt（菜单 / start / start-pm2 / stop / restart / status / logs / update）"
 echo "  菜单：bash $TARGET/onekey.sh"
-echo "  日志：$TARGET/data/parseflow.log"
+echo "  日志：$TARGET/logs/parseflow.log（PM2 日志也在 logs/）"
+echo "  PM2（可选，推荐服务器）："
+echo "    npm install -g pm2 && pm2 start $TARGET/ecosystem.config.cjs && pm2 save && pm2 startup"
+echo "    或直接：apikzt start-pm2"
 echo ""

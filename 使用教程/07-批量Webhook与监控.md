@@ -2,11 +2,11 @@
 
 ## 批量解析
 ```bash
-curl -X POST http://127.0.0.1:8790/api/v1/media/batch \
+curl -X POST https://api.xiaoxiaoqi.xyz/api/v1/media/batch \
   -H 'Authorization: Bearer apk_xxx' -H 'Content-Type: application/json' \
   -d '{"items":["https://...","https://..."]}'
 # 返回 HTTP 202 + jobId
-curl 'http://127.0.0.1:8790/api/v1/media/batch?jobId=<jobId>&format=csv' \
+curl 'https://api.xiaoxiaoqi.xyz/api/v1/media/batch?jobId=<jobId>&format=csv' \
   -H 'Authorization: Bearer apk_xxx'
 ```
 

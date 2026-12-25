@@ -1,16 +1,21 @@
-/** 独立 API 平台入口：零运行时依赖，Node.js 20+ 直接启动 */
+/** 独立 API 平台入口：Node.js 20+ 直接启动（Windows / Linux 通用） */
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, ROOT, VERSION, ensureDataDir } from './config.mjs';
+import { spawn } from 'node:child_process';
+import { config, ROOT, VERSION, ensureDataDir, DATA_DIR, LOG_DIR, ensureLogDir } from './config.mjs';
 import { ensureAdmin } from './store.mjs';
+import { startOtpCleanup } from './otp-store.mjs';
 import { handleOpenApi } from './server/open-api.mjs';
 import { handleAuthApi } from './server/auth-api.mjs';
 import { handleUserApi } from './server/user-api.mjs';
 import { handleAdminApi } from './server/admin-api.mjs';
-import { sendJson, okEnvelope, baseUrlOf } from './http.mjs';
+import { sendJson, okEnvelope, baseUrlOf, requestId, clientIp } from './http.mjs';
+import { ensureTutorialZip, takeTutorialDownload } from './tutorial-download.mjs';
+import { tutorialFiles } from './tutorial-catalog.mjs';
 import { openApiSpec, postmanCollection, sdkSource } from './registry/openapi.mjs';
 import { statusCatalog } from './status-codes.mjs';
+import { buildRankings, RANK_RANGES } from './rankings.mjs';
 import { loadTasks } from './scheduler.mjs';
 import { injectHtml, injectModule, etagOf, notModified } from './asset-version.mjs';
 
@@ -114,13 +119,52 @@ const server = http.createServer(async (req, res) => {
       return sendCached(req, res, 200, 'application/json; charset=utf-8',
         Buffer.from(JSON.stringify(statusCatalog()), 'utf8'), REVALIDATE);
     }
+    if (p === '/api/rankings') {
+      const range = String(url.searchParams.get('range') || 'week');
+      if (!RANK_RANGES.includes(range)) {
+        return sendJson(res, 400, { code: 40001, message: 'range 仅支持 today / week / month / year', requestId: requestId(), data: null });
+      }
+      const payload = okEnvelope({ data: buildRankings({ range }), api: 'rankings', version: VERSION, elapsedMs: 0, rid: requestId() });
+      return sendJson(res, 200, payload);
+    }
+    if (p === '/api/downloads/tutorials') {
+      if (req.method !== 'GET') {
+        return sendJson(res, 405, { code: 40501, message: '仅支持 GET', requestId: requestId(), data: null });
+      }
+      const limit = takeTutorialDownload(clientIp(req));
+      const rateHeaders = {
+        'X-RateLimit-Limit': String(limit.limit),
+        'X-RateLimit-Remaining': String(limit.remaining),
+        'X-RateLimit-Reset': String(Math.ceil(limit.resetAt / 1000)),
+      };
+      if (!limit.allowed) {
+        return sendJson(res, 429, {
+          code: 42905,
+          message: `教程包每 IP 每小时最多下载 ${limit.limit} 次，请稍后再试`,
+          requestId: requestId(),
+          data: null,
+        }, rateHeaders);
+      }
+      const file = ensureTutorialZip();
+      const buf = fs.readFileSync(file);
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': 'attachment; filename="parseflow-tutorials.zip"',
+        'Content-Length': buf.length,
+        'Cache-Control': 'no-store',
+        'X-Request-Id': requestId(),
+        ...rateHeaders,
+      });
+      res.end(buf);
+      return;
+    }
     if (p === '/api/tutorials') {
       const lang = String(url.searchParams.get('lang') || 'zh-CN');
-      const dir = path.join(ROOT, '使用教程', lang === 'en' ? 'en' : '');
+      const isEn = lang === 'en';
+      const dir = path.join(ROOT, '使用教程', isEn ? 'en' : '');
       const items = [];
       try {
-        const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort();
-        for (const file of files) {
+        for (const file of tutorialFiles(lang)) {
           const content = fs.readFileSync(path.join(dir, file), 'utf8');
           items.push({ name: file, title: content.split('\n')[0].replace(/^#\s*/, '').trim(), content });
         }
@@ -153,8 +197,58 @@ const server = http.createServer(async (req, res) => {
 });
 
 ensureDataDir();
+ensureLogDir();
+// 兼容旧版：把误放在 data/ 下的日志迁移到专属 logs/
+try {
+  const legacyLog = path.join(DATA_DIR, 'parseflow.log');
+  const newLog = path.join(LOG_DIR, 'parseflow.log');
+  if (fs.existsSync(legacyLog) && !fs.existsSync(newLog)) fs.renameSync(legacyLog, newLog);
+} catch { /* ignore */ }
 const { generated, password } = ensureAdmin();
 loadTasks();
+// 未启用 Redis 时：验证码存本地数据库表，定期清理过期行（每 10 分钟）
+startOtpCleanup(10 * 60_000);
+
+// PID 文件：供 scripts/control.js 在 Windows / Linux 上统一管理进程
+const PID_FILE = path.join(DATA_DIR, 'parseflow.pid');
+try { fs.writeFileSync(PID_FILE, String(process.pid)); } catch { /* ignore */ }
+function cleanupPid() {
+  try {
+    if (fs.existsSync(PID_FILE) && fs.readFileSync(PID_FILE, 'utf8').trim() === String(process.pid)) fs.rmSync(PID_FILE, { force: true });
+  } catch { /* ignore */ }
+}
+
+/** 在线重启：先释放端口，再以分离进程方式启动新实例（管理后台调用） */
+let restarting = false;
+globalThis.__parseflowRestart = () => {
+  if (restarting) return;
+  restarting = true;
+  const launch = () => {
+    try {
+      const logFile = path.join(LOG_DIR, 'parseflow.log');
+      const out = fs.openSync(logFile, 'a');
+      const child = spawn(process.execPath, ['src/main.mjs'], {
+        cwd: ROOT,
+        detached: true,
+        stdio: ['ignore', out, out],
+        env: process.env,
+        windowsHide: true,
+      });
+      child.unref();
+      fs.closeSync(out);
+      fs.writeFileSync(PID_FILE, String(child.pid));
+    } catch (e) {
+      console.error('[重启失败]', e);
+    }
+    process.exit(0);
+  };
+  server.close(launch);
+  setTimeout(launch, 1200).unref();
+};
+
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => { cleanupPid(); process.exit(0); });
+}
 
 server.listen(config.port, config.host, () => {
   const shownHost = config.host === '0.0.0.0' ? '127.0.0.1' : config.host;

@@ -1,0 +1,165 @@
+/** 全界面多设备巡检：无头浏览器逐页检查横向溢出、渲染异常与控制台错误 */
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const EDGE = process.env.EDGE_BIN || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const PORT = 9344;
+const BASE = process.env.UI_CHECK_BASE || 'http://127.0.0.1:8790';
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-ui-'));
+const child = spawn(EDGE, [
+  '--headless=new', '--disable-gpu', '--no-first-run', '--hide-scrollbars',
+  `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, 'about:blank',
+], { stdio: 'ignore' });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let targets;
+for (let i = 0; i < 40; i++) {
+  try { targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); if (targets.length) break; } catch {}
+  await sleep(250);
+}
+if (!targets) { child.kill(); throw new Error('无法启动无头浏览器'); }
+const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener('open', r, { once: true }));
+let seq = 0;
+const pending = new Map();
+const errors = [];
+ws.addEventListener('message', (ev) => {
+  const m = JSON.parse(ev.data);
+  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  if (m.method === 'Runtime.exceptionThrown') {
+    const desc = m.params?.exceptionDetails?.exception?.description || m.params?.exceptionDetails?.text || '';
+    if (!desc.includes('Could not establish connection')) errors.push('JS 异常: ' + desc);
+  }
+  if (m.method === 'Runtime.consoleAPICalled' && m.params?.type === 'error') {
+    errors.push('console.error: ' + (m.params.args || []).map((a) => a.value || a.description || '').join(' ').slice(0, 200));
+  }
+});
+const send = (method, params = {}) => new Promise((resolve) => {
+  const id = ++seq;
+  pending.set(id, resolve);
+  ws.send(JSON.stringify({ id, method, params }));
+});
+await send('Page.enable');
+await send('Runtime.enable');
+await send('Network.enable');
+
+if (process.env.PF_UI_SESSION) {
+  await send('Network.setCookie', {
+    name: 'ap_session', value: process.env.PF_UI_SESSION, domain: '127.0.0.1', path: '/', httpOnly: true,
+  });
+}
+
+const routes = [
+  ['/#/home', '多平台链接解析'],
+  ['/#/prices', '实时价格'],
+  ['/#/docs', 'API 文档'],
+  ['/#/tutorials', '使用教程'],
+  ['/#/rankings', '调用排行榜'],
+  ['/user', '用户中心'],
+  ['/admin', '管理后台'],
+];
+const widths = [360, 390, 768, 1024, 1440];
+let checks = 0;
+let failures = 0;
+for (const [route, expect] of routes) {
+  for (const width of widths) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 800 });
+    await send('Page.navigate', { url: BASE + route });
+    for (let i = 0; i < 20; i++) {
+      await sleep(250);
+      const ready = await send('Runtime.evaluate', {
+        expression: `(() => {
+          const t = (document.getElementById('app')?.innerText||'');
+          return t.length > 80 && !t.includes('正在加载平台') && !t.includes('正在加载教程');
+        })()`, returnByValue: true,
+      });
+      if (ready.result?.result?.value) break;
+    }
+    const res = await send('Runtime.evaluate', {
+      expression: `(() => {
+        const app = document.getElementById('app');
+        const h1 = app && app.querySelector('h1');
+        const txt = app ? app.innerText : '';
+        return {
+          vw: window.innerWidth,
+          sw: document.documentElement.scrollWidth,
+          h1: h1 ? h1.textContent.trim() : '',
+          title: document.title,
+          chars: txt.length,
+          broken: txt.includes('界面渲染异常'),
+        };
+      })()`, returnByValue: true,
+    });
+    const d = res.result?.result?.value || {};
+    const chars = Number(d.chars) || 0;
+    const ok = d.sw <= d.vw + 1 && !d.broken && chars > 20
+      && (!expect || String(d.h1 || '').includes(expect) || String(d.title || '').includes(expect));
+    checks++;
+    if (!ok) {
+      failures++;
+      console.log(`✗ ${route} @${width}px -> vw=${d.vw} sw=${d.sw} h1=${d.h1} chars=${d.chars} broken=${d.broken}`);
+    }
+    if (process.env.SHOT && width === 390) {
+      const shot = await send('Page.captureScreenshot', { format: 'png' });
+      fs.mkdirSync('.mobile-check', { recursive: true });
+      fs.writeFileSync(path.join('.mobile-check', 'ui-' + route.replace(/[^a-z0-9]/gi, '_') + '.png'), Buffer.from(shot.result.data, 'base64'));
+    }
+  }
+}
+// 逐一切换页面内标签页，检查溢出与渲染异常
+const tabCases = [
+  ['/user', 'utab', ['overview', 'checkin', 'analytics', 'logs', 'keys', 'examples', 'cache', 'billing', 'webhooks', 'tasks', 'profile']],
+  ['/admin', 'atab', ['overview', 'analytics', 'logs', 'users', 'invites', 'settings', 'system']],
+  ['/#/docs', 'dtab', ['spec', 'examples', 'try', 'faq']],
+  ['/#/prices', 'price-filter', ['all', 'custom', 'builtin', 'ext']],
+  ['/#/rankings', 'rank-range', ['today', 'week', 'month', 'year']],
+];
+for (const width of [390, 1024]) {
+  await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 800 });
+  for (const [route, action, values] of tabCases) {
+    await send('Page.navigate', { url: BASE + route });
+    await sleep(1200);
+    for (const value of values) {
+      const r = await send('Runtime.evaluate', {
+        expression: `(() => {
+          const btn = document.querySelector('[data-action="${action}"][data-value="${value}"]');
+          if (btn) btn.click();
+          return Boolean(btn);
+        })()`, returnByValue: true,
+      });
+      if (!r.result?.result?.value) continue;
+      await sleep(280);
+      const s = await send('Runtime.evaluate', {
+        expression: `(() => ({ vw: window.innerWidth, sw: document.documentElement.scrollWidth, chars: (document.getElementById('app')?.innerText||'').length, broken: (document.getElementById('app')?.innerText||'').includes('界面渲染异常') }))()`,
+        returnByValue: true,
+      });
+      const d = s.result?.result?.value || {};
+      checks++;
+      if (d.sw > d.vw + 1 || d.broken || (Number(d.chars) || 0) < 20) {
+        failures++;
+        console.log(`✗ ${route} [${action}=${value}] @${width}px -> vw=${d.vw} sw=${d.sw} chars=${d.chars} broken=${d.broken}`);
+      }
+    }
+  }
+}
+// 暗色主题冒烟
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+await send('Runtime.evaluate', { expression: "window.__setTheme && window.__setTheme('dark')" });
+await send('Page.navigate', { url: BASE + '/#/tutorials' });
+await sleep(1200);
+const dark = await send('Runtime.evaluate', {
+  expression: "({theme: document.documentElement.getAttribute('data-theme'), sw: document.documentElement.scrollWidth, vw: window.innerWidth})",
+  returnByValue: true,
+});
+checks++;
+if (dark.result?.result?.value?.theme !== 'dark' || dark.result?.result?.value?.sw > dark.result?.result?.value?.vw + 1) failures++;
+
+console.log(`界面巡检：${checks - failures}/${checks} 通过，控制台错误 ${errors.length} 条`);
+if (errors.length) console.log(errors.slice(0, 10).join('\n'));
+ws.close();
+child.kill();
+await sleep(500);
+try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+process.exit(failures || errors.length ? 1 : 0);

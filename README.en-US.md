@@ -97,8 +97,8 @@ Both scripts preserve existing `data/` and `.env` on update.
 npm install --omit=dev       # install backend deps (also automated by setup/update scripts)
 cp .env.example .env         # optional: port & initial admin password
 node src/main.mjs
-# Console: http://127.0.0.1:8790
-# API:     http://127.0.0.1:8790/api/v1/media/parse
+# Console: https://api.xiaoxiaoqi.xyz
+# API:     https://api.xiaoxiaoqi.xyz/api/v1/media/parse
 ```
 
 On Windows run `onekey.bat`; on Linux run `apikzt` for the colored ops menu.
@@ -132,7 +132,7 @@ Auth: `Authorization: Bearer <API_KEY>`, `X-API-Key: <API_KEY>`, or `?key=<API_K
 | `url` / `link` | string | Alias of `text` |
 
 ```bash
-curl -X POST http://127.0.0.1:8790/api/v1/media/parse \
+curl -X POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer apk_YOUR_KEY' \
   -d '{"text":"Check out this video https://www.bilibili.com/video/BV1xx411c7mD"}'
@@ -165,8 +165,8 @@ Error codes: `40001–40003` bad request · `40101` invalid key · `40301–4030
 - PHP: `examples/php/parse.php` (verified on PHP 8.3.38)
 
 ```bash
-API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
-API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 php examples/php/parse.php "https://www.bilibili.com/video/BV..."
+API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
+API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz php examples/php/parse.php "https://www.bilibili.com/video/BV..."
 ```
 
 ## kakake Plugin Adapter
@@ -174,7 +174,7 @@ API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 php examples/php/parse.php "h
 Copy `integrations/kakake-plugin/kakake-plugin-parseflow` into kakake's `plugins/` and create `data/kakake-plugin-parseflow/config.json`:
 
 ```json
-{ "baseUrl": "http://127.0.0.1:8790", "apiKey": "apk_YOUR_KEY" }
+{ "baseUrl": "https://api.xiaoxiaoqi.xyz", "apiKey": "apk_YOUR_KEY" }
 ```
 
 Send `解析 <link or share text>` in chat; other plugins can reuse `ctx.getPluginExports('kakake-plugin-parseflow').parse(text)`.
@@ -254,8 +254,13 @@ The platform uses a declarative registry; start from `src/registry/api-template.
 ## Tests
 
 ```bash
-npm test
+npm test          # Functional & integration tests (67 cases)
+npm run stress    # High-concurrency stress test, verified up to 1000 concurrent requests
 ```
+
+**Concurrency stress test**: `scripts/stress-test.mjs` starts an isolated server with a temporary data directory and covers concurrent user creation/login, concurrent API Key creation, 1000 concurrent open API calls, concurrent credit deduction consistency, single-use invite code race protection, tutorial ZIP per-IP hourly rate limit, and mixed read/write load.
+
+> **Maximum tested concurrency: 1000** (3 consecutive passes, 0 5xx errors, exact credit balance consistency, unique UIDs, single-use code redeemed once, healthy `/health`). Customize with `node scripts/stress-test.mjs 200`.
 
 ## Security Notes
 

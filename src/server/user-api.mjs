@@ -1,11 +1,16 @@
 /** 用户中心：/api/user/* —— 个人 Key、积分、日志、体验页解析 */
 import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp, baseUrlOf } from '../http.mjs';
 import { currentSessionUser } from '../auth.mjs';
-import { listKeys, publicKeyView, createKey, getKeyById, revealKey, updateKey, deleteKey, listLogs, clearLogs, getSettings, chargeCredits, apiCost } from '../store.mjs';
+import {
+  listKeys, publicKeyView, createKey, getKeyById, revealKey, updateKey, deleteKey,
+  listLogs, clearLogs, getSettings, chargeCredits, apiCost, effectiveCost, minApiCost,
+  publicUserView, ensureInviteCode, listUsers, appendLog, usableCredits, getUserById,
+} from '../store.mjs';
 import { audit } from '../audit.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
 import { publicApiList, getApiByPath } from '../registry/index.mjs';
-import { publicBilling, redeemInvite } from '../billing.mjs';
+import { publicBilling, redeemInvite, recordLedgerEntry, billing } from '../billing.mjs';
+import { checkinStatus, performCheckin } from '../checkin.mjs';
 import { listWebhooks, addWebhook, deleteWebhook } from '../webhooks.mjs';
 import { listTasks, addTask, deleteTask, runTaskNow } from '../scheduler.mjs';
 import { buildAnalytics } from '../analytics.mjs';
@@ -25,11 +30,12 @@ export async function handleUserApi(req, res, url) {
   }
 
   if (path === '/api/user/state' && method === 'GET') {
+    ensureInviteCode(user);
     const keys = listKeys(user.id);
     const logs = listLogs({ userId: user.id, limit: 100 });
     return send(200, okEnvelope({
       data: {
-        user: { id: user.id, username: user.username, role: user.role, credits: user.credits, qps: user.qps, enabled: user.enabled, createdAt: user.createdAt },
+        user: publicUserView(user),
         keys: keys.map(publicKeyView),
         logs,
         apis: publicApiList(),
@@ -99,34 +105,104 @@ export async function handleUserApi(req, res, url) {
     const limit = takeRateToken(`demo:${clientIp(req)}|${user.id}`, 10);
     if (!limit.allowed) return send(429, errEnvelope({ code: 42901, message: '体验解析每分钟最多 10 次', rid }));
     const api = getApiByPath('/api/v1/media/parse');
+    // 预检：按最低可能价格判断，实际成功后再按平台定价扣费
+    const minCost = minApiCost(settings, 'media.parse');
+    const availableCredits = usableCredits(user);
+    if (minCost > 0 && settings.strictCredits && availableCredits < minCost) {
+      return send(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: availableCredits, cost: minCost } }));
+    }
     const started = Date.now();
     let result;
     try {
-      result = await api.handler({ params: body, req, key: { id: 'demo', name: '前台体验' } });
+      result = await api.handler({ params: body, req, key: { id: 'demo', name: '前台体验' }, user });
     } catch (e) {
       return send(500, errEnvelope({ code: 50000, message: e.message || '解析异常', rid }));
     }
-    const demoCost = apiCost(settings, 'media.parse');
-    if (result.status === 200 && demoCost > 0) {
-      const charge = chargeCredits(user.id, demoCost);
+    const cost = effectiveCost(settings, 'media.parse', result.data || null);
+    let charged = 0;
+    if (result.status === 200 && cost > 0) {
+      const charge = chargeCredits(user.id, cost);
       if (!charge.ok) {
-        // 理论上调用前余额已够，但并发下可能不足：仍返回结果，避免误扣后报错
+        return send(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: user.credits, cost } }));
       }
+      charged = cost;
+      recordLedgerEntry(user.id, -cost, '在线体验解析', 'media.parse');
     }
     const elapsedMs = Date.now() - started;
-    const payload = result.status === 200
-      ? okEnvelope({ data: result.data, api: api.id, version: api.version, elapsedMs, rid })
-      : errEnvelope({ code: result.code || 42200, message: result.message, rid, data: result.data ?? null });
-    return send(result.status, payload);
+    appendLog({
+      id: rid, at: Date.now(), userId: user.id, username: user.username, api: '/api/v1/media/parse',
+      method: 'DEMO', keyId: 'demo', keyName: '前台体验', status: result.status || 200,
+      ok: result.status === 200, code: result.code || 0, message: result.message || 'ok',
+      elapsedMs, creditsCost: charged, platform: result.data?.platform || '',
+      ip: clientIp(req),
+    });
+    const remainingCredits = usableCredits(getUserById(user.id) || user);
+    if (result.status === 200) {
+      const bodyOut = okEnvelope({
+        data: result.data,
+        api: api.id,
+        version: api.version,
+        elapsedMs,
+        rid,
+        creditsCost: charged,
+        creditsRemaining: remainingCredits,
+      });
+      return send(result.status, bodyOut);
+    }
+    const errBody = errEnvelope({ code: result.code || 42200, message: result.message, rid, data: result.data ?? null, meta: { api: api.id, elapsedMs, creditsCost: 0, creditsRemaining: remainingCredits } });
+    return send(result.status, errBody);
+  }
+
+  // 每日签到（随机积分 + 算术验证）
+  if (path === '/api/user/checkin' && method === 'GET') {
+    return send(200, okEnvelope({ data: checkinStatus(user.id), api: 'user.checkin.status', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/checkin' && method === 'POST') {
+    const limit = takeRateToken(`checkin:${user.id}`, 20);
+    if (!limit.allowed) return send(429, errEnvelope({ code: 42901, message: '操作过于频繁，请稍后再试', rid }));
+    const r = performCheckin(user.id, body.captcha);
+    if (!r.ok) {
+      return send(r.status || 400, errEnvelope({
+        code: r.code || 40004, message: r.message, rid,
+        data: r.status === 409 ? r.data : null,
+      }));
+    }
+    audit({ action: 'user.checkin', target: user.username, ip: clientIp(req), ref: String(r.amount) });
+    const fresh = publicUserView(user);
+    return send(200, okEnvelope({
+      data: { amount: r.amount, balance: r.balance, checkin: r.status, user: fresh },
+      api: 'user.checkin', version: '1.0', elapsedMs: 0, rid,
+    }));
   }
 
   // 套餐、积分流水与邀请码
   if (path === '/api/user/billing' && method === 'GET') {
-    return send(200, okEnvelope({ data: publicBilling(user.id, user.role === 'admin'), api: 'user.billing', version: '1.0', elapsedMs: 0, rid }));
+    const s = getSettings();
+    const code = ensureInviteCode(user);
+    const invited = listUsers().filter((u) => u.invitedBy === user.id).map((u) => ({ username: u.username, at: u.createdAt }));
+    return send(200, okEnvelope({
+      data: {
+        ...publicBilling(user.id, user.role === 'admin'),
+        invite: {
+          code,
+          invitedCount: invited.length,
+          invitedUsers: invited.slice(0, 30),
+          rewardInviter: Math.max(0, Math.floor(Number(s.inviteRewardInviter) || 0)),
+          rewardInvitee: Math.max(0, Math.floor(Number(s.inviteRewardInvitee) || 0)),
+          registerBonus: Math.max(0, Math.floor(Number(s.defaultCredits) || 0)),
+        },
+      },
+      api: 'user.billing', version: '1.0', elapsedMs: 0, rid,
+    }));
   }
   if (path === '/api/user/redeem' && method === 'POST') {
-    const r = redeemInvite(user.id, body.code);
+    const r = redeemInvite(user.id, body.code, { ip: clientIp(req) });
     return send(r.ok ? 200 : 400, r.ok ? okEnvelope({ data: r, api: 'user.redeem', version: '1.0', elapsedMs: 0, rid }) : errEnvelope({ code: 40005, message: r.message, rid }));
+  }
+  if (path === '/api/user/redemptions' && method === 'GET') {
+    const b = billing();
+    const mine = (b.redemptions || []).filter((r) => r.userId === user.id).slice(0, 100);
+    return send(200, okEnvelope({ data: { redemptions: mine }, api: 'user.redemptions', version: '1.0', elapsedMs: 0, rid }));
   }
 
   // Webhook 管理

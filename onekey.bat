@@ -18,6 +18,7 @@ if "%choice%"=="6" goto BACKUP
 if "%choice%"=="7" goto RESTORE
 if "%choice%"=="8" goto UPDATE
 if "%choice%"=="9" goto LOGS
+if "%choice%"=="10" goto PM2
 if "%choice%"=="0" exit /b 0
 goto MENU
 
@@ -71,6 +72,12 @@ goto MENU
 
 :LOGS
 node scripts\control.js logs
+echo.
+pause
+goto MENU
+
+:PM2
+node scripts\control.js start-pm2
 echo.
 pause
 goto MENU

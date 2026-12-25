@@ -98,8 +98,8 @@ Invoke-WebRequest -Uri https://raw.githubusercontent.com/3671656786/parseflow-ap
 npm install --omit=dev       # 自動安裝後端依賴（腳本也會自動執行/更新）
 cp .env.example .env         # 選用：設定埠與初始管理員密碼
 node src/main.mjs
-# 控制台: http://127.0.0.1:8790
-# 介面:   http://127.0.0.1:8790/api/v1/media/parse
+# 控制台: https://api.xiaoxiaoqi.xyz
+# 介面:   https://api.xiaoxiaoqi.xyz/api/v1/media/parse
 ```
 
 Windows 可雙擊 `onekey.bat`，Linux 可執行 `apikzt` 開啟彩色運維選單。
@@ -133,7 +133,7 @@ sudo bash scripts/register-cli.sh /opt/parseflow-api
 | `url` / `link` | string | `text` 的別名，方便直接傳 URL |
 
 ```bash
-curl -X POST http://127.0.0.1:8790/api/v1/media/parse \
+curl -X POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer apk_你的金鑰' \
   -d '{"text":"7.22 複製開啟抖音，看看【範例作品】https://v.douyin.com/xxxxx/"}'
@@ -166,8 +166,8 @@ curl -X POST http://127.0.0.1:8790/api/v1/media/parse \
 - PHP：`examples/php/parse.php`（PHP 8.3.38 實測通過）
 
 ```bash
-API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
-API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 php examples/php/parse.php "https://www.bilibili.com/video/BV..."
+API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
+API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz php examples/php/parse.php "https://www.bilibili.com/video/BV..."
 ```
 
 ## 咔咔珂（kakake）外掛適配
@@ -175,7 +175,7 @@ API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 php examples/php/parse.php "h
 將 `integrations/kakake-plugin/kakake-plugin-parseflow` 整個目錄放入 kakake 的 `plugins/`，並建立 `data/kakake-plugin-parseflow/config.json`：
 
 ```json
-{ "baseUrl": "http://127.0.0.1:8790", "apiKey": "apk_你的金鑰" }
+{ "baseUrl": "https://api.xiaoxiaoqi.xyz", "apiKey": "apk_你的金鑰" }
 ```
 
 群聊/私聊傳送 `解析 <連結或含連結文字>` 即可；其它外掛可透過 `ctx.getPluginExports('kakake-plugin-parseflow').parse(text)` 複用。
@@ -251,8 +251,13 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 ## 測試
 
 ```bash
-npm test
+npm test          # 功能與整合測試（67 項）
+npm run stress    # 高並發壓力測試，最高已測試 1000 並發
 ```
+
+**並發壓力測試**：`scripts/stress-test.mjs` 在隔離的暫存資料目錄啟動完整服務，覆蓋多使用者並發註冊/登入、並發建立 API Key、1000 並發開放介面呼叫、並發積分扣減一致性、並發兌換碼防超發、教程 ZIP 每 IP 每小時 5 次限流與混合讀寫壓力。
+
+> **最高測試並發：1000**（連續 3 次通過，0 個 5xx，積分扣減與餘額一致，UID 無重複，單次兌換碼僅成功 1 次，健康檢查正常）。可自訂並發數：`node scripts/stress-test.mjs 200`。
 
 ## 安全須知
 

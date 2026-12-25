@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { DATA_DIR } from './config.mjs';
+import { writeJsonAtomic } from './fs-util.mjs';
 import { getApiByPath } from './registry/index.mjs';
 import { chargeCredits } from './store.mjs';
 
@@ -19,19 +20,7 @@ function load() {
   } catch { /* ignore */ }
 }
 function persist() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const list = [...jobs.values()].slice(0, MAX_JOBS);
-  const tmp = `${FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ jobs: list }, null, 2) + '\n');
-  for (let i = 0; i < 12; i++) {
-    try { fs.renameSync(tmp, FILE); return; }
-    catch (e) {
-      if (e.code !== 'EPERM' && e.code !== 'EACCES' && e.code !== 'EBUSY') break;
-      const until = Date.now() + 25 + i * 10;
-      while (Date.now() < until) { /* wait */ }
-    }
-  }
-  try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+  writeJsonAtomic(FILE, { jobs: [...jobs.values()].slice(0, MAX_JOBS) });
 }
 load();
 

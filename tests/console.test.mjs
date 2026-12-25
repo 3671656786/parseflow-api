@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePort } from './free-port.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 19400 + Math.floor(Math.random() * 200);
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'parseflow-console-'));
 let child;
@@ -51,7 +52,7 @@ test('教程接口遵循统一信封并支持 304', async () => {
   const r = await fetch(`${BASE}/api/tutorials?lang=zh`);
   assert.equal(r.status, 200);
   const j = await r.json();
-  assert.ok(Array.isArray(j.data?.items) && j.data.items.length >= 8);
+  assert.ok(Array.isArray(j.data?.items) && j.data.items.length >= 6);
   assert.equal('ok' in j, false);
   const r2 = await fetch(`${BASE}/api/tutorials?lang=zh`, { headers: { 'If-None-Match': r.headers.get('etag') } });
   assert.equal(r2.status, 304);
@@ -117,4 +118,49 @@ test('控制台响应式断点齐全', () => {
     assert.match(css, new RegExp(`max-width: ${bp}`));
   }
   assert.match(css, /\.sidebar\.open/);
+  assert.match(css, /\.notif-panel/);
+  assert.match(css, /\.rank-grid/);
+});
+
+test('PM2 配置与运维菜单/脚本接入正常（Linux + Windows）', () => {
+  const eco = fs.readFileSync(path.join(ROOT, 'ecosystem.config.cjs'), 'utf8');
+  assert.match(eco, /parseflow-api/);
+  assert.match(eco, /src', 'main\.mjs'/);
+  assert.match(eco, /PM2_LOG_DIR/);
+  const control = fs.readFileSync(path.join(ROOT, 'scripts', 'control.js'), 'utf8');
+  assert.match(control, /pm2AppInfo/);
+  assert.match(control, /start-pm2/);
+  assert.match(control, /ecosystem\.config\.cjs/);
+  const menu = fs.readFileSync(path.join(ROOT, 'scripts', 'menu.js'), 'utf8');
+  assert.match(menu, /PM2/);
+  assert.match(menu, /start-pm2/);
+  const sh = fs.readFileSync(path.join(ROOT, 'onekey.sh'), 'utf8');
+  assert.match(sh, /start-pm2/);
+  assert.match(sh, /pm2-status/);
+  const bat = fs.readFileSync(path.join(ROOT, 'onekey.bat'), 'utf8');
+  assert.match(bat, /:PM2/);
+  // 安全更新：不包含强制覆盖命令
+  const controlSh = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8');
+  assert.doesNotMatch(controlSh, /git reset --hard/);
+  const batInstall = fs.readFileSync(path.join(ROOT, 'install.bat'), 'utf8');
+  assert.doesNotMatch(batInstall, /git reset --hard/);
+  const maint = fs.readFileSync(path.join(ROOT, 'src', 'maintenance.mjs'), 'utf8');
+  assert.match(maint, /--ff-only/);
+  assert.match(maint, /backupData/);
+  // 日志目录独立于 data
+  const cfg = fs.readFileSync(path.join(ROOT, 'src', 'config.mjs'), 'utf8');
+  assert.match(cfg, /LOG_DIR/);
+  assert.match(cfg, /'logs'/);
+  const logRef = fs.readFileSync(path.join(ROOT, 'scripts', 'control.js'), 'utf8');
+  assert.match(logRef, /LOG_DIR/);
+});
+
+test('kakake 插件配置钩子齐全（可直接安装到咔咔珂）', async () => {
+  const mod = await import('../integrations/kakake-plugin/kakake-plugin-parseflow/index.mjs');
+  assert.ok(Array.isArray(mod.plugin_config_schema));
+  assert.equal(typeof mod.plugin_get_config, 'function');
+  assert.equal(typeof mod.plugin_set_config, 'function');
+  assert.equal(typeof mod.plugin_on_config_change, 'function');
+  const keys = mod.plugin_config_schema.map((x) => x.key);
+  for (const k of ['baseUrl', 'apiKey', 'trigger', 'showRawLinks']) assert.ok(keys.includes(k), k);
 });

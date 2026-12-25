@@ -30,7 +30,7 @@ export function sendJson(res, status, data, extra = {}) {
   res.end(body);
 }
 
-export function okEnvelope({ data, api, version = '1.0', elapsedMs, rateLimit, rid, message = 'ok' }) {
+export function okEnvelope({ data, api, version = '1.0', elapsedMs, rateLimit, rid, message = 'ok', creditsCost, creditsRemaining }) {
   return {
     code: 0,
     message,
@@ -41,6 +41,8 @@ export function okEnvelope({ data, api, version = '1.0', elapsedMs, rateLimit, r
       version,
       elapsedMs,
       ...(rateLimit ? { rateLimit: { limit: rateLimit.limit, remaining: rateLimit.remaining } } : {}),
+      ...(creditsCost !== undefined ? { creditsCost } : {}),
+      ...(creditsRemaining !== undefined ? { creditsRemaining } : {}),
     },
   };
 }

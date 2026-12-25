@@ -7,6 +7,7 @@ import { LOCAL_EXT_PLATFORMS, detectExtPlatform, parseExtPlatform } from '../eng
 import { UCMao_PLATFORMS } from './ucmao-catalog.mjs';
 import { cacheGet, cacheSet, cacheKey, withPlatformSlot } from '../cache.mjs';
 import { dispatchWebhooks } from '../webhooks.mjs';
+import { withVideoSizeMb } from '../video-size.mjs';
 
 const DOWNLOAD_HEADERS = {
   blbl: { Referer: 'https://www.bilibili.com/', 'User-Agent': 'Mozilla/5.0' },
@@ -44,6 +45,7 @@ function normalizeBuiltin(r) {
     duration: r.duration ?? null,
     publishTime: r.publishTime || '',
     sizeText: r.sizeText || '',
+    videoSizeMb: r.videoSizeMb ?? null,
     cover: r.cover || '',
     videoUrl: r.videoUrl || null,
     videoList: r.videoUrl ? [r.videoUrl] : [],
@@ -103,14 +105,27 @@ export const mediaParseApi = {
       title: '示例视频标题',
       description: '视频简介',
       author: 'UP主名称',
+      authorId: '',
+      avatar: '',
       duration: 185,
+      publishTime: '2026-12-20 08:29:12',
+      sizeText: '12.34MB',
+      videoSizeMb: 12.34,
       cover: 'https://...',
       videoUrl: 'https://...',
       videoList: ['https://...'],
+      audioUrl: '',
       images: [],
+      liveItems: [],
+      music: null,
       stats: { views: 12345, likes: 678 },
+      tags: ['示例'],
+      subtitles: [],
+      message: '',
+      downloadHeaders: { Referer: 'https://www.bilibili.com/', 'User-Agent': 'Mozilla/5.0' },
+      cached: false,
     },
-    meta: { api: 'media.parse', version: '1.0', elapsedMs: 312 },
+    meta: { api: 'media.parse', version: '1.0', elapsedMs: 312, rateLimit: { limit: 60, remaining: 59 }, creditsCost: 1, creditsRemaining: 99 },
   },
   platforms: [
     ...Object.entries(BUILTIN_NAMES).map(([key, name]) => ({ key, name, source: '内置引擎' })),
@@ -164,7 +179,7 @@ export const mediaParseApi = {
       if (builtin) {
         const r = await parseMedia(text);
         if (r.ok) {
-          const nb = normalizeBuiltin(r);
+          let nb = normalizeBuiltin(r);
           if (nb.videoUrl) {
             const direct = await resolvePlayRedirect(nb.videoUrl);
             if (direct && direct !== nb.videoUrl) {
@@ -172,7 +187,9 @@ export const mediaParseApi = {
               nb.videoUrl = direct;
             }
           }
-          const data = { ...nb, downloadHeaders: DOWNLOAD_HEADERS[builtin] || { 'User-Agent': 'Mozilla/5.0' }, cached: false };
+          const headers = DOWNLOAD_HEADERS[builtin] || { 'User-Agent': 'Mozilla/5.0' };
+          nb = await withVideoSizeMb(nb, headers);
+          const data = { ...nb, downloadHeaders: headers, cached: false };
           cacheSet(ck, data);
           return { status: 200, code: 0, message: 'ok', data };
         }
@@ -184,7 +201,9 @@ export const mediaParseApi = {
       }
       if (ext) {
         try {
-          const data = { ...await parseExtPlatform(ext, text), downloadHeaders: DOWNLOAD_HEADERS[ext] || { 'User-Agent': 'Mozilla/5.0' }, cached: false };
+          const headers = DOWNLOAD_HEADERS[ext] || { 'User-Agent': 'Mozilla/5.0' };
+          const parsed = await withVideoSizeMb(await parseExtPlatform(ext, text), headers);
+          const data = { ...parsed, downloadHeaders: headers, cached: false };
           cacheSet(ck, data);
           return { status: 200, code: 0, message: 'ok', data };
         } catch (e) {

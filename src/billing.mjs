@@ -1,11 +1,13 @@
-/** 套餐、积分流水与邀请码（原子持久化到 data/billing.json） */
+/** 套餐、积分流水与兑换码（原子持久化到 data/billing.json） */
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { DATA_DIR } from './config.mjs';
+import { writeJsonAtomic } from './fs-util.mjs';
 import { db, saveDb, getUserById, updateUser } from './store.mjs';
 
 const FILE = path.join(DATA_DIR, 'billing.json');
+const MAX_REDEMPTIONS = 5000;
 
 function empty() {
   return {
@@ -16,24 +18,65 @@ function empty() {
     ],
     ledger: [],
     invites: [],
+    redemptions: [],
   };
 }
 
+function normalizeBilling(b) {
+  if (!b || typeof b !== 'object') return empty();
+  if (!Array.isArray(b.plans)) b.plans = empty().plans;
+  if (!Array.isArray(b.ledger)) b.ledger = [];
+  if (!Array.isArray(b.invites)) b.invites = [];
+  if (!Array.isArray(b.redemptions)) b.redemptions = [];
+  return b;
+}
+
+let cachedBilling = null;
+let cachedMtime = 0;
+
 export function billing() {
-  if (!fs.existsSync(FILE)) {
+  let mtime = 0;
+  try { mtime = fs.statSync(FILE).mtimeMs; } catch { /* 文件不存在 */ }
+  if (!mtime) {
     const init = empty();
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(FILE, JSON.stringify(init, null, 2) + '\n');
-    return init;
+    cachedBilling = init;
+    cachedMtime = fs.statSync(FILE).mtimeMs;
+    return cachedBilling;
   }
-  try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return empty(); }
+  if (cachedBilling && cachedMtime === mtime) return cachedBilling;
+  try {
+    cachedBilling = normalizeBilling(JSON.parse(fs.readFileSync(FILE, 'utf8')));
+    cachedMtime = mtime;
+    return cachedBilling;
+  } catch { return empty(); }
 }
 
 export function saveBilling(b) {
-  const tmp = `${FILE}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(b, null, 2) + '\n');
-  fs.renameSync(tmp, FILE);
+  const data = normalizeBilling(b);
+  writeJsonAtomic(FILE, data);
+  cachedBilling = data;
+  cachedMtime = fs.statSync(FILE).mtimeMs;
 }
+
+let billingSaveTimer = null;
+
+/** 高并发积分流水合并落盘，内存数据立即生效 */
+export function scheduleBillingSave() {
+  if (billingSaveTimer) return;
+  billingSaveTimer = setTimeout(() => {
+    billingSaveTimer = null;
+    try { saveBilling(cachedBilling || billing()); } catch (e) { console.error('[流水落盘失败]', e); }
+  }, 15);
+}
+
+process.on('exit', () => {
+  if (billingSaveTimer) {
+    billingSaveTimer = null;
+    try { saveBilling(cachedBilling || billing()); } catch { /* 退出阶段忽略 */ }
+  }
+});
 
 export function ledger(userId, delta, reason, ref = '') {
   const user = getUserById(userId);
@@ -46,7 +89,7 @@ export function ledger(userId, delta, reason, ref = '') {
     balance: Math.max(0, (user.credits || 0) + delta),
   });
   if (b.ledger.length > 2000) b.ledger.length = 2000;
-  saveBilling(b);
+  scheduleBillingSave();
   return b.ledger[0];
 }
 
@@ -59,32 +102,276 @@ export function recordLedgerEntry(userId, delta, reason, ref = '') {
     delta, reason, ref, balance: user.credits || 0,
   });
   if (b.ledger.length > 2000) b.ledger.length = 2000;
-  saveBilling(b);
+  scheduleBillingSave();
   return b.ledger[0];
 }
 
-export function createInvite({ credits = 100, maxUses = 100, note = '' } = {}) {
+/* ───────────── 兑换码规则 ───────────── */
+
+export const INVITE_REWARD_TYPES = ['fixed', 'random', 'package', 'tiered'];
+const MAX_NUM = 1_000_000_000;
+
+function toNonNegInt(v, fallback = 0) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(MAX_NUM, Math.max(0, Math.floor(n)));
+}
+
+/** 兼容旧数据并补全规则字段（旧码视为：总量 maxUses、每用户 1 次、固定积分） */
+export function normalizeInvite(rec = {}) {
+  const rewardType = INVITE_REWARD_TYPES.includes(rec.rewardType) ? rec.rewardType : 'fixed';
+  const out = {
+    code: rec.code,
+    enabled: rec.enabled !== false,
+    used: toNonNegInt(rec.used, 0),
+    note: String(rec.note || '').slice(0, 200),
+    createdAt: Number(rec.createdAt) || Date.now(),
+    // 使用规则：maxUses=0 表示全站不限总次数；perUserLimit=0 表示每用户不限次数
+    maxUses: rec.maxUses === 0 || rec.maxUses === '0' ? 0 : Math.max(1, toNonNegInt(rec.maxUses, 1)),
+    perUserLimit: rec.perUserLimit === undefined || rec.perUserLimit === null
+      ? 1
+      : toNonNegInt(rec.perUserLimit, 0),
+    rewardType,
+    credits: Math.max(1, toNonNegInt(rec.credits, 100)),
+    // 时间窗（毫秒时间戳；0 / null 表示不限）
+    startsAt: rec.startsAt ? Number(rec.startsAt) || null : null,
+    endsAt: rec.endsAt ? Number(rec.endsAt) || null : null,
+    // 定向人群（为空表示不限制；两个名单同时存在时任一匹配即可）
+    audienceUsers: Array.isArray(rec.audienceUsers)
+      ? rec.audienceUsers.map((s) => String(s).trim()).filter(Boolean).slice(0, 200)
+      : [],
+    audienceEmails: Array.isArray(rec.audienceEmails)
+      ? rec.audienceEmails.map((s) => String(s).trim().toLowerCase()).filter(Boolean).slice(0, 200)
+      : [],
+  };
+  if (rewardType === 'random') {
+    const min = Math.max(1, toNonNegInt(rec.creditsMin, out.credits));
+    const max = Math.max(min, toNonNegInt(rec.creditsMax, min));
+    out.creditsMin = min;
+    out.creditsMax = max;
+  }
+  if (rewardType === 'package' || rewardType === 'tiered') {
+    out.packageDays = toNonNegInt(rec.packageDays, 0);
+  }
+  if (rewardType === 'tiered') {
+    const tiers = Array.isArray(rec.tiers)
+      ? rec.tiers
+        .map((t) => ({
+          credits: Math.max(1, toNonNegInt(t?.credits, 0)),
+          packageDays: toNonNegInt(t?.packageDays, 0),
+        }))
+        .filter((t) => t.credits > 0)
+        .slice(0, 50)
+      : [];
+    out.tiers = tiers;
+    if (!tiers.length) out.rewardType = 'fixed';
+  } else {
+    delete out.tiers;
+  }
+  return out;
+}
+
+export function createInvite(opts = {}) {
   const b = billing();
   const code = 'PF-' + randomBytes(6).toString('hex').toUpperCase();
-  const rec = { code, credits: Math.max(1, Number(credits) || 100), maxUses: Math.max(1, Number(maxUses) || 100), used: 0, note, enabled: true, createdAt: Date.now() };
+  const rec = normalizeInvite({
+    ...opts,
+    code,
+    used: 0,
+    enabled: true,
+    createdAt: Date.now(),
+  });
+  if (rec.endsAt && rec.startsAt && rec.endsAt <= rec.startsAt) {
+    throw Object.assign(new Error('失效时间必须晚于生效时间'), { status: 400 });
+  }
+  if (rec.rewardType === 'tiered' && (!rec.tiers || !rec.tiers.length)) {
+    throw Object.assign(new Error('阶梯奖励码至少需要配置 1 档奖励积分（如 100,200,300）'), { status: 400 });
+  }
   b.invites.unshift(rec);
   saveBilling(b);
   return rec;
 }
 
-export function redeemInvite(userId, code) {
+export function toggleInvite(code, enabled) {
   const b = billing();
   const hit = b.invites.find((x) => x.code === String(code || '').trim().toUpperCase());
-  if (!hit) return { ok: false, message: '邀请码不存在' };
-  if (!hit.enabled) return { ok: false, message: '邀请码已禁用' };
-  if (hit.used >= hit.maxUses) return { ok: false, message: '邀请码已用完' };
-  // 同一用户不可重复兑换同一邀请码
-  const already = b.ledger.some((l) => l.userId === userId && l.ref === hit.code);
-  if (already) return { ok: false, message: '该邀请码已兑换过' };
-  hit.used += 1;
+  if (!hit) return null;
+  hit.enabled = Boolean(enabled);
   saveBilling(b);
-  const entry = ledger(userId, hit.credits, '邀请码兑换', hit.code);
-  return { ok: true, credits: hit.credits, entry };
+  return normalizeInvite(hit);
+}
+
+export function deleteInvite(code) {
+  const b = billing();
+  const target = String(code || '').trim().toUpperCase();
+  const next = b.invites.filter((x) => x.code !== target);
+  if (next.length === b.invites.length) return false;
+  b.invites = next;
+  saveBilling(b);
+  return true;
+}
+
+function redemptionCounts(b, code) {
+  const list = (b.redemptions || []).filter((r) => r.code === code);
+  const byUser = new Map();
+  for (const r of list) byUser.set(r.userId, (byUser.get(r.userId) || 0) + 1);
+  return { list, byUser };
+}
+
+export function listInvites() {
+  const b = billing();
+  return (b.invites || []).map((raw) => {
+    const inv = normalizeInvite(raw);
+    const { list, byUser } = redemptionCounts(b, inv.code);
+    return { ...inv, used: Math.max(inv.used || 0, list.length), redeemedUsers: byUser.size };
+  });
+}
+
+export function listRedemptions({ code = '', limit = 500 } = {}) {
+  const b = billing();
+  const target = String(code || '').trim().toUpperCase();
+  return (b.redemptions || [])
+    .filter((r) => !target || r.code === target)
+    .slice(-Math.min(2000, Math.max(1, Number(limit) || 500)))
+    .reverse();
+}
+
+export function publicInviteSummary(inv) {
+  const n = normalizeInvite(inv);
+  return { ...n, used: n.used || 0 };
+}
+
+function audienceAllowed(inv, user) {
+  const users = inv.audienceUsers || [];
+  const emails = inv.audienceEmails || [];
+  if (!users.length && !emails.length) return true;
+  const uname = String(user.username || '').toLowerCase();
+  const uid = String(user.id || '').toLowerCase();
+  const email = String(user.email || '').toLowerCase();
+  if (users.some((u) => {
+    const x = String(u).toLowerCase().replace(/^@/, '');
+    return x === uname || x === uid;
+  })) return true;
+  if (email && emails.some((e) => {
+    if (e.startsWith('@')) return email.endsWith(e);
+    if (e.includes('@')) return email === e;
+    return email.split('@')[1] === e;
+  })) return true;
+  return false;
+}
+
+function computeReward(inv, userUses) {
+  if (inv.rewardType === 'random') {
+    return { credits: randomInt(inv.creditsMin, inv.creditsMax + 1), packageDays: 0, rewardType: 'random' };
+  }
+  if (inv.rewardType === 'package') {
+    return { credits: inv.credits, packageDays: inv.packageDays || 0, rewardType: 'package' };
+  }
+  if (inv.rewardType === 'tiered') {
+    const idx = Math.min(userUses, inv.tiers.length - 1);
+    const tier = inv.tiers[idx];
+    return {
+      credits: tier.credits,
+      packageDays: tier.packageDays || inv.packageDays || 0,
+      rewardType: 'tiered',
+      tierIndex: idx,
+    };
+  }
+  return { credits: inv.credits, packageDays: 0, rewardType: 'fixed' };
+}
+
+/**
+ * 兑换：支持单次 / 总量多次 / 每用户限次 / 随机礼包 / 套餐有效期 / 阶梯奖励 /
+ * 限时窗口 / 指定用户或邮箱域名白名单，并记录兑换明细。
+ */
+export function redeemInvite(userId, code, meta = {}) {
+  const b = billing();
+  const target = String(code || '').trim().toUpperCase();
+  const raw = (b.invites || []).find((x) => x.code === target);
+  if (!raw) return { ok: false, message: '兑换码不存在' };
+  const inv = normalizeInvite(raw);
+  const user = getUserById(userId);
+  if (!user) return { ok: false, message: '用户不存在' };
+  if (!inv.enabled) return { ok: false, message: '兑换码已禁用' };
+
+  const now = Date.now();
+  if (inv.startsAt && now < inv.startsAt) return { ok: false, message: '兑换码尚未到生效时间' };
+  if (inv.endsAt && now > inv.endsAt) return { ok: false, message: '兑换码已过期' };
+
+  const { list, byUser } = redemptionCounts(b, inv.code);
+  const totalUsed = Math.max(inv.used || 0, list.length);
+  if (inv.maxUses > 0 && totalUsed >= inv.maxUses) {
+    return { ok: false, message: inv.maxUses === 1 ? '该兑换码为单次使用，已被兑换' : '兑换码已达使用次数上限' };
+  }
+  let userUses = byUser.get(userId) || 0;
+  // 兼容历史兑换记录（旧版仅写流水，没有 redemptions 明细）
+  if (userUses === 0 && (b.ledger || []).some((l) => l.userId === userId && l.ref === inv.code)) userUses = 1;
+  if (inv.perUserLimit > 0 && userUses >= inv.perUserLimit) {
+    return { ok: false, message: `每个用户最多兑换 ${inv.perUserLimit} 次，你已达到上限` };
+  }
+
+  if (!audienceAllowed(inv, user)) {
+    return { ok: false, message: '该兑换码仅限指定用户 / 邮箱兑换' };
+  }
+
+  const reward = computeReward(inv, userUses);
+  const credits = Math.max(1, Math.floor(reward.credits));
+
+  // 若此前套餐积分已过期，先清零再入账，避免过期积分“复活”
+  const current = getUserById(userId);
+  if (current.creditsExpireAt && Number(current.creditsExpireAt) <= now) {
+    updateUser(userId, { credits: 0, creditsExpireAt: 0 });
+  }
+
+  const labelMap = { fixed: '固定积分', random: '随机礼包', package: '套餐', tiered: '阶梯奖励' };
+  const reason = `兑换码（${labelMap[reward.rewardType] || '积分'}）`;
+  const entry = ledger(userId, credits, reason, inv.code);
+
+  let expireAt = null;
+  const fresh = getUserById(userId);
+  const existingExpire = Number(fresh.creditsExpireAt) || 0;
+  if (reward.packageDays > 0) {
+    expireAt = Math.max(existingExpire || 0, now + reward.packageDays * 86400000);
+    updateUser(userId, { creditsExpireAt: expireAt });
+  }
+
+  // 记录兑换明细
+  const record = {
+    id: randomBytes(6).toString('hex'),
+    code: inv.code,
+    userId,
+    username: user.username,
+    at: now,
+    ip: String(meta.ip || '').slice(0, 64),
+    credits,
+    rewardType: reward.rewardType,
+    packageDays: reward.packageDays || 0,
+    expireAt,
+    tierIndex: reward.tierIndex ?? null,
+    userUseIndex: userUses + 1,
+  };
+  b.redemptions = b.redemptions || [];
+  b.redemptions.push(record);
+  if (b.redemptions.length > MAX_REDEMPTIONS) b.redemptions.splice(0, b.redemptions.length - MAX_REDEMPTIONS);
+  // 同步规则字段与累计使用次数
+  raw.used = totalUsed + 1;
+  raw.perUserLimit = inv.perUserLimit;
+  raw.maxUses = inv.maxUses;
+  raw.rewardType = inv.rewardType;
+  saveBilling(b);
+
+  const latest = getUserById(userId);
+  return {
+    ok: true,
+    credits,
+    rewardType: reward.rewardType,
+    packageDays: reward.packageDays || 0,
+    expireAt,
+    balance: latest?.credits ?? credits,
+    creditsExpireAt: latest?.creditsExpireAt || 0,
+    entry,
+    redemption: record,
+  };
 }
 
 export function savePlan(plan) {
@@ -100,7 +387,8 @@ export function publicBilling(userId = null, isAdmin = false) {
   const b = billing();
   return {
     plans: b.plans.filter((p) => p.enabled),
-    invites: isAdmin ? b.invites : [],
+    allPlans: isAdmin ? b.plans : undefined,
+    invites: isAdmin ? (b.invites || []).map((x) => normalizeInvite(x)) : [],
     ledger: userId ? b.ledger.filter((l) => l.userId === userId).slice(0, 100) : b.ledger.slice(0, 200),
   };
 }

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePort } from './free-port.mjs';
 import { resolveClientIp, ipMatches, normalizeIp } from '../src/http.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -37,7 +38,7 @@ test('可信 Nginx 代理下读取 X-Real-IP 与 XFF 链', () => {
 });
 
 test('集成：Nginx 代理头写入调用日志', async () => {
-  const port = 19300 + Math.floor(Math.random() * 300);
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-ip-'));
   const child = spawn(process.execPath, ['src/main.mjs'], {

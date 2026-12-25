@@ -52,8 +52,21 @@
           <div class="topbar-actions">
             <button type="button" class="lang-btn" id="langBtn" title="切换语言：简体 / 繁體 / English" aria-label="切换语言">简</button>
             <button type="button" class="icon-btn" id="themeToggle" title="切换明暗主题" aria-label="切换明暗主题">◐</button>
+            <button type="button" class="icon-btn notif-btn" id="notifBtn" title="系统公告" aria-label="系统公告">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+              <span class="notif-dot" id="notifDot" hidden></span>
+            </button>
             <div id="authArea"></div>
           </div>
+        </div>
+        <div class="notif-panel" id="notifPanel" hidden>
+          <div class="notif-head"><strong>系统公告</strong><small>最新平台更新和通知</small></div>
+          <div class="notif-tabs" role="tablist">
+            <button type="button" class="notif-tab active" data-action="notif-tab" data-value="notices">通知</button>
+            <button type="button" class="notif-tab" data-action="notif-tab" data-value="timeline">时间线</button>
+          </div>
+          <div class="notif-body" id="notifBody"></div>
+          <div class="notif-foot"><button type="button" class="btn btn-soft btn-sm" data-action="notif-close">关闭</button></div>
         </div>
       </header>
 

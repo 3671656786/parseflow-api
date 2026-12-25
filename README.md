@@ -106,8 +106,8 @@ Invoke-WebRequest -Uri https://raw.githubusercontent.com/3671656786/parseflow-ap
 npm install --omit=dev       # 自动安装后端依赖（脚本也会自动执行/更新）
 cp .env.example .env         # 可选：设置端口与初始管理员密码
 node src/main.mjs
-# 控制台: http://127.0.0.1:8790
-# 接口:   http://127.0.0.1:8790/api/v1/media/parse
+# 控制台: https://api.xiaoxiaoqi.xyz
+# 接口:   https://api.xiaoxiaoqi.xyz/api/v1/media/parse
 ```
 
 Windows 也可双击 `onekey.bat`，Linux 可执行 `apikzt` 打开彩色运维菜单。
@@ -141,7 +141,7 @@ sudo bash scripts/register-cli.sh /opt/parseflow-api
 | `url` / `link` | string | `text` 的别名，方便直接传 URL |
 
 ```bash
-curl -X POST http://127.0.0.1:8790/api/v1/media/parse \
+curl -X POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer apk_你的密钥' \
   -d '{"text":"7.22 复制打开抖音，看看【示例作品】https://v.douyin.com/xxxxx/"}'
@@ -174,8 +174,8 @@ curl -X POST http://127.0.0.1:8790/api/v1/media/parse \
 - PHP：`examples/php/parse.php`（PHP 8.3.38 实测通过）
 
 ```bash
-API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
-API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 php examples/php/parse.php "https://www.bilibili.com/video/BV..."
+API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
+API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz php examples/php/parse.php "https://www.bilibili.com/video/BV..."
 ```
 
 ## 咔咔珂（kakake）插件适配
@@ -183,7 +183,7 @@ API_KEY=apk_xxx API_BASE_URL=http://127.0.0.1:8790 php examples/php/parse.php "h
 把 `integrations/kakake-plugin/kakake-plugin-parseflow` 整个目录拷进 kakake 的 `plugins/`，在 `data/kakake-plugin-parseflow/config.json` 写入：
 
 ```json
-{ "baseUrl": "http://127.0.0.1:8790", "apiKey": "apk_你的密钥" }
+{ "baseUrl": "https://api.xiaoxiaoqi.xyz", "apiKey": "apk_你的密钥" }
 ```
 
 群聊/私聊发送 `解析 <链接或含链接文本>` 即可；其它插件可通过 `ctx.getPluginExports('kakake-plugin-parseflow').parse(text)` 复用。
@@ -252,15 +252,22 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 
 ## 站内教程与安全配置
 
-- 网站「使用教程」页内置 8 篇简体/繁體教程与英文教程，仓库对应 `使用教程/` 目录（含 SMTP 邮箱配置、咔咔珂插件、Ubuntu 部署、Webhook、2FA 等）。
+- 网站「使用教程」页与一键下载 ZIP 仅包含 **API 调用教程**（`使用教程/`：新人上手、API 对接与多语言示例、咔咔珂插件、批量 Webhook、2FA 与密钥安全、插件开发提示词），以及英文版 `使用教程/en/02-API.md`；项目安装、部署、SMTP、运营与运维文档单独放在 `部署文档/`，不进入网站教程与下载包。
 - 注册需邮箱验证码：复制 `.env.example` 为 `.env` 并填写 `SMTP_*`（QQ 邮箱用授权码而非登录密码）；`.env` 已加入 `.gitignore`，绝不上传隐私信息。
 - 端口在 `.env` 的 `API_PLATFORM_PORT` 修改，默认 8790；无 `.env` 时使用默认端口，**网站与 API 始终共用同一端口**。
 
 ## 测试
 
 ```bash
-npm test
+npm test          # 功能与集成测试（67 项）
+npm run stress    # 高并发压力测试，最高已测试 1000 并发
 ```
+
+**并发压力测试**：`scripts/stress-test.mjs` 在隔离的临时数据目录中启动完整服务，覆盖多用户并发创建与登录、并发创建 API Key、1000 并发开放接口调用、并发积分扣减一致性、并发兑换码防超发、教程 ZIP 每 IP 每小时 5 次限流与混合读写压力。
+
+> **最高测试并发：1000**（连续 3 次通过，0 个 5xx 错误，积分扣减与余额完全一致，UID 无重复，单次兑换码仅成功 1 次，健康检查正常）。可自定义并发数：`node scripts/stress-test.mjs 200`。
+
+关键并发优化：API Key 采用加盐 SHA-256（高熵随机密钥，旧 scrypt 密钥继续兼容）、开放接口异步鉴权、热路径数据/积分流水合并落盘、调用日志异步批量持久化。
 
 ## 安全须知
 

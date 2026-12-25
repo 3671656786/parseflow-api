@@ -23,8 +23,9 @@ service_state() {
 }
 
 print_header() {
-  local state dot
+  local state dot pm2_state
   state=$(service_state)
+  pm2_state=$(node scripts/control.js pm2-status 2>/dev/null || true)
   case "$state" in
     up)   dot="${C_GREEN}● 运行中${C_RST}" ;;
     *)    dot="${C_RED}● 已停止${C_RST}" ;;
@@ -33,6 +34,11 @@ print_header() {
   echo "  ${C_CYAN}┌────────────────────────────────────────────────┐${C_RST}"
   echo "    ${C_B}ParseFlow · 析流${C_RST} ${C_DIM}·${C_RST} ${C_B}一键运维${C_RST}"
   echo "    ${C_GRAY}v${VERSION}${C_RST}    ${dot}"
+  if [ -n "$pm2_state" ]; then
+    echo "    ${C_GREEN}PM2：${pm2_state}${C_RST}"
+  else
+    echo "    ${C_GRAY}PM2：未托管（安装 pm2 后可用第 10 项接入）${C_RST}"
+  fi
   echo "  ${C_CYAN}└────────────────────────────────────────────────┘${C_RST}"
 }
 
@@ -54,23 +60,25 @@ while true; do
   item 1 "启动服务"   "自动检查 / 安装依赖"
   item 2 "停止服务"
   item 3 "重启服务"
-  item 4 "查看状态"   "含版本与健康检查"
+  item 4 "查看状态"   "含版本、健康检查与 PM2"
+  item 10 "PM2 启动 / 重启" "服务器部署推荐 · 需已安装 pm2"
   echo ""
   group "依赖与数据"
   item 5 "检查 / 安装依赖"
-  item 6 "备份数据"   "密钥与数据库快照"
+  item 6 "备份数据"   "数据 / .env / config.json"
   item 7 "恢复数据"   "从最近备份"
   echo ""
   group "代码运维"
-  item 8 "在线更新"   "从 GitHub 拉取，不动数据"
+  item 8 "在线更新"   "支持 GitHub 直链 / API / gh-proxy.com 代理"
   item 9 "查看日志"
+  item 11 "下载源白名单测速 / 选择" "auto / github / githubapi / ghproxy"
   echo ""
   group "退出"
   item 0 "退出"
   echo ""
   printf "  ${C_DIM}端口 %s ｜ 控制台 http://127.0.0.1:%s ｜ apikzt 查看命令行用法${C_RST}\n" "$PORT" "$PORT"
   echo ""
-  printf "  ${C_CYAN}➜${C_RST} ${C_B}请选择${C_RST} ${C_DIM}[0-9]${C_RST}: "
+  printf "  ${C_CYAN}➜${C_RST} ${C_B}请选择${C_RST} ${C_DIM}[0-11]${C_RST}: "
   read -r choice
   echo ""
   case "$choice" in
@@ -83,8 +91,10 @@ while true; do
     7) node scripts/control.js restore ;;
     8) node scripts/control.js update ;;
     9) node scripts/control.js logs ;;
+    10) node scripts/control.js start-pm2 ;;
+    11) node scripts/control.js sources ;;
     0) exit 0 ;;
-    *) printf "  ${C_RED}✗ 无效选择${C_RST}：%s（请输入 0-9）\n" "$choice" ;;
+    *) printf "  ${C_RED}✗ 无效选择${C_RST}：%s（请输入 0-11）\n" "$choice" ;;
   esac
   echo ""
   printf "  ${C_DIM}按回车返回菜单...${C_RST}"

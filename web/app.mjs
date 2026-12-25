@@ -1,5 +1,6 @@
 /* ParseFlow 控制台：前台体验 / API 文档 / 用户中心 / 管理后台（桌面 / 平板 / 手机自适应） */
 import { getLang, setLang, applyI18n, translateText } from './i18n.js';
+const PUBLIC_API_BASE = 'https://api.xiaoxiaoqi.xyz';
 const $ = (sel, root = document) => root.querySelector(sel);
 const app = $('#app');
 const navEl = $('#sidebarNav');
@@ -10,6 +11,8 @@ const backdrop = $('#modalBackdrop');
 const modalBody = $('#modalBody');
 const modalTitle = $('#modalTitle');
 const toastStack = $('#toastStack');
+const notifPanel = $('#notifPanel');
+const notifBody = $('#notifBody');
 
 const state = {
   user: null,
@@ -20,7 +23,7 @@ const state = {
   userTab: 'overview',
   adminTab: 'overview',
   exampleLang: 'nodejs',
-  exampleBase: '',
+  exampleBase: PUBLIC_API_BASE,
   platformFilter: 'builtin',
   parseResult: null,
   parseInput: '',
@@ -31,6 +34,18 @@ const state = {
   tutorialError: '',
   userExtras: {},
   health: null,
+  checkinCaptcha: null,
+  pendingInvite: '',
+  lastInvites: [],
+  sysMessage: null,
+  notifTab: 'notices',
+  rankRange: 'week',
+  rankings: null,
+  inviteDetail: null,
+  priceFilter: 'all',
+  qqDraft: null,
+  updateSource: '',
+  sourcePing: null,
 };
 
 function esc(v) {
@@ -62,9 +77,9 @@ async function api(path, options = {}) {
   return { ...json, status: res.status, ok: res.status >= 200 && res.status < 300 };
 }
 function codeExamples(baseUrl, apiKey) {
-  const base = baseUrl || location.origin;
+  const base = baseUrl || PUBLIC_API_BASE;
   const key = apiKey || 'YOUR_API_KEY';
-  const tip = '# 提示：把 API_BASE_URL / API_KEY 配到环境变量，TEXT 或命令行参数换成任意分享链接\n# 直链防盗链：按响应 data.downloadHeaders 在客户端下载；本地观看可运行 examples/nodejs/local-player-proxy.mjs';
+  const tip = `# 完整接口地址（域名 + 路径）：POST ${base}/api/v1/media/parse\n# 提示：把 API_BASE_URL / API_KEY 配到环境变量，TEXT 或命令行参数换成任意分享链接\n# 直链防盗链：按响应 data.downloadHeaders 在客户端下载；本地观看可运行 examples/nodejs/local-player-proxy.mjs`;
   return {
     curl: `${tip}
 BASE="\${API_BASE_URL:-${base}}"
@@ -83,6 +98,7 @@ curl -G "$BASE/api/v1/media/parse" \\
   --data-urlencode 'url=https://www.bilibili.com/video/BV1xx411c7mD'`,
 
     nodejs: `// Node.js 18+（内置 fetch，零依赖）
+// 完整接口地址（域名 + 路径）：POST ${base}/api/v1/media/parse
 // 运行：API_BASE_URL=https://your-domain API_KEY=apk_xxx node parse.mjs "粘贴任意链接或含链接文本"
 const BASE = process.env.API_BASE_URL || '${base}';
 const API_KEY = process.env.API_KEY || '${key}';
@@ -105,11 +121,14 @@ parse(TEXT).then(({ data, meta }) => {
   console.log('作者：', data.author);
   console.log('封面：', data.cover);
   console.log('视频：', data.videoUrl || '（无）');
+  console.log('视频大小：', data.videoSizeMb != null ? data.videoSizeMb + ' MB' : '未知');
   console.log('图集：', data.images.length, '张');
+  console.log('本次消耗积分：', meta.creditsCost, '| 账号剩余积分：', meta.creditsRemaining);
   console.log('耗时：', meta.elapsedMs, 'ms');
 }).catch((e) => { console.error('解析失败：', e.message); process.exitCode = 1; });`,
 
     typescript: `// TypeScript（Node.js 18+，可用 tsx parse.ts 运行）
+// 完整接口地址（域名 + 路径）：POST ${base}/api/v1/media/parse
 // 运行：API_BASE_URL=https://your-domain API_KEY=apk_xxx npx tsx parse.ts "粘贴任意链接"
 interface Envelope<T> {
   code: number; message: string; requestId: string;
@@ -141,6 +160,7 @@ parseShareText(process.argv[2] ?? 'https://www.bilibili.com/video/BV1xx411c7mD')
 
     php: `<?php
 // PHP 8.0+（cURL 扩展，PHP 8.3.38 已验证）
+// 完整接口地址（域名 + 路径）：POST ${base}/api/v1/media/parse
 // 运行：API_BASE_URL=https://your-domain API_KEY=apk_xxx php parse.php "粘贴任意链接"
 declare(strict_types=1);
 
@@ -173,6 +193,36 @@ if ($status < 200 || $status >= 300) {
 $data = $json['data'];
 echo $data['platformName'], ' | ', $data['title'], PHP_EOL;
 echo $data['videoUrl'] ?? '', PHP_EOL;`,
+
+    python: `# Python 3.9+（仅标准库 urllib，零依赖）
+# 完整接口地址（域名 + 路径）：POST ${base}/api/v1/media/parse
+# 运行：API_BASE_URL=${base} API_KEY=apk_xxx python3 parse.py "粘贴任意链接"
+import json, os, sys, urllib.request, urllib.error
+
+BASE = os.environ.get("API_BASE_URL", "${base}").rstrip("/")
+API_KEY = os.environ.get("API_KEY", "${key}")
+TEXT = sys.argv[1] if len(sys.argv) > 1 else "7.22 复制打开抖音，看看【示例】https://v.douyin.com/xxxxx/"
+
+req = urllib.request.Request(
+    BASE + "/api/v1/media/parse",
+    data=json.dumps({"text": TEXT}, ensure_ascii=False).encode("utf-8"),
+    headers={"Content-Type": "application/json; charset=utf-8", "Authorization": "Bearer " + API_KEY},
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+        data, meta = body["data"], body.get("meta", {})
+        print("平台：", data.get("platformName"))
+        print("标题：", data.get("title"))
+        print("视频：", data.get("videoUrl") or "—")
+        print("视频大小：", f"{data['videoSizeMb']} MB" if data.get("videoSizeMb") is not None else "未知")
+        print("图集：", len(data.get("images") or []), "张")
+        print("本次消耗积分：", meta.get("creditsCost", 0), "| 账号剩余积分：", meta.get("creditsRemaining"))
+except urllib.error.HTTPError as e:
+    body = json.loads(e.read().decode("utf-8"))
+    sys.exit(f"解析失败 HTTP {e.code} / code {body.get('code')}: {body.get('message')}")
+`,
   };
 }
 
@@ -191,7 +241,7 @@ function syncRoute() {
   else {
     const hash = (location.hash || '#/home').replace(/^#\/?/, '');
     const [route] = hash.split('/');
-    state.route = ['home', 'docs', 'tutorials'].includes(route) ? route : 'home';
+    state.route = ['home', 'docs', 'tutorials', 'rankings', 'prices'].includes(route) ? route : 'home';
   }
 }
 
@@ -203,6 +253,61 @@ function sidebarGroup(label, items, activeKey) {
   }).join('')}</div>`;
 }
 
+/* ───────────── 网站公告（顶部铃铛弹层：通知 / 时间线） ───────────── */
+
+function sortedAnnouncements() {
+  const list = Array.isArray(state.publicSettings.announcements) ? state.publicSettings.announcements : [];
+  return list.slice().sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+}
+
+function updateNotifDot() {
+  const dot = $('#notifDot');
+  if (!dot) return;
+  const latest = sortedAnnouncements().reduce((m, a) => Math.max(m, Number(a.createdAt) || 0), 0);
+  let seen = 0;
+  try { seen = Number(localStorage.getItem('pf_notif_seen') || 0); } catch { /* ignore */ }
+  dot.hidden = !(latest > seen);
+}
+
+function renderNotif() {
+  if (!notifBody) return;
+  const list = sortedAnnouncements();
+  document.querySelectorAll('.notif-tab').forEach((t) => t.classList.toggle('active', t.dataset.value === state.notifTab));
+  if (!list.length) {
+    notifBody.innerHTML = '<div class="notif-empty">暂无公告</div>';
+    return;
+  }
+  if (state.notifTab === 'timeline') {
+    notifBody.innerHTML = `<div class="notif-timeline">${list.map((a) => `<div class="notif-tl-item">
+      <span class="notif-tl-dot"></span>
+      <div class="notif-tl-body">
+        <div class="notif-tl-title">${esc(a.title || '无标题')}</div>
+        <div class="notif-tl-time">${a.createdAt ? fmtTime(a.createdAt) : '—'}</div>
+        <div class="notif-tl-content">${esc(a.content || '').replace(/\n/g, '<br>')}</div>
+      </div></div>`).join('')}</div>`;
+  } else {
+    notifBody.innerHTML = `<div class="notif-list">${list.map((a) => `<article class="notif-item">
+      <h4>${esc(a.title || '无标题')}</h4>
+      <p>${esc(a.content || '').replace(/\n/g, '<br>')}</p>
+      <small>${a.createdAt ? fmtTime(a.createdAt) : ''}</small>
+    </article>`).join('')}</div>`;
+  }
+}
+
+function toggleNotif(force) {
+  if (!notifPanel) return;
+  const open = force === undefined ? notifPanel.hidden : Boolean(force);
+  notifPanel.hidden = !open;
+  if (!open) return;
+  renderNotif();
+  try { localStorage.setItem('pf_notif_seen', String(Date.now())); } catch { /* ignore */ }
+  const dot = $('#notifDot');
+  if (dot) dot.hidden = true;
+  api('/api/auth/public').then((pub) => {
+    if (pub.ok && notifPanel && !notifPanel.hidden) { state.publicSettings = pub.data; renderNotif(); }
+  }).catch(() => {});
+}
+
 function renderNav() {
   let groups = '';
   let crumb = '控制台 / 概览';
@@ -210,6 +315,7 @@ function renderNav() {
     const tab = state.userTab;
     groups = sidebarGroup('概览', [
       { key: 'overview', label: '概览', icon: '◈', action: 'utab', value: 'overview' },
+      { key: 'checkin', label: '每日签到', icon: '✓', action: 'utab', value: 'checkin' },
       { key: 'analytics', label: '调用统计', icon: '▤', action: 'utab', value: 'analytics' },
       { key: 'logs', label: '调用日志', icon: '≡', action: 'utab', value: 'logs' },
     ], tab) + sidebarGroup('API 资源', [
@@ -225,7 +331,7 @@ function renderNav() {
       { key: 'home', label: '返回前台', icon: '←', href: '/' },
       ...(state.user?.role === 'admin' ? [{ key: 'admin', label: '管理后台', icon: '⚙', href: '/admin' }] : []),
     ], tab);
-    crumb = '控制台 / 用户中心 / ' + ({ overview: '概览', analytics: '调用统计', keys: 'API 密钥', examples: '调用示例', logs: '调用日志', billing: '套餐与积分', webhooks: 'Webhook', tasks: '定时任务', cache: '缓存管理', profile: '个人资料' }[tab] || '概览');
+    crumb = '控制台 / 用户中心 / ' + ({ overview: '概览', checkin: '每日签到', analytics: '调用统计', keys: 'API 密钥', examples: '调用示例', logs: '调用日志', billing: '套餐与积分', webhooks: 'Webhook', tasks: '定时任务', cache: '缓存管理', profile: '个人资料' }[tab] || '概览');
   } else if (PAGE === 'admin') {
     const tab = state.adminTab;
     groups = sidebarGroup('管理', [
@@ -234,25 +340,31 @@ function renderNav() {
       { key: 'logs', label: '全站日志', icon: '≡', action: 'atab', value: 'logs' },
     ], tab) + sidebarGroup('运营', [
       { key: 'users', label: '用户与积分', icon: '♙', action: 'atab', value: 'users' },
+      { key: 'invites', label: '兑换码与套餐', icon: '✉', action: 'atab', value: 'invites' },
       { key: 'settings', label: '全局设置', icon: '⚙', action: 'atab', value: 'settings' },
+    ], tab) + sidebarGroup('系统', [
+      { key: 'system', label: '系统维护', icon: '⟳', action: 'atab', value: 'system' },
     ], tab) + sidebarGroup('导航', [
       { key: 'home', label: '返回前台', icon: '←', href: '/' },
       { key: 'user', label: '用户中心', icon: '◎', href: '/user' },
     ], tab);
-    crumb = '控制台 / 管理后台 / ' + ({ overview: '概览', analytics: '全站统计', users: '用户与积分', settings: '全局设置', logs: '全站日志' }[tab] || '概览');
+    crumb = '控制台 / 管理后台 / ' + ({ overview: '概览', analytics: '全站统计', users: '用户与积分', invites: '兑换码与套餐', settings: '全局设置', logs: '全站日志', system: '系统维护' }[tab] || '概览');
   } else {
     groups = sidebarGroup('平台', [
       { key: 'home', label: '前台体验', icon: '◈', href: '/#/home' },
+      { key: 'rankings', label: '调用排行榜', icon: '♛', href: '/#/rankings' },
+      { key: 'prices', label: '实时价格', icon: '¥', href: '/#/prices' },
       { key: 'docs', label: 'API 文档', icon: '⌘', href: '/#/docs' },
       { key: 'tutorials', label: '使用教程', icon: '▤', href: '/#/tutorials' },
     ], state.route) + sidebarGroup('控制台', [
       { key: 'user', label: '用户中心', icon: '◎', href: '/user' },
       ...(state.user?.role === 'admin' ? [{ key: 'admin', label: '管理后台', icon: '⚙', href: '/admin' }] : []),
     ], state.route);
-    crumb = '控制台 / ' + ({ home: '概览', docs: 'API 文档', tutorials: '使用教程' }[state.route] || '概览');
+    crumb = '控制台 / ' + ({ home: '概览', rankings: '调用排行榜', prices: '实时价格', docs: 'API 文档', tutorials: '使用教程' }[state.route] || '概览');
   }
   navEl.innerHTML = groups;
   if (breadcrumbEl) breadcrumbEl.textContent = crumb;
+  updateNotifDot();
   const langBtn = $('#langBtn');
   if (langBtn) langBtn.textContent = { 'zh-CN': '简', 'zh-TW': '繁', en: 'EN' }[getLang()] || '简';
   authArea.innerHTML = state.user
@@ -289,8 +401,8 @@ async function loadExtras() {
   if (h?.ok) state.health = h.data;
   if (state.user && (PAGE === 'user' || PAGE === 'admin')) {
     const paths = PAGE === 'admin'
-      ? ['/admin/api/analytics', '/api/user/billing', '/api/user/cache']
-      : ['/api/user/analytics', '/api/user/billing', '/api/user/webhooks', '/api/user/tasks', '/api/user/cache'];
+      ? ['/admin/api/analytics', '/admin/api/invites', '/admin/api/system', '/admin/api/system/update-sources', '/api/user/billing', '/api/user/cache']
+      : ['/api/user/analytics', '/api/user/billing', '/api/user/webhooks', '/api/user/tasks', '/api/user/cache', '/api/user/checkin'];
     const results = await Promise.all(paths.map((p) => api(p).catch(() => null)));
     for (let i = 0; i < paths.length; i++) {
       if (results[i]?.ok) state.userExtras[paths[i].split('/').pop()] = results[i].data;
@@ -346,10 +458,14 @@ function renderParseResult(r) {
   if (d.type) rows.push(['类型', d.type]);
   if (d.author) rows.push(['作者', d.author]);
   if (d.duration) rows.push(['时长', `${d.duration} 秒`]);
+  if (d.videoSizeMb != null) rows.push(['视频大小', `${d.videoSizeMb} MB`]);
+  else if (d.sizeText) rows.push(['视频大小', d.sizeText]);
   if (d.publishTime) rows.push(['发布时间', d.publishTime]);
   if (d.description) rows.push(['简介', d.description]);
+  if (typeof r.meta?.creditsCost === 'number' && r.meta.creditsCost > 0) rows.push(['本次消耗', `${r.meta.creditsCost} 积分`]);
+  if (typeof r.meta?.creditsRemaining === 'number') rows.push(['剩余积分', `${r.meta.creditsRemaining} 积分`]);
   return `<div class="card result">
-    <div class="section-head"><div><h2 class="card-title">解析结果</h2><p class="card-sub">耗时 ${r.meta?.elapsedMs ?? 0} ms · 请求 ID ${esc(r.requestId || '')}</p></div>
+    <div class="section-head"><div><h2 class="card-title">解析结果</h2><p class="card-sub">耗时 ${r.meta?.elapsedMs ?? 0} ms${typeof r.meta?.creditsCost === 'number' ? ` · 消耗 ${r.meta.creditsCost} 积分` : ''} · 请求 ID ${esc(r.requestId || '')}</p></div>
       <button type="button" class="btn btn-soft btn-sm" data-action="copy-json">复制 JSON</button></div>
     <div class="result-head">
       ${d.cover ? `<img class="result-cover" src="${esc(d.cover)}" alt="封面" referrerpolicy="no-referrer" />` : ''}
@@ -372,8 +488,127 @@ function renderParseResult(r) {
   </div>`;
 }
 
+/* ───────────── 实时价格（来自站点设置，首页展示并定时刷新） ───────────── */
+
+function parsePriceInfo() {
+  const ps = state.publicSettings || {};
+  const base = Number(ps.apiCosts?.['media.parse'] ?? ps.creditCostPerCall ?? 1);
+  const map = ps.platformCosts || {};
+  const overrides = Object.entries(map)
+    .filter(([, v]) => Number.isFinite(Number(v)))
+    .map(([k, v]) => [k, Math.max(0, Math.floor(Number(v)))])
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
+  return { base: Math.max(0, Math.floor(base)), overrides };
+}
+
+function priceStripHtml() {
+  const { base, overrides } = parsePriceInfo();
+  const items = overrides.slice(0, 8).map(([name, v]) => `<span class="price-chip">${esc(name)} <strong>${v}</strong></span>`).join('');
+  return `<div class="price-strip" id="priceStrip">
+    <span class="price-label">实时价格</span>
+    <span class="price-chip base">基础解析 <strong>${base}</strong> 积分/次</span>
+    ${items}
+    ${overrides.length > 8 ? `<span class="price-more">等 ${overrides.length} 个平台单独定价</span>` : ''}
+    <a class="price-more" href="/#/prices" style="text-decoration:underline">查看全部价格 →</a>
+    <span class="price-note">失败不扣费</span>
+  </div>`;
+}
+
+/* 独立实时价格页：逐项展示每个接口 / 每个平台的当前积分消耗 */
+function renderPrices() {
+  const ps = state.publicSettings || {};
+  const apis = state.adminState?.apis || state.userState?.apis || state.publicSettings?.apis || [];
+  const platforms = apis[0]?.platforms || [];
+  const map = ps.platformCosts || {};
+  const fallback = Math.max(0, Math.floor(Number(ps.creditCostPerCall ?? 1) || 0));
+  const apiCostOf = (id) => {
+    const v = ps.apiCosts?.[id];
+    return v !== undefined && Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : fallback;
+  };
+  const base = apiCostOf('media.parse');
+  const whCost = Math.max(0, Math.floor(Number(ps.webhookCostPerDelivery ?? 1) || 0));
+  const rows = platforms.map((p) => {
+    const own = map[p.name] !== undefined ? map[p.name] : (map[p.key] !== undefined ? map[p.key] : undefined);
+    const custom = own !== undefined && Number.isFinite(Number(own));
+    return { ...p, price: custom ? Math.max(0, Math.floor(Number(own))) : base, custom };
+  }).sort((a, b) => b.price - a.price || a.name.localeCompare(b.name, 'zh-CN'));
+  const filter = state.priceFilter || 'all';
+  const shown = rows.filter((r) => {
+    if (filter === 'custom') return r.custom;
+    if (filter === 'builtin') return r.source === '内置引擎';
+    if (filter === 'ext') return r.source !== '内置引擎';
+    return true;
+  });
+  const customCount = rows.filter((r) => r.custom).length;
+  const tabs = [['all', `全部平台 (${rows.length})`], ['custom', `单独定价 (${customCount})`], ['builtin', '内置引擎'], ['ext', '本地扩展']];
+  app.innerHTML = `<div class="section-head"><div><h1>实时价格</h1><p>每个接口、每个平台与 Webhook 推送的当前积分消耗，每 15 秒自动刷新</p></div>
+      <span class="chip builtin">实时同步 · 失败不扣费</span></div>
+    <div class="grid-stats">
+      <div class="stat-card"><small>开放接口</small><strong>${apis.length} 个</strong><small>逐接口计费</small></div>
+      <div class="stat-card"><small>支持平台</small><strong>${rows.length} 个</strong><small>${customCount} 个单独定价</small></div>
+      <div class="stat-card"><small>解析基础价</small><strong>${base} 积分/次</strong><small>未单独定价平台适用</small></div>
+      <div class="stat-card"><small>Webhook 推送</small><strong>${whCost} 积分/条</strong><small>成功推送才扣费</small></div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3 class="card-title">接口价格</h3><p class="card-sub">按接口 ID 单独配置；解析接口实际扣费优先按平台定价</p>
+      ${apis.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>接口</th><th>路径</th><th>方法</th><th>价格（积分/次）</th></tr></thead><tbody>
+        ${apis.map((a) => `<tr><td><strong>${esc(a.title || a.id)}</strong><br><span class="muted mono" style="font-size:10.5px">${esc(a.id)}</span></td>
+          <td class="mono">${esc(a.path)}</td><td class="mono">${esc((a.methods || []).join(' / '))}</td>
+          <td><span class="price-chip base"><strong>${apiCostOf(a.id)}</strong></span></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无接口</div>'}
+    </div>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">平台价格</h3><p class="card-sub">逐项展示每个平台的实际消耗；单独定价优先，其余跟随解析基础价 ${base} 积分/次</p></div>
+        <div class="tabs" style="margin:0">${tabs.map(([k, label]) => `<button type="button" class="tab ${filter === k ? 'active' : ''}" data-action="price-filter" data-value="${k}">${label}</button>`).join('')}</div></div>
+      ${shown.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>平台</th><th>引擎</th><th>定价方式</th><th>价格（积分/次）</th></tr></thead><tbody>
+        ${shown.map((r) => `<tr><td>${esc(r.name)}<br><span class="muted mono" style="font-size:10.5px">${esc(r.key || '')}</span></td>
+          <td>${esc(r.source || '—')}</td>
+          <td><span class="tag ${r.custom ? 'ok' : ''}">${r.custom ? '单独定价' : '跟随基础价'}</span></td>
+          <td><span class="price-chip ${r.custom ? 'base' : ''}"><strong>${r.price}</strong></span></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">该筛选下暂无平台</div>'}
+    </div>
+    <div class="card"><h3 class="card-title">计费规则</h3>
+      <ul class="ov-list">
+        <li>仅成功请求扣费，解析失败 / 参数错误 / 触发限流均不扣积分</li>
+        <li>媒体解析按识别到的平台单独定价；未配置单独价格的平台按「媒体解析」接口基础价 ${base} 积分/次</li>
+        <li>Webhook 每条成功推送消耗 ${whCost} 积分（推送失败不扣费，账户积分不足时跳过推送）</li>
+        <li>实际价格以本页实时数据为准，接口与平台计费相互独立：解析接口优先按平台定价</li>
+      </ul>
+    </div>`;
+}
+
+function qqGroupsHtml(groups) {
+  const list = Array.isArray(groups) ? groups.filter((g) => g && (g.number || g.link)) : [];
+  return list.map((g) => `<div class="qq-group-row">
+    <strong>${esc(g.name || '官方 QQ 交流群')}</strong>
+    ${g.number ? `<code class="mono">${esc(g.number)}</code><button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(g.number)}">复制群号</button>` : ''}
+    ${g.link ? `<a class="btn btn-primary btn-sm" href="${esc(g.link)}" target="_blank" rel="noopener noreferrer">加入群聊</a>` : ''}
+  </div>`).join('');
+}
+
+function collectQqDraft() {
+  const map = new Map();
+  document.querySelectorAll('[data-qq]').forEach((el) => {
+    const i = Number(el.dataset.index) || 0;
+    if (!map.has(i)) map.set(i, { name: '', number: '', link: '' });
+    map.get(i)[el.dataset.qq] = el.value.trim();
+  });
+  return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, g]) => g);
+}
+
+function qqAuthHelpHtml() {
+  const groups = state.publicSettings?.qqGroups || [];
+  if (!groups.length) return '无法正常登录？请稍后重试或联系管理员协助处理。';
+  return `<div style="font-weight:600;margin-bottom:6px">无法正常登录？请加入官方 QQ 交流群获取协助</div>
+    ${qqGroupsHtml(groups)}`;
+}
+
+function announcementBanner() {
+  const text = String(state.publicSettings.announcement || '').trim();
+  if (!text) return '';
+  return `<div class="notice-bar"><strong>公告</strong><span>${esc(text).replace(/\n/g, '<br>')}</span></div>`;
+}
+
 function renderHome() {
-  const apis = state.adminState?.apis || state.userState?.apis || [];
+  const apis = state.adminState?.apis || state.userState?.apis || state.publicSettings?.apis || [];
   const platforms = apis[0]?.platforms || [];
   const builtin = platforms.filter((p) => p.source === '内置引擎');
   const extended = platforms.filter((p) => p.source !== '内置引擎');
@@ -391,6 +626,7 @@ function renderHome() {
     <div class="parse-panel">
       <label class="field-label" for="parseInput">链接或含链接文本</label>
       <textarea id="parseInput" class="parse-textarea" placeholder="粘贴 B 站 / 抖音 / 小红书 / 快手 / TikTok / X(推特) / Telegram 分享链接...">${esc(state.parseInput)}</textarea>
+      ${priceStripHtml()}
       <div class="btn-row">
         <button type="button" class="btn btn-primary" data-action="parse" ${state.parsing ? 'disabled' : ''}>${state.parsing ? '解析中…' : '<svg class="parse-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg> 解析'}</button>
         <button type="button" class="btn btn-soft" data-action="clear-input">清空</button>
@@ -403,8 +639,11 @@ function renderHome() {
       <p class="card-sub">三步接入你的业务</p>
       <div class="stat-card" style="margin-bottom:10px"><small>1 · 注册登录并进入用户中心</small><strong style="font-size:14px">创建 API Key</strong></div>
       <div class="stat-card" style="margin-bottom:10px"><small>2 · 在代码请求头携带密钥</small><strong class="mono" style="font-size:12px">Authorization: Bearer apk_…</strong></div>
-      <div class="stat-card"><small>3 · POST 分享链接获取 JSON</small><strong class="mono" style="font-size:12px">/api/v1/media/parse</strong></div>
-      <div class="btn-row"><a class="btn btn-soft btn-sm" href="/user?tab=examples">查看调用示例 →</a></div>
+      <div class="stat-card"><small>3 · POST 分享链接获取 JSON（完整接口地址 = 域名 + 路径）</small><strong class="mono" style="font-size:12px;overflow-wrap:anywhere">POST ${esc(state.exampleBase || PUBLIC_API_BASE)}/api/v1/media/parse</strong></div>
+      <div class="btn-row"><a class="btn btn-soft btn-sm" href="/#/tutorials">新人快速上手 →</a>
+        <a class="btn btn-soft btn-sm" href="/user?tab=examples">查看调用示例 →</a></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="download-tutorials">一键下载全部教程（含示例与插件 · ZIP）</button></div>
+      <p class="muted" style="font-size:11px;margin:8px 0 0">包含全部使用教程、多语言代码示例与示例插件，每 IP 每小时限 5 次</p>
     </div>
   </div>
 
@@ -418,6 +657,9 @@ function renderHome() {
       </div>
     </div>
     <div class="chip-row">${shown.map((p) => `<span class="chip ${state.platformFilter === 'ext' ? 'ext' : 'builtin'}">${esc(p.name)}</span>`).join('') || '<span class="muted">—</span>'}</div>
+  </div>
+  <div class="card" style="margin-top:18px" id="qqGroupsSection"><div class="section-head"><div><h3 class="card-title">官方 QQ 交流群</h3><p class="card-sub">接口对接、账号登录与常见问题协助</p></div></div>
+    ${qqGroupsHtml(state.publicSettings.qqGroups) || '<div class="empty">暂未配置官方交流群，管理员可在「管理后台 → 全局设置」填写群号与加入链接</div>'}
   </div>`;
 }
 
@@ -484,7 +726,10 @@ function renderUserOverview(s) {
       <div class="q-num">${fmtNum(quota)} <small style="font-size:12px;font-weight:500">积分</small></div>
       <div class="q-bar"><span style="width:${pct}%"></span></div>
       <div class="q-foot">可用 ${fmtNum(Math.floor(quota / Math.max(1, parseCost)))} 次解析</div>
-      <button type="button" class="btn btn-primary btn-sm" data-action="utab" data-value="billing">兑换 / 套餐 →</button>
+      <div class="btn-row" style="margin-top:2px">
+        <button type="button" class="btn btn-primary btn-sm" data-action="utab" data-value="checkin">每日签到</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="utab" data-value="billing">套餐与积分</button>
+      </div>
     </div>
   </div>
   <div class="ov-panels">
@@ -492,6 +737,9 @@ function renderUserOverview(s) {
       <div class="kv-table"><table><tbody>
         <tr><td>接口地址</td><td class="mono">${esc(base)}/api/v1/media/parse</td></tr>
         <tr><td>支持方法</td><td>POST / GET</td></tr>
+        <tr><td>当前价格</td><td>${parseCost} 积分/次起</td></tr>
+        <tr><td>用户 UID</td><td class="mono">${esc(s.user.uid || '—')}</td></tr>
+        <tr><td>我的邀请码</td><td class="mono">${esc(s.user.inviteCode || '—')}</td></tr>
         <tr><td>密钥数量</td><td>${s.keys.filter((k) => k.enabled).length} 个启用</td></tr>
         <tr><td>状态</td><td><span class="tag ok">在线</span></td></tr>
       </tbody></table></div>
@@ -499,11 +747,13 @@ function renderUserOverview(s) {
         <button type="button" class="btn btn-soft btn-sm" data-action="utab" data-value="keys">管理密钥</button></div>
     </div>
     <div class="card"><h3 class="card-title">公告</h3><p class="card-sub">最新平台动态与通知</p>
-      <ul class="ov-list">
-        <li>项目当前处于开发阶段，接口与功能持续迭代<small>2026-12-25 · 请关注版本变更</small></li>
-        <li>静态资源已启用内容哈希本地缓存，回访零流量<small>2026-12-25 · 只传改动文件</small></li>
-        <li>注册需邮箱验证码，请在 .env 配置 SMTP<small>安全提示 · 凭授权码登录</small></li>
-      </ul>
+      ${String(s.settings.announcement || '').trim()
+        ? `<ul class="ov-list">${String(s.settings.announcement).trim().split(/\n+/).map((line) => `<li>${esc(line)}</li>`).join('')}</ul>`
+        : `<ul class="ov-list">
+        <li>项目当前处于开发阶段，接口与功能持续迭代<small>请关注版本变更</small></li>
+        <li>每日签到随机获取 ${Number(s.settings.checkinMin ?? 100)}–${Number(s.settings.checkinMax ?? 300)} 积分<small>答题正确即可领取</small></li>
+        <li>邀请好友注册，双方均可获得积分奖励<small>在「套餐与积分」查看我的邀请码</small></li>
+      </ul>`}
     </div>
     <div class="card"><h3 class="card-title">运行状态</h3><p class="card-sub">本机服务与解析引擎状态</p>
       <div class="switch-row"><div><strong>API 服务</strong><small>运行时间 ${health ? Math.floor(health.uptime / 3600) + 'h ' + Math.floor((health.uptime % 3600) / 60) + 'm' : '—'}</small></div><span class="tag ok">正常</span></div>
@@ -514,7 +764,8 @@ function renderUserOverview(s) {
   <div class="card ov-faq"><h3 class="card-title">常见问题</h3><p class="card-sub">接入前常见疑问</p>
     <details><summary>如何获取 API Key？</summary><p>进入「API 密钥」创建并立即复制保存，密钥仅完整显示一次；调用时在 Authorization 头传 Bearer &lt;KEY&gt;，或使用 X-API-Key 头。</p></details>
     <details><summary>支持哪些输入格式？</summary><p>支持纯链接与含链接文本（中文分享文案），自动提取 URL；支持内置 8 平台及本地扩展 45 平台。</p></details>
-    <details><summary>积分如何扣除？</summary><p>每次成功解析扣 ${parseCost} 积分，失败不扣费；不同接口可在管理后台单独设置，详见「套餐与积分」。</p></details>
+    <details><summary>积分如何扣除？</summary><p>每次成功解析扣 ${parseCost} 积分起，不同接口与不同平台单独定价，详见「实时价格」页；失败不扣费。</p></details>
+    <details><summary>如何邀请好友获得奖励？</summary><p>在「套餐与积分」复制你的邀请码或注册链接，好友注册时填写后双方自动获得积分奖励。</p></details>
     <details><summary>下载会消耗服务器带宽吗？</summary><p>不会。服务端只返回可直接下载的 CDN 直链与防盗链请求头提示，文件本体由客户端直连 CDN。</p></details>
   </div>`;
 }
@@ -541,12 +792,59 @@ function renderUserAnalytics() {
   return `<div class="section-head"><div><h1>调用统计</h1><p>按平台、密钥与日期聚合的成功率、平均耗时与积分消耗</p></div></div>${renderAnalyticsBlocks(state.userExtras.analytics || {})}`;
 }
 
+/* ───────────── 每日签到（20 以内加减法验证） ───────────── */
+
+function newCheckinCaptcha() {
+  let a = Math.floor(Math.random() * 11);
+  let b = Math.floor(Math.random() * 11);
+  const plus = Math.random() < 0.5;
+  if (plus) return { a, b, op: '+', answer: a + b };
+  if (a < b) { const t = a; a = b; b = t; }
+  return { a, b, op: '-', answer: a - b };
+}
+
+function renderUserCheckin() {
+  const c = state.userExtras.checkin;
+  if (!c) return `<div class="section-head"><div><h1>每日签到</h1><p>每日答题签到，随机领取积分奖励</p></div></div><div class="card">正在加载签到信息…</div>`;
+  const cap = state.checkinCaptcha || (state.checkinCaptcha = newCheckinCaptcha());
+  const history = c.history || [];
+  const disabledMsg = c.enabled ? '' : `<div class="warn-box" style="margin-bottom:14px">每日签到活动当前已关闭</div>`;
+  const actionBox = !c.enabled ? '' : (c.checkedToday
+    ? `<div class="checkin-done"><strong>今日已签到</strong><span>明天再来可继续领取随机积分</span></div>`
+    : `<div class="checkin-box">
+        <div class="captcha-q"><span>${cap.a} ${cap.op} ${cap.b} = ?</span></div>
+        <div class="captcha-row">
+          <input class="input captcha-input" id="checkinAnswer" inputmode="numeric" autocomplete="off" placeholder="请输入答案" aria-label="算术题答案" />
+          <button type="button" class="btn btn-primary" id="checkinBtn" data-action="do-checkin" disabled>确定签到</button>
+        </div>
+        <p class="muted" style="font-size:12px;margin:8px 0 0">回答正确后「确定签到」才可点击；随机获得 ${fmtNum(c.min)}–${fmtNum(c.max)} 积分，每日限一次。</p>
+      </div>`);
+  return `<div class="section-head"><div><h1>每日签到</h1><p>每日答题签到，随机领取积分奖励</p></div></div>
+    ${disabledMsg}
+    <div class="grid-stats">
+      <div class="stat-card"><small>今日状态</small><strong style="font-size:18px">${c.checkedToday ? '已签到' : '未签到'}</strong></div>
+      <div class="stat-card"><small>连续签到</small><strong>${fmtNum(c.streak || 0)} 天</strong></div>
+      <div class="stat-card"><small>累计签到</small><strong>${fmtNum(c.days || 0)} 次</strong></div>
+      <div class="stat-card"><small>累计获得</small><strong>${fmtNum(c.totalCredits || 0)} 积分</strong></div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3 class="card-title">今日签到</h3>
+      <p class="card-sub">奖励区间 ${fmtNum(c.min)}–${fmtNum(c.max)} 积分（管理员可调整）</p>
+      ${actionBox}
+    </div>
+    <div class="card"><h3 class="card-title">最近签到记录</h3>
+      ${history.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>日期</th><th>奖励</th></tr></thead><tbody>
+        ${history.slice(0, 15).map((h) => `<tr><td>${esc(h.date)}</td><td><span class="tag ok">+${fmtNum(h.amount)} 积分</span></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无签到记录</div>'}
+    </div>`;
+}
+
 function renderUserCenter() {
   if (!state.user) return app.innerHTML = `<div class="section-head"><div><h1>用户中心</h1><p>请先登录以查看个人信息与 API 密钥</p></div></div>
     <div class="card"><div class="empty">尚未登录<button type="button" class="btn btn-primary btn-sm" style="margin-left:12px" data-action="open-auth">登录 / 注册</button></div></div>`;
   const s = state.userState;
   if (!s) return app.innerHTML = '<div class="card">正在加载…</div>';
   if (state.userTab === 'overview') return renderUserOverview(s);
+  if (state.userTab === 'checkin') return renderUserCheckin();
   if (state.userTab === 'analytics') return renderUserAnalytics();
 
   let content = '';
@@ -569,39 +867,64 @@ function renderUserCenter() {
       </tbody></table></div>` : '<div class="empty">还没有 API Key，先创建一个吧</div>'}</div>`;
   } else if (state.userTab === 'examples') {
     const key = state.selectedKey || s.keys.find((k) => k.enabled)?.mask || 'YOUR_API_KEY';
-    const base = state.exampleBase || s.baseUrl;
+    const base = state.exampleBase || PUBLIC_API_BASE;
     const codes = codeExamples(base, key);
     content = `<div class="card"><h3 class="card-title">多语言调用示例</h3><p class="card-sub">同一接口，Node.js / TypeScript / PHP 均可直接调用；地址与密钥均可通过环境变量配置</p>
       <div class="form-grid" style="margin-bottom:14px">
-        <div class="field"><label>示例 API 地址（可改为任意部署域名）</label><input class="input mono" id="exampleBase" value="${esc(base)}" /></div>
+        <div class="field"><label>示例 API 域名（与下方路径拼接为完整接口地址）</label><input class="input mono" id="exampleBase" value="${esc(base)}" /></div>
         <div class="field"><label>示例使用的密钥（可粘贴完整 Key）</label><input class="input mono" id="exampleKey" value="${esc(key)}" /></div>
       </div>
+      <div class="warn-box" style="margin-bottom:12px">完整接口地址（域名 + 路径）：<code class="mono" style="overflow-wrap:anywhere">POST ${esc(base)}/api/v1/media/parse</code></div>
       <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="apply-example-base">应用地址并生成示例</button></div>
       <div class="tabs">${['nodejs', 'typescript', 'php'].map((l) => `<button type="button" class="tab ${state.exampleLang === l ? 'active' : ''}" data-action="elang" data-value="${l}">${l === 'nodejs' ? 'Node.js' : l === 'typescript' ? 'TypeScript' : 'PHP 8.3'}</button>`).join('')}</div>
       <pre class="code"><code>${esc(codes[state.exampleLang])}</code></pre>
       <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="copy-code">复制代码</button>
-      <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(s.baseUrl + '/api/v1/media/parse')}">复制接口地址</button></div>
-      <div class="warn-box" style="margin-top:14px">GET 方式也支持：<code class="mono">GET ${esc(s.baseUrl)}/api/v1/media/parse?url=ENCODED_URL</code>（密钥放 Authorization 头或 ?key= 参数）。跨域 CORS 已开放。</div>
+      <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(base + '/api/v1/media/parse')}">复制完整接口地址</button></div>
+      <div class="warn-box" style="margin-top:14px">GET 方式也支持：<code class="mono" style="overflow-wrap:anywhere">GET ${esc(base)}/api/v1/media/parse?url=ENCODED_URL</code>（密钥放 Authorization 头或 ?key= 参数）。跨域 CORS 已开放。</div>
     </div>`;
   } else if (state.userTab === 'billing') {
     const b = state.userExtras.billing || {};
-    content = `<div class="card"><h3 class="card-title">套餐与积分</h3><p class="card-sub">当前余额 ${fmtNum(s.user.credits)} 积分 · 单次解析扣 ${Number(s.settings.apiCosts?.['media.parse'] ?? s.settings.creditCostPerCall ?? 0)} 积分</p>
+    const inv = b.invite || {};
+    const invLink = `${location.origin}/?invite=${encodeURIComponent(inv.code || '')}`;
+    content = `<div class="card invite-card"><h3 class="card-title">我的邀请码</h3>
+      <p class="card-sub">好友注册时填写你的邀请码，双方都获得积分奖励</p>
+      <div class="secret-box invite-box">
+        <code class="mono invite-code">${esc(inv.code || '—')}</code>
+        <button type="button" class="btn btn-primary btn-sm" data-action="copy" data-value="${esc(inv.code || '')}">复制邀请码</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(invLink)}">复制邀请链接</button>
+      </div>
+      <div class="invite-reward">
+        <span class="price-chip">你获得 <strong>${fmtNum(inv.rewardInviter ?? 0)}</strong> 积分</span>
+        <span class="price-chip">好友额外获得 <strong>${fmtNum(inv.rewardInvitee ?? 0)}</strong> 积分</span>
+        <span class="price-chip base">好友注册赠送 <strong>${fmtNum(inv.registerBonus ?? s.settings.defaultCredits ?? 0)}</strong> 积分</span>
+      </div>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">已成功邀请 ${fmtNum(inv.invitedCount || 0)} 位好友${(inv.invitedUsers || []).length ? `：${esc(inv.invitedUsers.slice(0, 8).map((x) => x.username).join('、'))}` : ''}</p>
+    </div>
+    <div class="card"><h3 class="card-title">套餐与积分</h3><p class="card-sub">当前余额 ${fmtNum(s.user.credits)} 积分${s.user.creditsExpireAt ? ` · 套餐有效期至 ${fmtTime(s.user.creditsExpireAt)}` : ''} · 单次解析扣 ${Number(s.settings.apiCosts?.['media.parse'] ?? s.settings.creditCostPerCall ?? 0)} 积分起</p>
       <div class="grid-stats">${(b.plans || []).filter((p) => p.enabled).map((p) => `<div class="stat-card"><small>${esc(p.name)}</small><strong>${fmtNum(p.credits)} 积分</strong><small>¥${p.price}${p.validityDays ? ' · ' + p.validityDays + ' 天' : ''}</small></div>`).join('')}</div>
-      <div class="form-grid" style="margin-top:16px"><div class="field"><label>邀请码 / 兑换码</label><input class="input" id="redeemCode" placeholder="输入兑换码" /></div></div>
-      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="redeem">兑换积分</button></div>
+      <div class="form-grid" style="margin-top:16px"><div class="field"><label>兑换码</label><input class="input" id="redeemCode" placeholder="输入兑换码（如 PF-XXXX）" /></div></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="redeem">兑换积分</button>
+        <button type="button" class="btn btn-soft" data-action="utab" data-value="checkin">每日签到领积分</button></div>
     </div>
     <div class="card"><h3 class="card-title">积分流水</h3>${(b.ledger || []).length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>变动</th><th>余额</th><th>说明</th></tr></thead><tbody>
       ${b.ledger.slice(0, 50).map((l) => `<tr><td>${fmtTime(l.at)}</td><td class="${l.delta >= 0 ? 'tag ok' : ''}">${l.delta >= 0 ? '+' : ''}${l.delta}</td><td>${fmtNum(l.balance)}</td><td>${esc(l.reason)}</td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty">暂无流水</div>'}</div>`;
   } else if (state.userTab === 'webhooks') {
     const wh = state.userExtras.webhooks?.webhooks || [];
-    content = `<div class="card"><h3 class="card-title">新增 Webhook</h3><p class="card-sub">解析完成/失败时主动 POST 通知，支持 HMAC 签名验签</p>
+    const whCost = Math.max(0, Number(state.publicSettings.webhookCostPerDelivery ?? 1) || 0);
+    const whStatus = (w) => ({
+      ok: '<span class="tag ok">推送成功</span>',
+      fail: '<span class="tag off">推送失败</span>',
+      insufficient_credits: '<span class="tag off">积分不足</span>',
+    }[w.lastStatus] || '—');
+    content = `<div class="card"><h3 class="card-title">新增 Webhook</h3><p class="card-sub">解析完成/失败时主动 POST 通知，支持 HMAC 签名验签；每条成功推送消耗 <strong>${fmtNum(whCost)}</strong> 积分${whCost ? '（推送失败不扣费，积分不足不推送）' : '（当前免费）'}</p>
       <div class="form-grid"><div class="field"><label>回调地址</label><input class="input" id="whUrl" placeholder="https://example.com/hook" /></div>
       <div class="field"><label>签名密钥（可选）</label><input class="input" id="whSecret" placeholder="留空自动生成" /></div></div>
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-webhook">添加 Webhook</button></div>
     </div>
-    <div class="card"><h3 class="card-title">我的 Webhook（${wh.length}）</h3>${wh.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>地址</th><th>事件</th><th>状态</th><th>操作</th></tr></thead><tbody>
+    <div class="card"><h3 class="card-title">我的 Webhook（${wh.length}）</h3>${wh.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>地址</th><th>事件</th><th>状态</th><th>最近推送</th><th>操作</th></tr></thead><tbody>
       ${wh.map((w) => `<tr><td class="mono">${esc(w.url)}</td><td>${esc((w.events || []).join(', '))}</td><td><span class="tag ${w.enabled ? 'ok' : 'off'}">${w.enabled ? '启用' : '禁用'}</span></td>
+        <td>${whStatus(w)}${w.lastAt ? `<br><span class="muted" style="font-size:10.5px">${fmtTime(w.lastAt)}</span>` : ''}</td>
         <td><button type="button" class="btn btn-danger btn-sm" data-action="delete-webhook" data-value="${esc(w.id)}">删除</button></td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty">暂无 Webhook</div>'}</div>`;
   } else if (state.userTab === 'tasks') {
@@ -628,9 +951,12 @@ function renderUserCenter() {
     content = `<div class="card"><h3 class="card-title">个人资料</h3>
       <div class="kv-table"><table><tbody>
         <tr><td>用户名</td><td>${esc(state.user.username)}</td></tr>
+        <tr><td>用户 UID（8 位唯一）</td><td class="mono">${esc(state.user.uid || '—')} <button type="button" class="btn btn-soft btn-sm" style="margin-left:8px" data-action="copy" data-value="${esc(state.user.uid || '')}">复制</button></td></tr>
         <tr><td>角色</td><td>${state.user.role === 'admin' ? '管理员' : '普通用户'}</td></tr>
         <tr><td>邮箱</td><td>${esc(state.user.email || '未绑定')}</td></tr>
         <tr><td>积分余额</td><td>${fmtNum(state.user.credits)}</td></tr>
+        <tr><td>我的邀请码</td><td class="mono">${esc(state.user.inviteCode || '—')} <button type="button" class="btn btn-soft btn-sm" style="margin-left:8px" data-action="copy" data-value="${esc(state.user.inviteCode || '')}">复制</button></td></tr>
+        <tr><td>已邀请好友</td><td>${fmtNum(state.user.invitedCount || 0)} 人</td></tr>
         <tr><td>账号 QPS</td><td>${fmtNum(state.user.qps)} 次/分</td></tr>
       </tbody></table></div>
     </div>
@@ -695,22 +1021,129 @@ function renderAdmin() {
     content = `<div class="card"><h3 class="card-title">新建用户</h3>
       <div class="form-grid"><div class="field"><label>用户名</label><input class="input" id="newUserName" placeholder="3-32 位字母数字" /></div>
       <div class="field"><label>密码（至少 6 位）</label><input class="input" id="newUserPass" type="password" /></div></div>
-      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-user">创建用户</button></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-user">创建用户</button>
+        <button type="button" class="btn btn-soft" data-action="export" data-value="users">导出用户 CSV</button></div>
     </div>
     <div class="card"><h3 class="card-title">用户列表（${s.users.length}）</h3>
-      <div class="table-wrap"><table class="data"><thead><tr><th>用户名</th><th>角色</th><th>积分</th><th>QPS/分</th><th>状态</th><th>积分操作</th><th>操作</th></tr></thead><tbody>
-      ${s.users.map((u) => `<tr><td>${esc(u.username)}</td>
+      <div class="table-wrap"><table class="data"><thead><tr><th>用户名 / 邀请码</th><th>UID</th><th>角色</th><th>积分</th><th>QPS/分</th><th>状态</th><th>积分操作</th><th>操作</th></tr></thead><tbody>
+      ${s.users.map((u) => `<tr><td>${esc(u.username)}${u.invitedCount ? ` <span class="muted">（已邀 ${u.invitedCount}）</span>` : ''}<br><span class="muted mono" style="font-size:10.5px">${esc(u.inviteCode || '—')}</span></td>
+        <td class="mono">${esc(u.uid || '—')}</td>
         <td>${u.role === 'admin' ? '<span class="tag admin">管理员</span>' : '<span class="tag">用户</span>'}</td>
         <td class="mono">${fmtNum(u.credits)}</td><td>${u.qps || '默认'}</td>
         <td><span class="tag ${u.enabled ? 'ok' : 'off'}">${u.enabled ? '正常' : '禁用'}</span></td>
         <td><input class="input" style="width:92px;padding:4px 8px" type="number" id="creditDelta-${esc(u.id)}" placeholder="+100 / -50" />
           <button type="button" class="btn btn-soft btn-sm" data-action="adjust-credits" data-value="${esc(u.id)}">调整</button></td>
-        <td><button type="button" class="btn btn-soft btn-sm" data-action="toggle-user" data-value="${esc(u.id)}">${u.enabled ? '禁用' : '启用'}</button></td></tr>`).join('')}
+        <td><button type="button" class="btn btn-soft btn-sm" data-action="toggle-user" data-value="${esc(u.id)}">${u.enabled ? '禁用' : '启用'}</button>
+          <button type="button" class="btn btn-soft btn-sm" data-action="admin-reset-pass" data-value="${esc(u.id)}" data-name="${esc(u.username)}">改密</button></td></tr>`).join('')}
       </tbody></table></div>
+    </div>`;
+  } else if (state.adminTab === 'invites') {
+    const inv = state.userExtras.invites?.invites || [];
+    const bill = state.userExtras.billing || {};
+    const plans = bill.allPlans || bill.plans || [];
+    const detail = state.inviteDetail;
+    const rewardText = (i) => {
+      if (i.rewardType === 'random') return `随机 ${fmtNum(i.creditsMin)}–${fmtNum(i.creditsMax)} 积分`;
+      if (i.rewardType === 'package') return `${fmtNum(i.credits)} 积分 · ${i.packageDays || 0} 天`;
+      if (i.rewardType === 'tiered') return `阶梯 ${(i.tiers || []).map((t) => t.credits).join('/')} 积分${i.packageDays ? ` · ${i.packageDays} 天` : ''}`;
+      return `${fmtNum(i.credits)} 积分`;
+    };
+    const ruleText = (i) => (i.maxUses === 1 && i.perUserLimit === 1)
+      ? '单次使用'
+      : `总量 ${i.maxUses === 0 ? '不限' : fmtNum(i.maxUses)} · 每人 ${i.perUserLimit === 0 ? '不限' : fmtNum(i.perUserLimit)}`;
+    const periodText = (i) => {
+      if (!i.startsAt && !i.endsAt) return '长期';
+      const f = (ts) => fmtTime(ts).replace(/:\d{2}$/, '');
+      if (i.startsAt && i.endsAt) return `${f(i.startsAt)} ~ ${f(i.endsAt)}`;
+      return i.startsAt ? `${f(i.startsAt)} 起` : `${f(i.endsAt)} 止`;
+    };
+    const audienceText = (i) => [...(i.audienceUsers || []), ...(i.audienceEmails || [])].join(' / ') || '—';
+    content = `<div class="section-head"><div><h1>兑换码与套餐</h1><p>单次 / 总量多次 / 每用户限次 · 随机礼包 · 套餐有效期 · 阶梯奖励 · 限时 · 定向人群</p></div>
+      <button type="button" class="btn btn-soft btn-sm" data-action="export" data-value="invites">导出兑换码 CSV</button></div>
+    <div class="card"><h3 class="card-title">生成兑换码</h3><p class="card-sub">用户在「用户中心 → 套餐与积分」输入兑换码即可领取奖励</p>
+      <div class="form-grid">
+        <div class="field"><label>每码积分（固定 / 套餐 / 阶梯默认值）</label><input class="input" id="inviteCredits" type="number" min="1" value="100" /></div>
+        <div class="field"><label>生成数量（1-50）</label><input class="input" id="inviteCount" type="number" min="1" max="50" value="1" /></div>
+        <div class="field"><label>备注</label><input class="input" id="inviteNote" placeholder="例如：活动赠送" /></div>
+      </div>
+      <div class="form-grid" style="margin-top:4px">
+        <div class="field"><label>使用规则</label><select class="input" id="inviteUsage">
+          <option value="single">单次使用（整码仅可兑换 1 次）</option>
+          <option value="total">多次使用（总量上限）</option>
+          <option value="per_user">每用户限次（每人 N 次）</option>
+          <option value="custom">自定义（同时限制总量与每人次数）</option>
+        </select></div>
+        <div class="field"><label>总次数上限（0 = 不限）</label><input class="input" id="inviteMaxUses" type="number" min="0" value="1" /></div>
+        <div class="field"><label>每用户限次（0 = 不限）</label><input class="input" id="invitePerUser" type="number" min="0" value="1" /></div>
+        <div class="field"><label>奖励形式</label><select class="input" id="inviteReward">
+          <option value="fixed">固定积分</option>
+          <option value="random">随机礼包（积分区间）</option>
+          <option value="package">套餐兑换（积分 + 有效期）</option>
+          <option value="tiered">阶梯奖励（按第 N 次兑换）</option>
+        </select></div>
+      </div>
+      <div class="form-grid" style="margin-top:4px">
+        <div class="field"><label>随机最小积分</label><input class="input" id="inviteCreditsMin" type="number" min="1" placeholder="仅随机礼包" /></div>
+        <div class="field"><label>随机最大积分</label><input class="input" id="inviteCreditsMax" type="number" min="1" placeholder="仅随机礼包" /></div>
+        <div class="field"><label>套餐有效期（天，0 = 永久）</label><input class="input" id="invitePackageDays" type="number" min="0" value="0" placeholder="套餐 / 阶梯使用" /></div>
+        <div class="field"><label>阶梯奖励积分（逗号分隔，按第 1/2/3 次）</label><input class="input" id="inviteTiers" placeholder="例如 100,200,300" /></div>
+      </div>
+      <div class="form-grid" style="margin-top:4px">
+        <div class="field"><label>生效时间（可选）</label><input class="input" id="inviteStartsAt" type="datetime-local" /></div>
+        <div class="field"><label>失效时间（可选）</label><input class="input" id="inviteEndsAt" type="datetime-local" /></div>
+        <div class="field"><label>限定用户名 / ID（逗号分隔，留空不限）</label><input class="input" id="inviteUsers" placeholder="例如 alice,bob" /></div>
+        <div class="field"><label>限定邮箱 / 域名（逗号分隔，留空不限）</label><input class="input" id="inviteEmails" placeholder="例如 @qq.com, alice@test.com" /></div>
+      </div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-invite">生成兑换码</button></div>
+      ${state.lastInvites.length ? `<div class="secret-box" style="margin-top:14px;flex-wrap:wrap"><code class="mono" style="flex:1;word-break:break-all">${esc(state.lastInvites.join('  '))}</code>
+        <button type="button" class="btn btn-primary btn-sm" data-action="copy" data-value="${esc(state.lastInvites.join('\n'))}">复制全部</button></div>` : ''}
+    </div>
+    <div class="card"><h3 class="card-title">兑换码列表（${inv.length}）</h3>
+      ${inv.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>兑换码</th><th>规则</th><th>奖励</th><th>已用</th><th>有效期</th><th>适用人群</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      ${inv.map((i) => `<tr><td class="mono">${esc(i.code)}<br><span class="muted" style="font-size:10.5px">${esc(i.note || '')}</span></td>
+        <td>${esc(ruleText(i))}</td><td>${esc(rewardText(i))}</td>
+        <td>${fmtNum(i.used || 0)}${i.maxUses ? ' / ' + fmtNum(i.maxUses) : ' / ∞'}</td>
+        <td style="font-size:11px">${esc(periodText(i))}</td>
+        <td style="font-size:11px;max-width:160px;word-break:break-all">${esc(audienceText(i))}</td>
+        <td><span class="tag ${i.enabled ? 'ok' : 'off'}">${i.enabled ? '启用' : '禁用'}</span></td>
+        <td><button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(i.code)}">复制</button>
+          <button type="button" class="btn btn-soft btn-sm" data-action="view-invite" data-value="${esc(i.code)}">明细</button>
+          <button type="button" class="btn btn-soft btn-sm" data-action="toggle-invite" data-value="${esc(i.code)}">${i.enabled ? '禁用' : '启用'}</button>
+          <button type="button" class="btn btn-danger btn-sm" data-action="delete-invite" data-value="${esc(i.code)}">删除</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">还没有兑换码，先在上方生成一批吧</div>'}
+    </div>
+    ${detail ? `<div class="card"><h3 class="card-title">兑换明细${detail.code ? ` · <span class="mono">${esc(detail.code)}</span>` : ''}</h3>
+      <p class="card-sub">共 ${fmtNum(detail.redemptions?.length || 0)} 条 · 合计发放 ${fmtNum(detail.totalCredits || 0)} 积分</p>
+      <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="export" data-value="redemptions" data-code="${esc(detail.code || '')}">导出明细 CSV</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="close-invite-detail">收起</button></div>
+      ${(detail.redemptions || []).length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>兑换码</th><th>用户</th><th>奖励</th><th>类型</th><th>第几次</th><th>IP</th></tr></thead><tbody>
+        ${detail.redemptions.map((r) => `<tr><td>${fmtTime(r.at)}</td><td class="mono">${esc(r.code)}</td><td>${esc(r.username)}</td>
+          <td>+${fmtNum(r.credits)}${r.packageDays ? ` · ${r.packageDays} 天` : ''}</td><td>${esc(({ fixed: '固定积分', random: '随机礼包', package: '套餐', tiered: '阶梯奖励' })[r.rewardType] || r.rewardType || '')}</td>
+          <td>${r.userUseIndex || '—'}</td><td class="mono">${esc(r.ip || '')}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无兑换记录</div>'}
+    </div>` : ''}
+    <div class="card"><h3 class="card-title">套餐配置</h3><p class="card-sub">展示在用户中心「套餐与积分」，可修改积分数量、价格与有效期</p>
+      ${plans.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>套餐</th><th>积分</th><th>价格（元）</th><th>有效期（天，0=永久）</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      ${plans.map((p) => `<tr><td>${esc(p.name)} <span class="muted mono" style="font-size:10.5px">${esc(p.id)}</span></td>
+        <td><input class="input" style="width:96px;padding:4px 8px" type="number" min="0" id="planCredits-${esc(p.id)}" value="${Number(p.credits) || 0}" /></td>
+        <td><input class="input" style="width:80px;padding:4px 8px" type="number" min="0" step="0.01" id="planPrice-${esc(p.id)}" value="${Number(p.price) || 0}" /></td>
+        <td><input class="input" style="width:84px;padding:4px 8px" type="number" min="0" id="planDays-${esc(p.id)}" value="${Number(p.validityDays) || 0}" /></td>
+        <td><label class="switch-inline"><input type="checkbox" id="planEnabled-${esc(p.id)}" ${p.enabled ? 'checked' : ''} /> 启用</label></td>
+        <td><button type="button" class="btn btn-soft btn-sm" data-action="save-plan" data-value="${esc(p.id)}">保存</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无套餐</div>'}
     </div>`;
   } else if (state.adminTab === 'settings') {
     const st = s.settings;
     const costs = st.apiCosts || {};
+    const pcosts = st.platformCosts || {};
+    const baseParseCost = Number(costs['media.parse'] ?? st.creditCostPerCall ?? 0);
+    const platformNames = [];
+    const seenP = new Set();
+    for (const p of (s.apis?.[0]?.platforms || [])) {
+      if (!p?.name || seenP.has(p.name)) continue;
+      seenP.add(p.name);
+      platformNames.push({ name: p.name, source: p.source || '' });
+    }
     content = `<div class="card"><h3 class="card-title">接口计费（积分 / 次）</h3>
       <p class="card-sub">可为每个解析/扩展接口单独设置每次成功调用消耗的积分，未单独设置时回退全局值（当前 ${Number(st.creditCostPerCall ?? 0)}）。</p>
       <div class="form-grid" style="margin-bottom:12px">
@@ -723,6 +1156,19 @@ function renderAdmin() {
         <td class="mono">${esc(a.path)}</td><td>${esc(a.category || '开放接口')}</td>
         <td><input class="input" style="width:100px;padding:4px 8px" type="number" min="0" data-api-cost="${esc(a.id)}" value="${Number(costs[a.id] ?? st.creditCostPerCall ?? 0)}" /></td></tr>`).join('')}
       </tbody></table></div>
+    </div>
+    <div class="card"><h3 class="card-title">平台计费（积分 / 次）</h3>
+      <p class="card-sub">按平台单独定价（例如快手 3 积分、抖音 2 积分）；留空则跟随「媒体解析」接口价格（当前 ${baseParseCost} 积分）。</p>
+      <div class="form-grid" style="margin-bottom:12px">
+        <div class="field"><label>批量设置所有平台为（留空清除）</label>
+          <div style="display:flex;gap:8px"><input class="input" id="batchPlatformCost" type="number" min="0" placeholder="例如 2" />
+          <button type="button" class="btn btn-soft btn-sm" data-action="apply-batch-platform-cost" style="white-space:nowrap">批量填充</button>
+          <button type="button" class="btn btn-soft btn-sm" data-action="clear-batch-platform-cost" style="white-space:nowrap">全部清空</button></div></div>
+      </div>
+      <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>平台</th><th>来源</th><th>单次积分</th></tr></thead><tbody>
+      ${platformNames.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.source)}</td>
+        <td><input class="input" style="width:110px;padding:4px 8px" type="number" min="0" data-platform-cost="${esc(p.name)}" value="${pcosts[p.name] !== undefined ? Number(pcosts[p.name]) : ''}" placeholder="${baseParseCost}" /></td></tr>`).join('')}
+      </tbody></table></div>
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="save-settings">保存设置</button></div>
     </div>
     <div class="card"><h3 class="card-title">运营开关</h3>
@@ -732,14 +1178,85 @@ function renderAdmin() {
         ['demoEnabled', '在线体验解析', '登录用户在首页的解析体验（10 次/分）'],
         ['registrationEnabled', '开放用户注册', '关闭后新用户无法自助注册'],
         ['strictCredits', '积分严格校验', '积分不足时拒绝调用'],
+        ['checkinEnabled', '每日签到', '开启后用户可答题签到领取随机积分'],
       ].map(([k, label, desc]) => `<div class="switch-row"><div><strong>${label}</strong><small>${desc}</small></div>
         <input type="checkbox" data-setting="${k}" ${st[k] ? 'checked' : ''} /></div>`).join('')}
       <div class="form-grid" style="margin-top:16px">
-        ${[['defaultCredits', '新用户赠送积分'], ['defaultQps', '新用户 QPS（次/分）'], ['globalQps', '平台全局 QPS（次/分）'], ['creditCostPerCall', '默认单次扣费（回退值）'], ['dailyRegisterLimit', '每日注册上限']]
+        ${[['defaultCredits', '新用户注册赠送积分'], ['inviteRewardInviter', '邀请人奖励积分'], ['inviteRewardInvitee', '被邀请人额外奖励积分'], ['checkinMin', '签到最低积分'], ['checkinMax', '签到最高积分'], ['emailCooldownSeconds', '邮箱验证码冷却（秒）'], ['emailHourlyLimit', '同邮箱每小时发码上限'], ['ipEmailHourlyLimit', '同 IP 每小时发码上限'], ['emailCodeTtlMinutes', '验证码有效期（分钟）'], ['emailCodeMaxAttempts', '验证码最多错误次数'], ['defaultQps', '新用户 QPS（次/分）'], ['globalQps', '平台全局 QPS（次/分）'], ['creditCostPerCall', '默认单次扣费（回退值）'], ['webhookCostPerDelivery', 'Webhook 每条推送积分（0=免费）'], ['dailyRegisterLimit', '每日注册上限'], ['autoBanThreshold', '登录失败自动封禁阈值']]
           .map(([k, label]) => `<div class="field"><label>${label}</label><input class="input" type="number" min="0" data-setting="${k}" value="${Number(st[k] ?? 0)}" /></div>`).join('')}
         <div class="field"><label>IP 黑名单（逗号分隔）</label><input class="input" data-setting="ipBlacklist" value="${esc((st.ipBlacklist || []).join(', '))}" /></div>
       </div>
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="save-settings">保存设置</button></div>
+    </div>
+    <div class="card"><h3 class="card-title">官方 QQ 交流群</h3><p class="card-sub">支持多个群组：填写群号与/或加入链接，前台「官方 QQ 交流群」板块与登录界面将同步展示</p>
+      <div id="qqGroupsEditor">
+        ${(state.qqDraft || st.qqGroups || []).map((g, i) => `<div class="qq-edit-row">
+          <input class="input" data-qq="name" data-index="${i}" placeholder="群名称（可选）" value="${esc(g.name || '')}" />
+          <input class="input" data-qq="number" data-index="${i}" placeholder="群号" value="${esc(g.number || '')}" />
+          <input class="input" data-qq="link" data-index="${i}" placeholder="加入链接（如 https://qm.qq.com/...）" value="${esc(g.link || '')}" />
+          <button type="button" class="btn btn-danger btn-sm" data-action="qq-remove" data-value="${i}">删除</button>
+        </div>`).join('')}
+      </div>
+      <div class="btn-row"><button type="button" class="btn btn-soft" data-action="qq-add">添加群组</button>
+        <button type="button" class="btn btn-primary" data-action="qq-save">保存交流群</button></div>
+    </div>
+    <div class="card"><h3 class="card-title">网站公告</h3><p class="card-sub">显示在顶部铃铛弹层的「通知 / 时间线」，可发布多条公告</p>
+      <div class="form-grid">
+        <div class="field"><label>公告标题</label><input class="input" id="annTitle" placeholder="例如：平台升级通知" /></div>
+      </div>
+      <div class="field" style="margin-top:10px"><label>公告内容（支持换行）</label><textarea class="input" id="annContent" rows="4" placeholder="填写公告正文…"></textarea></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="add-announcement">发布公告</button></div>
+      <div class="ann-admin-list">${(st.announcements || []).length
+        ? (st.announcements || []).map((a) => `<div class="ann-admin-item">
+            <div class="ann-admin-body"><strong>${esc(a.title || '无标题')}</strong><small>${fmtTime(a.createdAt)}</small><p>${esc(a.content || '').replace(/\n/g, '<br>')}</p></div>
+            <button type="button" class="btn btn-danger btn-sm" data-action="delete-announcement" data-value="${esc(a.id)}">删除</button>
+          </div>`).join('')
+        : '<div class="empty">暂无公告</div>'}</div>
+    </div>`;
+  } else if (state.adminTab === 'system') {
+    const sys = state.userExtras.system || {};
+    const git = sys.git || {};
+    const upd = state.sysMessage;
+    content = `<div class="section-head"><div><h1>系统维护</h1><p>版本信息、在线更新、备份、重启与数据导出</p></div>
+      <button type="button" class="btn btn-soft btn-sm" data-action="sys-refresh">刷新状态</button></div>
+    <div class="grid-stats">
+      <div class="stat-card"><small>平台版本</small><strong>v${esc(sys.version || '')}</strong><small>${esc(sys.platform || '')} · ${esc(sys.arch || '')}</small></div>
+      <div class="stat-card"><small>Node.js</small><strong style="font-size:17px">${esc(sys.node || '—')}</strong><small>PID ${esc(String(sys.pid ?? '—'))}</small></div>
+      <div class="stat-card"><small>Git 提交</small><strong style="font-size:17px" class="mono">${git.available ? esc(git.commit) : '—'}</strong><small>${git.available ? `${esc(git.branch)}${git.dirty ? ' · 有本地修改' : ' · 工作区干净'}` : '非 git 仓库'}</small></div>
+      <div class="stat-card"><small>运行时长</small><strong>${fmtNum(Math.floor((sys.uptime || 0) / 60))} 分钟</strong><small>备份 ${(sys.backups || []).length} 份</small></div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3 class="card-title">维护操作</h3>
+      <div class="btn-row">
+        <button type="button" class="btn btn-soft" data-action="sys-check-update">检查更新</button>
+        <button type="button" class="btn btn-primary" data-action="sys-update">一键安全更新</button>
+        <button type="button" class="btn btn-soft" data-action="sys-restart">重启服务</button>
+        <button type="button" class="btn btn-soft" data-action="sys-backup">备份数据</button>
+        <button type="button" class="btn btn-danger" data-action="sys-clear-cache">清空缓存</button>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-soft btn-sm" data-action="export" data-value="users">导出用户 CSV</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="export" data-value="logs">导出日志 CSV</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="export" data-value="ledger">导出积分流水 CSV</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="export" data-value="invites">导出兑换码 CSV</button>
+      </div>
+      <div class="switch-row" style="margin-top:14px"><div><strong>SMTP 邮件服务</strong><small>${sys.smtp?.configured ? `已配置 · ${esc(sys.smtp.host)}:${sys.smtp.port}${sys.smtp.secure ? ' · TLS' : ' · STARTTLS'} · 认证 ${esc(sys.smtp.authMethod || 'auto')}` : '未配置：请在 .env 填写 SMTP_*（兼容 QQ / 163 / Gmail / Outlook / 企业邮）后重启'}</small></div>
+        <button type="button" class="btn btn-soft btn-sm" data-action="sys-test-mail">发送测试邮件</button></div>
+      <div class="switch-row"><div><strong>验证码存储</strong><small>${sys.otp?.redisEnabled ? (sys.otp.reachable ? `Redis 已启用并连接 · ${esc(sys.otp.redisUrl)}` : `Redis 已开启但暂不可达，已回退本地数据库 · ${esc(sys.otp.lastError || '')}`) : '本地数据库表（按 expireAt 过滤 + 每 10 分钟清理过期行）；可在 .env 开启 Redis'}</small></div>
+        <span class="tag ${sys.otp?.redisEnabled && sys.otp?.reachable ? 'ok' : ''}">${sys.otp?.redisEnabled && sys.otp?.reachable ? 'Redis' : '本地表'}</span></div>
+      ${upd ? `<div class="sys-log ${upd.kind === 'err' ? 'err' : ''}">${upd.lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>` : ''}
+      <div class="warn-box" style="margin-top:14px">一键安全更新会先备份 data / .env / config.json，再快进拉取代码；若检测到本地已修改的跟踪文件会直接中止，绝不覆盖你的修改。更新成功后点击「重启服务」生效（页面会自动重连）。命令行等价操作：<code class="mono">apikzt update</code>。</div>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">数据目录：<span class="mono">${esc(sys.dataDir || '')}</span> · 日志目录：<span class="mono">logs/</span>（或 PM2_LOG_DIR）</p>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">PM2：<span class="mono">pm2 start ecosystem.config.cjs</span> · <span class="mono">pm2 logs parseflow-api</span> · <span class="mono">apikzt start-pm2</span></p>
+      ${(sys.backups || []).length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">最近备份：<span class="mono">${esc((sys.backups || []).slice(0, 3).join('、'))}</span></p>` : ''}
+    </div>
+    <div class="card"><h3 class="card-title">下载源与加速</h3><p class="card-sub">支持 GitHub 直链、GitHub API、https://gh-proxy.com/ 代理加速；自动 ping 延迟选择最快可用源；无 Release 发布包的仓库将自动回退 Git 源码更新</p>
+      <div class="form-grid" style="max-width:420px"><div class="field"><label>更新下载源</label><select class="input" id="updateSource">
+        ${[['auto', '自动（延迟最低）'], ['github', 'GitHub 直链'], ['githubapi', 'GitHub API'], ['ghproxy', 'gh-proxy.com 代理加速']]
+          .map(([k, label]) => `<option value="${k}" ${(state.updateSource || state.userExtras['update-sources']?.selected || 'auto') === k ? 'selected' : ''}>${label}</option>`).join('')}
+      </select></div></div>
+      <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="sys-ping-sources">自动测速</button>
+        <button type="button" class="btn btn-primary btn-sm" data-action="sys-save-source">保存下载源</button></div>
+      ${state.sourcePing ? `<div class="sys-log ${state.sourcePing.reachable ? '' : 'err'}">${state.sourcePing.sources.map((x) => `<div>${esc(x.label)}：${x.ok ? `${x.latencyMs} ms` : `不可用（${esc(x.error || '超时')}）`}${x.id === state.sourcePing.recommended ? ' · 推荐' : ''}</div>`).join('')}</div>` : ''}
     </div>`;
   } else if (state.adminTab === 'analytics') {
     content = `<div class="section-head"><div><h1>全站统计</h1><p>按平台、密钥与日期聚合的全站调用分析</p></div></div>${renderAnalyticsBlocks(state.userExtras.analytics || {})}`;
@@ -758,11 +1275,11 @@ function renderAdmin() {
 /* ───────────── API 文档与完整示例 ───────────── */
 
 function renderDocs() {
-  const baseUrl = state.userState?.baseUrl || location.origin;
+  const baseUrl = state.exampleBase || PUBLIC_API_BASE;
   const key = state.selectedKey || state.userState?.keys?.find((k) => k.enabled)?.mask || 'YOUR_API_KEY';
   const codes = codeExamples(baseUrl, key);
-  const langs = [['curl', 'cURL'], ['nodejs', 'Node.js'], ['typescript', 'TypeScript'], ['php', 'PHP 8.3']];
-  const tabs = [['spec', '接口规范'], ['examples', '完整示例'], ['try', '在线调试'], ['faq', '接入指南']];
+  const langs = [['curl', 'cURL'], ['nodejs', 'Node.js'], ['typescript', 'TypeScript'], ['php', 'PHP 8.3'], ['python', 'Python 3']];
+  const tabs = [['spec', '接口规范'], ['examples', '完整示例'], ['try', '在线调试'], ['faq', '常见问题 Q&A']];
   if (!state.docsTab) state.docsTab = 'spec';
 
   let content = '';
@@ -770,7 +1287,9 @@ function renderDocs() {
     content = `
     <div class="card"><h3 class="card-title">接口概览</h3>
       <table class="kv-table">
-        <tr><td>接口地址</td><td class="mono">POST ${esc(baseUrl)}/api/v1/media/parse</td></tr>
+        <tr><td>完整接口地址</td><td class="mono" style="overflow-wrap:anywhere">POST ${esc(baseUrl)}/api/v1/media/parse</td></tr>
+        <tr><td>域名（Base URL）</td><td class="mono" style="overflow-wrap:anywhere">${esc(baseUrl)}</td></tr>
+        <tr><td>接口路径</td><td class="mono">/api/v1/media/parse</td></tr>
         <tr><td>兼容方法</td><td>POST（JSON body） / GET（query 参数） / OPTIONS（CORS 预检）</td></tr>
         <tr><td>鉴权方式</td><td class="mono">Authorization: Bearer &lt;API_KEY&gt;</td></tr>
         <tr><td>备选鉴权</td><td class="mono">X-API-Key: &lt;API_KEY&gt;</td> 或 <span class="mono">?key=&lt;API_KEY&gt;</span></td></tr>
@@ -796,21 +1315,40 @@ function renderDocs() {
           ['title', 'string', '作品标题'],
           ['description', 'string', '作品文案或简介'],
           ['author', 'string', '作者昵称'],
+          ['authorId', 'string', '作者 ID（部分平台提供，其余为空字符串）'],
+          ['avatar', 'string', '作者头像地址（部分平台提供，其余为空字符串）'],
+          ['duration', 'number|null', '时长（秒）'],
+          ['publishTime', 'string', '发布时间'],
+          ['sizeText', 'string', '视频大小文本（如 12.34MB；未知为空字符串）'],
+          ['videoSizeMb', 'number|null', '视频大小（MB，保留 2 位小数；未知为 null）'],
           ['cover', 'string', '封面图片地址'],
           ['videoUrl', 'string|null', '无水印视频直链'],
           ['videoList', 'string[]', '多视频列表（首项与 videoUrl 相同）'],
-          ['images', 'string[]', '图集地址列表'],
           ['audioUrl', 'string', '背景音乐 / 独立音频地址'],
+          ['images', 'string[]', '图集地址列表'],
+          ['liveItems', 'array', '实况图（封面 + 动态片段）'],
+          ['music', 'object|null', '背景音乐信息（name / artist / url，部分平台提供）'],
           ['stats', 'object', '播放 / 点赞 / 评论 / 分享 / 收藏等计数'],
           ['tags', 'string[]', '标签列表'],
-          ['duration', 'number|null', '时长（秒）'],
-          ['publishTime', 'string', '发布时间'],
-          ['downloadHeaders', 'object', '下载直链所需请求头（Referer / UA 提示）'],
           ['subtitles', 'array', '平台字幕或歌词（部分平台）'],
-          ['liveItems', 'array', '实况图（封面 + 动态片段）'],
+          ['message', 'string', '解析提示信息（无提示时为空字符串）'],
+          ['downloadHeaders', 'object', '下载直链所需请求头（Referer / UA 提示）'],
+          ['cached', 'boolean', '是否命中 5 分钟热点缓存'],
         ].map(([k, t, d]) => `<tr><td class="mono">${k}</td><td class="mono">${t}</td><td>${d}</td></tr>`).join('')}
       </tbody></table></div>
-      <p class="card-sub" style="margin:12px 0 0">外层统一信封：<span class="mono">{ code, message, requestId, data, meta }</span>，meta 含 api / version / elapsedMs / rateLimit。</p>
+      <p class="card-sub" style="margin:12px 0 0">外层统一信封：<span class="mono">{ code, message, requestId, data, meta }</span></p>
+    </div>
+    <div class="card"><h3 class="card-title">响应元数据（meta）</h3>
+      <div class="table-wrap"><table class="data"><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+        ${[
+          ['api', 'string', '接口标识，如 media.parse'],
+          ['version', 'string', '接口版本'],
+          ['elapsedMs', 'number', '本次请求耗时（毫秒）'],
+          ['rateLimit', 'object', '当前密钥限流信息（limit / remaining）'],
+          ['creditsCost', 'number', '本次调用消耗积分（失败为 0）'],
+          ['creditsRemaining', 'number', '本次调用后账号剩余可用积分'],
+        ].map(([k, t, d]) => `<tr><td class="mono">${k}</td><td class="mono">${t}</td><td>${d}</td></tr>`).join('')}
+      </tbody></table></div>
     </div>
     <div class="card"><h3 class="card-title">错误码</h3>
       <div class="table-wrap"><table class="data"><thead><tr><th>HTTP</th><th>code</th><th>说明</th></tr></thead><tbody>
@@ -825,14 +1363,53 @@ function renderDocs() {
       </tbody></table></div>
     </div>`;
   } else if (state.docsTab === 'examples') {
-    content = `<div class="card"><h3 class="card-title">完整可运行示例</h3>
-      <p class="card-sub">默认填入你的密钥（可在下方切换），覆盖 POST / GET、含链接文本、错误处理与 UTF-8 编码</p>
+    const fullCode = `# 完整接口地址（域名 + 路径）：POST ${baseUrl}/api/v1/media/parse
+# 1) 配置环境变量（密钥在用户中心 → API 密钥创建，仅显示一次）
+export API_BASE_URL="${baseUrl}"
+export API_KEY="apk_你的密钥"
+
+# 2) 一条命令直接调用（POST，支持整段中文分享文案）
+curl -X POST "$API_BASE_URL/api/v1/media/parse" \\
+  -H 'Content-Type: application/json' \\
+  -H "Authorization: Bearer $API_KEY" \\
+  -d '{"text":"7.22 复制打开抖音，看看【示例】https://v.douyin.com/xxxxx/"}'
+
+# 3) 完整 Node.js 脚本（复制保存为 parse.mjs 即可运行）
+#    node parse.mjs "粘贴任意链接或含链接文本"
+const BASE = process.env.API_BASE_URL || '${baseUrl}';
+const KEY  = process.env.API_KEY || 'apk_你的密钥';
+const TEXT = process.argv[2];
+if (!KEY || !TEXT) throw new Error('请设置 API_KEY 并传入链接');
+
+const res = await fetch(BASE + '/api/v1/media/parse', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + KEY },
+  body: JSON.stringify({ text: TEXT }),
+  signal: AbortSignal.timeout(60000),
+});
+const json = await res.json();
+if (res.status < 200 || res.status >= 300) {
+  throw new Error('HTTP ' + res.status + ' / ' + json.code + ': ' + json.message);
+}
+const d = json.data;
+console.log('平台：', d.platformName, '| 标题：', d.title, '| 作者：', d.author);
+console.log('视频：', d.videoUrl || '无', '| 大小：', d.videoSizeMb != null ? d.videoSizeMb + ' MB' : '未知', '| 图集：', (d.images || []).length, '张');
+console.log('下载所需请求头：', d.downloadHeaders || {});
+console.log('本次消耗积分：', json.meta.creditsCost, '| 账号剩余积分：', json.meta.creditsRemaining, '| 耗时：', json.meta.elapsedMs, 'ms');`;
+    content = `<div class="card"><h3 class="card-title">完整可直接使用的示例</h3>
+      <p class="card-sub">从配置环境变量到成功解析、处理错误与下载直链，一次跑通；完整接口地址（域名 + 路径）<span class="mono" style="overflow-wrap:anywhere">POST ${esc(baseUrl)}/api/v1/media/parse</span></p>
+      <pre class="code"><code>${esc(fullCode)}</code></pre>
+      <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="copy" data-value="${esc(fullCode)}">复制完整示例</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(baseUrl + '/api/v1/media/parse')}">复制完整接口地址</button></div>
+      <div class="warn-box" style="margin-top:14px">仓库 <span class="mono">examples/</span> 附带全部可直接运行的示例（含 cURL / Node.js / TypeScript / PHP / Python、批量与直链诊断、Webhook 验签、本地播放代理），清单见 <span class="mono">examples/README.md</span>；完整版 <span class="mono">examples/nodejs/full-example.mjs</span> 含错误处理、结果保存与按 downloadHeaders 下载。本页示例不含咔咔珂插件相关内容。</div>
+    </div>
+    <div class="card"><h3 class="card-title">多语言调用示例</h3>
+      <p class="card-sub">可填入完整 API Key 实时生成各语言代码，覆盖 POST / GET、含链接文本与 UTF-8 编码</p>
       <div class="field" style="max-width:420px;margin-bottom:14px"><label>示例使用的 API Key</label><input class="input mono" id="exampleKey" value="${esc(key)}" /></div>
       <div class="tabs">${langs.map(([k, label]) => `<button type="button" class="tab ${state.exampleLang === k ? 'active' : ''}" data-action="elang" data-value="${k}">${label}</button>`).join('')}</div>
       <pre class="code"><code>${esc(codes[state.exampleLang] || codes.nodejs)}</code></pre>
-      <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="copy-code">复制代码</button>
-      <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(baseUrl + '/api/v1/media/parse')}">复制接口地址</button></div>
-      <div class="warn-box" style="margin-top:14px">仓库内还附带可直接运行的完整文件：<span class="mono">examples/nodejs/parse.mjs</span>、<span class="mono">examples/nodejs/parse.ts</span>、<span class="mono">examples/php/parse.php</span>；本地在线观看用 <span class="mono">examples/nodejs/local-player-proxy.mjs</span>。<br>注意：部分平台 CDN 有防盗链校验（如 B 站校验 Referer、抖音拒绝站外 Referer），浏览器直接打开裸链可能 403；请按返回的 <span class="mono">downloadHeaders</span> 在客户端下载，或用本地播放代理（流量不经过本站服务器）。</div>
+      <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="copy-code">复制代码</button></div>
+      <div class="warn-box" style="margin-top:14px">部分平台 CDN 有防盗链校验（如 B 站校验 Referer、抖音拒绝站外 Referer），浏览器直接打开裸链可能 403；请按返回的 <span class="mono">downloadHeaders</span> 在客户端下载，或用本地播放代理（流量不经过本站服务器）。</div>
     </div>`;
   } else if (state.docsTab === 'try') {
     content = `<div class="card"><h3 class="card-title">在线调试</h3>
@@ -844,14 +1421,41 @@ function renderDocs() {
       <div id="tryResultSlot" style="margin-top:14px">${state.tryResult ? `<pre class="code"><code>${esc(JSON.stringify(state.tryResult, null, 2))}</code></pre>` : ''}</div>
     </div>`;
   } else {
-    content = `<div class="card"><h3 class="card-title">接入与部署指南</h3>
+    const baseCost = Math.max(0, Number(state.publicSettings.apiCosts?.['media.parse'] ?? state.publicSettings.creditCostPerCall ?? 1) || 0);
+    const whCost = Math.max(0, Number(state.publicSettings.webhookCostPerDelivery ?? 1) || 0);
+    const qas = [
+      ['Q1：如何获取 API Key？密钥泄露了怎么办？',
+        '登录 → 用户中心 → API 密钥 → 创建密钥，完整密钥仅创建时显示一次，请立即保存到安全位置。泄露后可在密钥列表禁用或删除该密钥并新建；每个账号最多 20 个密钥，支持设置单密钥 QPS、单日额度、IP 白名单与过期时间。'],
+      ['Q2：返回里为什么没有 ok 字段？怎么判断成功？',
+        '统一以 HTTP 状态码判断：200–299 为成功，其余为失败。成功时 meta.creditsCost 为本次扣除积分，meta.creditsRemaining 为本次调用后账号剩余可用积分；失败时 meta.creditsCost = 0。响应信封为 { code, message, requestId, data, meta }，code=0 表示成功，排查时请附上 requestId。'],
+      ['Q3：为什么返回 401 / 403？',
+        '401 表示缺少或无效 API Key，检查 Authorization: Bearer <KEY> 或 X-API-Key 请求头；403 常见原因：账号或密钥被禁用、积分不足（40303）、IP 不在密钥白名单（40304）、来源 IP 被拉黑（40300）。到用户中心查看余额与密钥状态即可定位。'],
+      ['Q4：为什么返回 429 限流？如何合理调用？',
+        '平台实施「全局 QPS → 账号 QPS → 单密钥 QPS」三级限流，另有单密钥单日额度。响应头 X-RateLimit-Limit / X-RateLimit-Remaining 表示当前密钥剩余额度；遇到 429 请按秒级退避重试，并为业务增加队列与缓存。'],
+      ['Q5：为什么返回 422 解析失败？支持哪些输入？',
+        '支持纯链接与整段中文分享文案（自动提取 URL，上限 4096 字符），text / url / link 三选一。42201 表示平台未识别，请确认链接属于支持列表；42202 表示未能识别平台；42203 表示上游解析失败（链接失效、需要登录态或平台风控），可稍后重试或传 skipCache: true 跳过缓存。'],
+      ['Q6：为什么浏览器直接打开视频/图片直链会 403？',
+        '部分平台 CDN 有防盗链校验（如 B 站要求 Referer: https://www.bilibili.com/，抖音要求不带站外 Referer），浏览器 <video> 与 JS 无法自定义 Referer。请按响应 data.downloadHeaders 在客户端请求头中带上对应字段下载；本地观看可运行 examples/nodejs/local-player-proxy.mjs（流量只经过你本机）。服务端仅返回 CDN 直链，不代理文件本体。'],
+      ['Q7：重复解析同一个链接会重复扣积分吗？',
+        '相同链接默认缓存 5 分钟，缓存命中会标记 data.cached=true 并仍按成功解析计费；传入 skipCache: true 可强制重新解析。管理员可在后台清空缓存。'],
+      ['Q8：积分如何计算？失败会扣费吗？',
+        `仅成功请求扣费，参数错误、鉴权失败、限流、解析失败均不扣积分。媒体解析优先按平台单独定价，未单独定价的平台按接口基础价 ${baseCost} 积分/次；可在前台「实时价格」页查看每个接口与每个平台的当前价格。Webhook 每条成功推送默认消耗 ${whCost} 积分（推送失败不扣费，积分不足不推送），管理员可在全局设置修改。`],
+      ['Q9：GET 和 POST 有什么区别？可以浏览器直调吗？',
+        'POST 传 JSON body {"text": "..."} 推荐用于含链接文本；GET 用 ?url=... 或 ?text=... 传参。接口已开放 CORS 与 OPTIONS 预检，浏览器、Node.js、Python、PHP 均可直接调用；前端公开调用时请勿把密钥写死在页面源码中，应通过后端代理（密钥放服务端环境变量）。'],
+      ['Q10：如何批量解析与导出结果？',
+        `POST ${baseUrl}/api/v1/media/batch { "items": ["链接1", "链接2"] } 返回 202 与 jobId；随后 GET ${baseUrl}/api/v1/media/batch?jobId=<jobId>&format=csv 查询进度并导出 CSV / JSON。另提供 POST ${baseUrl}/api/v1/media/inspect 探测直链状态与所需下载请求头。`],
+      ['Q11：Webhook 如何验签？为什么没有收到推送？',
+        '用户中心 → Webhook 添加回调 URL 与事件（parse.success / parse.failed / task.changed）。推送头含 X-ParseFlow-Event、X-ParseFlow-Delivery、X-ParseFlow-Signature（sha256=HMAC(密钥, 原始 body)），失败自动重试一次。未收到请检查：回调地址公网可达、事件已勾选、账户积分 ≥ 每条推送费用；Webhook 列表会显示最近推送状态。'],
+    ];
+    content = `<div class="card"><h3 class="card-title">常见问题 Q&amp;A</h3>
+      <p class="card-sub">API 接入中最常遇到的 11 个问题（不含咔咔珂插件内容）</p>
+      ${qas.map(([q, a]) => `<details style="margin-bottom:8px"><summary>${esc(q)}</summary><p style="margin:8px 0 2px">${esc(a).replace(/&lt;code&gt;|&lt;\/code&gt;/g, '')}</p></details>`).join('')}
+    </div>
+    <div class="card"><h3 class="card-title">API 接入速查</h3>
       <table class="kv-table">
         <tr><td>1. 获取密钥</td><td>注册登录 → 用户中心 → API Key → 创建密钥（仅显示一次，请保存）</td></tr>
-        <tr><td>2. 计费与限流</td><td>每次成功解析扣积分（管理员可配置）；Key / 账号 / 平台全局三级 QPS 限流，响应头带 X-RateLimit-*</td></tr>
-        <tr><td>3. Nginx 反代</td><td>在 .env 设置 <code class="mono">API_PLATFORM_TRUSTED_PROXIES=127.0.0.1</code>，Nginx 透传 X-Real-IP / X-Forwarded-For，真实 IP 用于限流与黑名单</td></tr>
-        <tr><td>4. Ubuntu 22.04</td><td><code class="mono">sudo bash scripts/install-ubuntu22.sh</code> 一键安装 systemd 服务；亦支持 Docker Compose</td></tr>
-        <tr><td>5. 咔咔珂插件</td><td>将 <code class="mono">integrations/kakake-plugin/kakake-plugin-parseflow</code> 拷入 plugins/，配置 baseUrl 与 apiKey 后使用「解析 &lt;链接&gt;」指令</td></tr>
-        <tr><td>6. 扩展新 API</td><td>在 <code class="mono">src/registry/</code> 新增定义并加入 APIS 数组，文档/鉴权/限流/日志自动生成</td></tr>
+        <tr><td>2. 计费与限流</td><td>仅成功扣积分；Key / 账号 / 平台全局三级 QPS 限流，响应头带 X-RateLimit-*</td></tr>
+        <tr><td>3. 实时价格</td><td>前台「实时价格」页逐项展示每个接口、每个平台与 Webhook 的当前积分</td></tr>
       </table>
     </div>`;
   }
@@ -880,13 +1484,13 @@ function mdToHtml(md) {
     }
     if (inCode) { html += esc(line) + '\n'; continue; }
     if (/^\|/.test(line)) {
-      if (!inTable) { html += '<table><thead><tr>'; inTable = 'head'; }
+      if (!inTable) { html += '<div class="table-wrap"><table><thead><tr>'; inTable = 'head'; }
       const cells = line.split('|').slice(1, -1).map((c) => c.trim());
       if (inTable === 'head') { html += cells.map((c) => `<th>${inlineMd(c)}</th>`).join('') + '</tr></thead><tbody>'; inTable = 'body'; }
       else if (!/^[\s|:-]+$/.test(line)) html += '<tr>' + cells.map((c) => `<td>${inlineMd(c)}</td>`).join('') + '</tr>';
       continue;
     }
-    if (inTable) { html += '</tbody></table>'; inTable = false; }
+    if (inTable) { html += '</tbody></table></div>'; inTable = false; }
     if (/^#\s/.test(line)) html += `<h1>${inlineMd(line.replace(/^#\s/, ''))}</h1>`;
     else if (/^##\s/.test(line)) html += `<h2>${inlineMd(line.replace(/^##\s/, ''))}</h2>`;
     else if (/^###\s/.test(line)) html += `<h3>${inlineMd(line.replace(/^###\s/, ''))}</h3>`;
@@ -894,7 +1498,7 @@ function mdToHtml(md) {
     else if (line.trim()) html += `<p>${inlineMd(line)}</p>`;
   }
   if (inCode) html += '</code></pre>';
-  if (inTable) html += '</tbody></table>';
+  if (inTable) html += '</tbody></table></div>';
   return html;
 }
 
@@ -934,12 +1538,89 @@ function renderTutorials() {
   }
   const cur = docs[state.tutorialIndex] || docs[0];
   app.innerHTML = `
-  <div class="section-head"><div><h1>使用教程</h1><p>从入门到部署与二次开发，完整操作指南</p></div>
+  <div class="section-head"><div><h1>使用教程</h1><p>从注册到调用 API，从入门到进阶的完整指南</p></div>
     <span class="chip builtin">${docs.length} 篇文档</span></div>
   <div class="doc-layout">
     <div class="card doc-nav">${docs.map((d, i) => `<button type="button" class="${i === state.tutorialIndex ? 'active' : ''}" data-action="tutorial" data-value="${i}">${esc(d.title)}</button>`).join('')}</div>
     <div class="card doc-body">${mdToHtml(cur.content)}</div>
   </div>`;
+}
+
+/* ───────────── 调用排行榜（今天 / 本周 / 本月 / 今年） ───────────── */
+
+async function ensureRankings() {
+  if (state._rankLoading) return;
+  const reqRange = state.rankRange;
+  state._rankLoading = true;
+  const res = await api(`/api/rankings?range=${encodeURIComponent(reqRange)}`).catch(() => null);
+  state._rankLoading = false;
+  if (state.rankRange !== reqRange) return;
+  state.rankings = res && res.ok ? { ...res.data, _range: reqRange } : { error: (res && res.message) || '排行榜加载失败', _range: reqRange };
+  if (PAGE === 'home' && state.route === 'rankings') renderView();
+}
+
+function rankCardHtml(title, sub, rows, unit, mode) {
+  const max = Math.max(1, ...rows.map((r) => Number(r.calls) || 0));
+  return `<div class="card rank-card"><h3 class="card-title">${title}</h3><p class="card-sub">${sub}</p>
+    ${rows.length ? `<ol class="rank-list">${rows.map((row, i) => {
+      const name = mode === 'api' ? (row.name || row.path || '') : (row.name || row.username || '');
+      const calls = Number(row.calls) || 0;
+      const pct = Math.max(4, Math.round((calls / max) * 100));
+      return `<li class="rank-item">
+        <span class="rank-no ${i < 3 ? 'top' : ''}">${i + 1}</span>
+        <div class="rank-main">
+          <div class="rank-line"><span class="rank-name">${esc(name)}</span><strong>${fmtNum(calls)} ${unit}</strong></div>
+          <div class="rank-track"><span style="width:${pct}%"></span></div>
+        </div></li>`;
+    }).join('')}</ol>` : '<div class="empty">暂无数据</div>'}
+  </div>`;
+}
+
+function renderRankings() {
+  const cur = state.rankings && state.rankings._range === state.rankRange ? state.rankings : null;
+  if (!cur && !state._rankLoading) void ensureRankings();
+  const tabs = [['today', '今天'], ['week', '本周'], ['month', '本月'], ['year', '今年']];
+  const head = `<div class="section-head">
+      <div><h1>调用排行榜</h1><p>统计平台真实调用量，含全站累计调用，按平台、接口与用户聚合排行</p></div>
+      <span class="chip builtin">实时数据</span>
+    </div>
+    <div class="tabs rank-tabs">${tabs.map(([k, label]) => `<button type="button" class="tab ${state.rankRange === k ? 'active' : ''}" data-action="rank-range" data-value="${k}">${label}</button>`).join('')}</div>`;
+  if (!cur) {
+    app.innerHTML = `${head}<div class="card"><div class="empty">正在加载排行榜…</div></div>`;
+    return;
+  }
+  if (cur.error) {
+    app.innerHTML = `${head}<div class="card"><div class="empty">${esc(cur.error)}</div></div>`;
+    return;
+  }
+  const t = cur.totals || {};
+  const series = Array.isArray(cur.series) ? cur.series : [];
+  const max = Math.max(1, ...series.map((s) => Number(s.total) || 0));
+  const chart = series.length ? `<div class="rank-chart">${series.map((s) => {
+    const v = Number(s.total) || 0;
+    const h = v ? Math.max(4, Math.round((v / max) * 148)) : 2;
+    return `<div class="rank-col" title="${esc(s.label)} · ${v} 次"><div class="rank-bar" style="height:${h}px"></div><span class="rank-x">${esc(s.label)}</span></div>`;
+  }).join('')}</div>` : '<div class="empty">暂无数据</div>';
+  app.innerHTML = `${head}
+    <div class="card rank-hero">
+      <div class="rank-hero-head">
+        <div><span class="rank-kpi-label">区间调用量</span><div class="rank-total">${fmtNum(t.calls ?? 0)}</div>
+          <div class="rank-alltime"><span class="price-chip base">全站累计调用 <strong>${fmtNum(cur.allTime?.calls ?? 0)}</strong> 次</span></div></div>
+        <div class="rank-hero-meta">
+          <span class="price-chip">成功率 <strong>${t.successRate ?? 0}%</strong></span>
+          <span class="price-chip">成功 <strong>${fmtNum(t.success ?? 0)}</strong></span>
+          <span class="price-chip">消耗积分 <strong>${fmtNum(t.credits ?? 0)}</strong></span>
+          <span class="price-chip">累计成功 <strong>${fmtNum(cur.allTime?.success ?? 0)}</strong></span>
+          <span class="price-chip">累计消耗 <strong>${fmtNum(cur.allTime?.credits ?? 0)}</strong></span>
+        </div>
+      </div>
+      <div class="rank-chart-wrap">${chart}</div>
+    </div>
+    <div class="rank-grid">
+      ${rankCardHtml('平台排行', '各平台调用次数排行', cur.platforms || [], '次')}
+      ${rankCardHtml('接口排行', '各接口调用次数排行', cur.apis || [], '次', 'api')}
+      ${rankCardHtml('用户排行', '调用次数最多的用户', cur.users || [], '次')}
+    </div>`;
 }
 
 function renderView() {
@@ -948,6 +1629,8 @@ function renderView() {
     else if (PAGE === 'admin') app.innerHTML = renderAdmin();
     else if (state.route === 'tutorials') renderTutorials();
     else if (state.route === 'docs') renderDocs();
+    else if (state.route === 'rankings') renderRankings();
+    else if (state.route === 'prices') renderPrices();
     else renderHome();
     applyI18n(app, getLang());
     wirePlayer();
@@ -960,6 +1643,19 @@ function renderView() {
 /* ───────────── 登录 / 注册弹窗 ───────────── */
 
 function openAuth(mode = 'login') {
+  // 打开弹窗时拉取最新公开设置，确保「注册赠送积分 / 邀请奖励」随管理员修改实时更新
+  void api('/api/auth/public').then((pub) => {
+    if (!pub?.ok) return;
+    state.publicSettings = pub.data;
+    if (!backdrop.hidden) {
+      const hint = $('#authRewardHint');
+      if (hint) hint.textContent = `填写邀请码：好友得 ${fmtNum(pub.data.inviteRewardInviter ?? 500)} 积分，你额外得 ${fmtNum(pub.data.inviteRewardInvitee ?? 1000)} 积分。`;
+      const foot = $('#authFootHint');
+      if (foot) foot.textContent = `注册需邮箱验证，即赠送 ${fmtNum(pub.data.defaultCredits ?? 100)} 积分${pub.data.inviteRewardInvitee ? `；填写有效邀请码可额外获得 ${fmtNum(pub.data.inviteRewardInvitee)} 积分` : ''}。`;
+      const qqHelp = $('#authQqHelp');
+      if (qqHelp) qqHelp.innerHTML = qqAuthHelpHtml();
+    }
+  }).catch(() => {});
   modalTitle.textContent = mode === 'register' ? '注册新账号' : '登录 ParseFlow';
   modalBody.innerHTML = `
     <div class="tabs">
@@ -973,10 +1669,13 @@ function openAuth(mode = 'login') {
       <div class="field"><label>邮箱验证码</label>
         <div style="display:flex;gap:8px"><input class="input" id="authCode" placeholder="6 位验证码" /><button type="button" class="btn btn-soft btn-sm" data-action="send-email-code" style="white-space:nowrap">发送验证码</button></div>
       </div>
-      ${state.publicSettings.smtpConfigured === false ? '<div class="warn-box" style="margin-bottom:12px">邮件服务尚未配置：请在 .env 填写 SMTP_* 后重启服务（见 .env.example 与「使用教程」）。</div>' : ''}
-    ` : '<div class="field"><label>2FA 动态验证码（若已开启）</label><input class="input" id="authTotp" placeholder="6 位动态码，未开启可留空" /></div>'}
+      <div class="field"><label>邀请码（选填）</label><input class="input mono" id="authInvite" placeholder="好友的邀请码（如 PFU-XXXXXX）" value="${esc(state.pendingInvite || '')}" /></div>
+      <p class="muted" id="authRewardHint" style="font-size:12px;margin:-4px 0 10px">填写邀请码：好友得 ${fmtNum(state.publicSettings.inviteRewardInviter ?? 500)} 积分，你额外得 ${fmtNum(state.publicSettings.inviteRewardInvitee ?? 1000)} 积分。</p>
+      ${state.publicSettings.smtpConfigured === false ? '<div class="warn-box" style="margin-bottom:12px">邮件服务暂不可用，请稍后重试或加入官方 QQ 交流群获取协助。</div>' : ''}
+    `     : '<div class="field"><label>2FA 动态验证码（若已开启）</label><input class="input" id="authTotp" placeholder="6 位动态码，未开启可留空" /></div>'}
     <div class="btn-row"><button type="button" class="btn btn-primary" style="flex:1" data-action="auth-submit" data-value="${mode}">${mode === 'login' ? '登录' : '注册并登录'}</button></div>
-    ${mode === 'register' ? `<p class="muted" style="font-size:12px;margin:10px 0 0">注册需邮箱验证，即赠送 ${fmtNum(state.publicSettings.defaultCredits ?? 100)} 积分。</p>` : ''}`;
+    ${mode === 'login' ? `<div class="warn-box" id="authQqHelp" style="margin-top:14px">${qqAuthHelpHtml()}</div>` : ''}
+    ${mode === 'register' ? `<p class="muted" id="authFootHint" style="font-size:12px;margin:10px 0 0">注册需邮箱验证，即赠送 ${fmtNum(state.publicSettings.defaultCredits ?? 100)} 积分${state.publicSettings.inviteRewardInvitee ? `；填写有效邀请码可额外获得 ${fmtNum(state.publicSettings.inviteRewardInvitee)} 积分` : ''}。</p>` : ''}`;
   backdrop.hidden = false;
 }
 function closeAuth() { backdrop.hidden = true; }
@@ -1011,12 +1710,15 @@ async function submitAuth(mode) {
   const username = $('#authUser')?.value.trim();
   const password = $('#authPass')?.value || '';
   const payload = mode === 'register'
-    ? { username, password, email: $('#authEmail')?.value.trim(), code: $('#authCode')?.value.trim() }
+    ? { username, password, email: $('#authEmail')?.value.trim(), code: $('#authCode')?.value.trim(), inviteCode: $('#authInvite')?.value.trim() || '' }
     : { username, password, totpCode: $('#authTotp')?.value.trim() };
   const res = await api(`/api/auth/${mode}`, { method: 'POST', body: payload });
   if (!res.ok) return toast(res.message || '操作失败', true);
   closeAuth();
-  toast(mode === 'register' ? '注册成功，欢迎使用' : '登录成功');
+  const rw = res.data?.rewards;
+  if (mode === 'register' && rw && rw.inviteExtra > 0) toast(`注册成功，共获得 ${rw.total} 积分（含邀请奖励 ${rw.inviteExtra}）`);
+  else toast(mode === 'register' ? '注册成功，欢迎使用' : '登录成功');
+  state.pendingInvite = '';
   await refreshState();
 }
 
@@ -1024,6 +1726,14 @@ async function submitAuth(mode) {
 
 document.addEventListener('input', (e) => {
   if (e.target?.id === 'parseInput') state.parseInput = e.target.value;
+  if (e.target?.id === 'checkinAnswer') {
+    const cap = state.checkinCaptcha;
+    const btn = $('#checkinBtn');
+    if (btn && cap) {
+      const v = e.target.value.trim();
+      btn.disabled = !(v !== '' && Number.isFinite(Number(v)) && Number(v) === cap.answer);
+    }
+  }
 });
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-action]');
@@ -1051,14 +1761,23 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'filter') { state.platformFilter = value; return renderView(); }
   if (action === 'copy' || action === 'copy-json' || action === 'copy-code') {
-    const text = action === 'copy-json' ? JSON.stringify(state.parseResult, null, 2)
-      : action === 'copy-code' ? codeExamples($('#exampleBase')?.value || state.userState?.baseUrl || location.origin, $('#exampleKey')?.value || 'YOUR_API_KEY')[state.exampleLang]
+    // api() 会附加 status/ok 供前端判断；复制 JSON 时剔除，保证与真实 HTTP 响应一致
+    const text = action === 'copy-json' ? JSON.stringify((({ status, ok, ...rest }) => rest)(state.parseResult || {}), null, 2)
+      : action === 'copy-code' ? codeExamples($('#exampleBase')?.value || state.exampleBase || PUBLIC_API_BASE, $('#exampleKey')?.value || 'YOUR_API_KEY')[state.exampleLang]
       : value || '';
     try { await navigator.clipboard.writeText(text); toast('已复制到剪贴板'); }
     catch { toast('复制失败，请手动选择文本', true); }
     return;
   }
-  if (action === 'utab') { state.userTab = value; renderNav(); closeSidebar(); return renderView(); }
+  if (action === 'utab') {
+    state.userTab = value;
+    renderNav();
+    closeSidebar();
+    renderView();
+    // 切换用户中心标签时刷新服务端设置（注册赠送积分、邀请奖励、签到区间等均为实时值）
+    void refreshState();
+    return;
+  }
   if (action === 'atab') { state.adminTab = value; renderNav(); closeSidebar(); return renderView(); }
   if (action === 'dtab') { state.docsTab = value; return renderView(); }
   if (action === 'tutorial') { state.tutorialIndex = Number(value) || 0; return renderView(); }
@@ -1124,7 +1843,9 @@ document.addEventListener('click', async (e) => {
   if (action === 'redeem') {
     const res = await api('/api/user/redeem', { method: 'POST', body: { code: $('#redeemCode')?.value.trim() } });
     if (!res.ok) return toast(res.message, true);
-    toast('兑换成功'); return refreshState();
+    const d = res.data || {};
+    toast(d.packageDays > 0 ? `兑换成功：+${d.credits} 积分（有效期 ${d.packageDays} 天）` : `兑换成功：+${d.credits} 积分`);
+    return refreshState();
   }
   if (action === 'create-webhook') {
     const res = await api('/api/user/webhooks', { method: 'POST', body: { url: $('#whUrl')?.value.trim(), secret: $('#whSecret')?.value.trim() } });
@@ -1211,12 +1932,52 @@ document.addEventListener('click', async (e) => {
     document.querySelectorAll('[data-api-cost]').forEach((el) => { el.value = String(Math.floor(v)); });
     return toast('已批量填充，请点击保存设置使其生效');
   }
+  if (action === 'add-announcement') {
+    const title = $('#annTitle')?.value.trim() || '';
+    const content = $('#annContent')?.value.trim() || '';
+    if (!title && !content) return toast('请填写公告标题或内容', true);
+    const cur = Array.isArray(state.adminState?.settings?.announcements) ? state.adminState.settings.announcements : [];
+    const next = [{ id: Math.random().toString(36).slice(2, 12), title: title || '站点公告', content, createdAt: Date.now() }, ...cur];
+    const res = await api('/admin/api/settings', { method: 'POST', body: { announcements: next } });
+    if (!res.ok) return toast(res.message, true);
+    toast('公告已发布');
+    return refreshState();
+  }
+  if (action === 'delete-announcement') {
+    if (!confirm(translateText('确认删除该公告？', getLang()))) return;
+    const cur = Array.isArray(state.adminState?.settings?.announcements) ? state.adminState.settings.announcements : [];
+    const res = await api('/admin/api/settings', { method: 'POST', body: { announcements: cur.filter((x) => x.id !== value) } });
+    if (!res.ok) return toast(res.message, true);
+    toast('公告已删除');
+    return refreshState();
+  }
+  if (action === 'notif-tab') { state.notifTab = value; return renderNotif(); }
+  if (action === 'notif-close') return toggleNotif(false);
+  if (action === 'rank-range') {
+    state.rankRange = value;
+    state.rankings = null;
+    return renderView();
+  }
+  if (action === 'price-filter') { state.priceFilter = value; return renderView(); }
+  if (action === 'apply-batch-platform-cost') {
+    const raw = $('#batchPlatformCost')?.value.trim();
+    if (raw === '') return toast('请输入不小于 0 的整数', true);
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v < 0) return toast('请输入不小于 0 的整数', true);
+    document.querySelectorAll('[data-platform-cost]').forEach((el) => { el.value = String(Math.floor(v)); });
+    return toast('已批量填充，请点击保存设置使其生效');
+  }
+  if (action === 'clear-batch-platform-cost') {
+    document.querySelectorAll('[data-platform-cost]').forEach((el) => { el.value = ''; });
+    return toast('已清空平台单独定价，保存后生效');
+  }
   if (action === 'save-settings') {
     const patch = {};
     document.querySelectorAll('[data-setting]').forEach((el) => {
       const k = el.dataset.setting;
       if (el.type === 'checkbox') patch[k] = el.checked;
       else if (k === 'ipBlacklist') patch[k] = el.value.split(',').map((s) => s.trim()).filter(Boolean);
+      else if (k === 'announcement') patch[k] = el.value;
       else patch[k] = Number(el.value);
     });
     const apiCosts = {};
@@ -1226,9 +1987,247 @@ document.addEventListener('click', async (e) => {
       if (id && Number.isFinite(n) && n >= 0) apiCosts[id] = Math.floor(n);
     });
     if (Object.keys(apiCosts).length) patch.apiCosts = apiCosts;
+    const platformCosts = {};
+    document.querySelectorAll('[data-platform-cost]').forEach((el) => {
+      const name = el.dataset.platformCost;
+      if (!name) return;
+      const raw = el.value.trim();
+      if (raw === '') platformCosts[name] = null;
+      else {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n >= 0) platformCosts[name] = Math.floor(n);
+      }
+    });
+    if (Object.keys(platformCosts).length) patch.platformCosts = platformCosts;
     const res = await api('/admin/api/settings', { method: 'POST', body: patch });
     if (!res.ok) return toast(res.message, true);
     toast('设置已保存'); return refreshState();
+  }
+  if (action === 'qq-add') {
+    const cur = collectQqDraft();
+    cur.push({ name: '', number: '', link: '' });
+    state.qqDraft = cur;
+    return renderView();
+  }
+  if (action === 'qq-remove') {
+    const cur = collectQqDraft();
+    cur.splice(Number(value) || 0, 1);
+    state.qqDraft = cur;
+    return renderView();
+  }
+  if (action === 'qq-save') {
+    const qqGroups = collectQqDraft().filter((g) => g.number || g.link);
+    const res = await api('/admin/api/settings', { method: 'POST', body: { qqGroups } });
+    if (!res.ok) return toast(res.message, true);
+    state.qqDraft = null;
+    toast('官方 QQ 交流群已保存');
+    return refreshState();
+  }
+  if (action === 'admin-reset-pass') {
+    const name = el.dataset.name || '';
+    const pass = prompt(translateText(`为用户 ${name} 设置新密码（至少 6 位）：`, getLang()));
+    if (!pass) return;
+    if (String(pass).length < 6) return toast('密码至少 6 位', true);
+    const res = await api(`/admin/api/users/${value}`, { method: 'POST', body: { password: pass } });
+    if (!res.ok) return toast(res.message, true);
+    toast('密码已重置'); return refreshState();
+  }
+  if (action === 'create-invite') {
+    const toTime = (v) => {
+      if (!v) return null;
+      const t = Date.parse(v);
+      return Number.isFinite(t) ? t : null;
+    };
+    const body = {
+      credits: Number($('#inviteCredits')?.value) || 100,
+      count: Number($('#inviteCount')?.value) || 1,
+      note: $('#inviteNote')?.value.trim() || '',
+      maxUses: Math.max(0, Math.floor(Number($('#inviteMaxUses')?.value ?? 1))),
+      perUserLimit: Math.max(0, Math.floor(Number($('#invitePerUser')?.value ?? 1))),
+      rewardType: $('#inviteReward')?.value || 'fixed',
+      packageDays: Math.max(0, Math.floor(Number($('#invitePackageDays')?.value) || 0)),
+      tiers: String($('#inviteTiers')?.value || '').split(/[,\s，]+/).map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0).map((n) => ({ credits: Math.floor(n) })),
+      startsAt: toTime($('#inviteStartsAt')?.value),
+      endsAt: toTime($('#inviteEndsAt')?.value),
+      audienceUsers: String($('#inviteUsers')?.value || '').split(/[,\s，]+/).map((x) => x.trim()).filter(Boolean),
+      audienceEmails: String($('#inviteEmails')?.value || '').split(/[,\s，]+/).map((x) => x.trim()).filter(Boolean),
+    };
+    const minV = Number($('#inviteCreditsMin')?.value);
+    const maxV = Number($('#inviteCreditsMax')?.value);
+    if (Number.isFinite(minV) && minV > 0) body.creditsMin = Math.floor(minV);
+    if (Number.isFinite(maxV) && maxV > 0) body.creditsMax = Math.floor(maxV);
+    if (body.rewardType === 'random' && (!body.creditsMin || !body.creditsMax)) {
+      return toast('随机礼包请填写最小与最大积分', true);
+    }
+    if (body.rewardType === 'tiered' && !body.tiers.length) {
+      return toast('阶梯奖励请填写至少一档积分（如 100,200,300）', true);
+    }
+    const res = await api('/admin/api/invites', { method: 'POST', body });
+    if (!res.ok) return toast(res.message, true);
+    state.lastInvites = (res.data.invites || []).map((x) => x.code);
+    toast(`已生成 ${state.lastInvites.length} 个兑换码`);
+    return refreshState();
+  }
+  if (action === 'view-invite') {
+    const res = await api(`/admin/api/redemptions?code=${encodeURIComponent(value)}`).catch(() => null);
+    if (!res?.ok) return toast(res?.message || '加载明细失败', true);
+    state.inviteDetail = res.data;
+    return renderView();
+  }
+  if (action === 'close-invite-detail') {
+    state.inviteDetail = null;
+    return renderView();
+  }
+  if (action === 'toggle-invite') {
+    const res = await api(`/admin/api/invites/${encodeURIComponent(value)}/toggle`, { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message, true);
+    toast('兑换码状态已更新'); return refreshState();
+  }
+  if (action === 'delete-invite') {
+    if (!confirm(translateText('确认删除该兑换码？已兑换记录不受影响。', getLang()))) return;
+    const res = await api(`/admin/api/invites/${encodeURIComponent(value)}`, { method: 'DELETE' });
+    if (!res.ok) return toast(res.message, true);
+    toast('兑换码已删除'); return refreshState();
+  }
+  if (action === 'save-plan') {
+    const id = value;
+    const plan = {
+      id,
+      credits: Math.max(0, Math.floor(Number($(`#planCredits-${id}`)?.value) || 0)),
+      price: Math.max(0, Number($(`#planPrice-${id}`)?.value) || 0),
+      validityDays: Math.max(0, Math.floor(Number($(`#planDays-${id}`)?.value) || 0)),
+      enabled: Boolean($(`#planEnabled-${id}`)?.checked),
+    };
+    const res = await api('/admin/api/plans', { method: 'POST', body: plan });
+    if (!res.ok) return toast(res.message, true);
+    toast('套餐已保存'); return refreshState();
+  }
+  if (action === 'do-checkin') {
+    const cap = state.checkinCaptcha;
+    const raw = $('#checkinAnswer')?.value.trim() || '';
+    if (!cap || raw === '' || Number(raw) !== cap.answer) return toast('算术验证答案不正确，请重新计算', true);
+    const res = await api('/api/user/checkin', { method: 'POST', body: { captcha: { ...cap, answer: Number(raw) } } });
+    if (!res.ok) {
+      state.checkinCaptcha = null;
+      toast(res.message || '签到失败', true);
+      return renderView();
+    }
+    state.checkinCaptcha = null;
+    if (res.data?.checkin) state.userExtras.checkin = res.data.checkin;
+    toast(`签到成功，获得 ${res.data?.amount ?? 0} 积分`);
+    return refreshState();
+  }
+  if (action === 'export') {
+    try {
+      const codeParam = el.dataset.code ? `&code=${encodeURIComponent(el.dataset.code)}` : '';
+      const res = await fetch(`/admin/api/export?type=${encodeURIComponent(value)}${codeParam}`, { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return toast('导出失败', true);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `${value}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast('已开始下载');
+    } catch { toast('导出失败', true); }
+    return;
+  }
+  if (action === 'download-tutorials') {
+    toast('正在准备教程压缩包…');
+    try {
+      const res = await fetch('/api/downloads/tutorials', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        return toast(j.message || '下载失败', true);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'parseflow-tutorials.zip';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast(`已开始下载（本小时剩余 ${res.headers.get('X-RateLimit-Remaining') ?? '?'} 次）`);
+    } catch { toast('下载失败，请稍后重试', true); }
+    return;
+  }
+  if (action === 'sys-refresh') return loadExtras();
+  if (action === 'sys-ping-sources') {
+    toast('正在自动 ping 各下载源…');
+    const res = await api('/admin/api/system/update-sources/ping', { method: 'POST', body: { timeoutMs: 3000 } });
+    if (!res.ok) return toast(res.message || '测速失败', true);
+    state.sourcePing = res.data;
+    state.sysMessage = { kind: res.data.reachable ? 'ok' : 'err', lines: [
+      `推荐下载源：${res.data.recommended}`,
+      ...(res.data.sources || []).map((x) => `${x.label}：${x.ok ? x.latencyMs + ' ms' : '不可用（' + (x.error || '超时') + '）'}`),
+    ] };
+    toast(res.data.reachable ? `测速完成，推荐 ${res.data.recommended}` : '所有下载源暂不可达', !res.data.reachable);
+    return renderView();
+  }
+  if (action === 'sys-save-source') {
+    const source = $('#updateSource')?.value || 'auto';
+    const res = await api('/admin/api/system/update-sources', { method: 'POST', body: { source } });
+    if (!res.ok) return toast(res.message || '保存失败', true);
+    state.updateSource = source;
+    toast('下载源已保存');
+    return renderView();
+  }
+  if (action === 'sys-check-update') {
+    const res = await api('/admin/api/system/check-update', { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message, true);
+    const d = res.data || {};
+    state.sysMessage = d.ok
+      ? { kind: 'ok', lines: [
+          d.message || `下载源：${d.source || 'auto'}`,
+          ...(d.available
+            ? [`发现 ${d.behind} 个新提交（当前 ${d.current}，分支 ${d.branch}）：`, ...(d.commits || [])]
+            : [`当前已是最新版本（${d.current}，分支 ${d.branch}）`]),
+        ] }
+      : { kind: 'err', lines: [d.message || '检查更新失败'] };
+    toast(d.ok ? (d.available ? `发现 ${d.behind} 个新提交` : '当前已是最新版本') : (d.message || '检查更新失败'), !d.ok);
+    return renderView();
+  }
+  if (action === 'sys-update') {
+    if (!confirm(translateText('确认执行安全更新？将先备份数据，再拉取最新代码（不会覆盖本地修改）。', getLang()))) return;
+    toast('正在更新，请稍候…');
+    const res = await api('/admin/api/system/update', { method: 'POST', body: {} });
+    const r = res.data || {};
+    if (res.ok) {
+      state.sysMessage = { kind: 'ok', lines: [...(r.log || []), r.updated ? '代码已更新，请点击「重启服务」使其生效。' : '当前已是最新版本，无需重启。'] };
+      toast(r.updated ? '更新完成，请重启服务' : '当前已是最新版本');
+    } else {
+      state.sysMessage = { kind: 'err', lines: [res.message || '更新失败', ...(r.log || [])] };
+      toast(res.message || '更新失败', true);
+    }
+    await refreshState();
+    state.sysMessage = state.sysMessage;
+    return renderView();
+  }
+  if (action === 'sys-restart') {
+    if (!confirm(translateText('确认重启服务？页面将在约 3 秒后自动刷新。', getLang()))) return;
+    const res = await api('/admin/api/system/restart', { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '重启失败', true);
+    toast('正在重启服务…');
+    setTimeout(() => location.reload(), 3000);
+    return;
+  }
+  if (action === 'sys-backup') {
+    const res = await api('/admin/api/system/backup', { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message, true);
+    toast(`备份完成（${res.data?.files ?? 0} 个文件）`);
+    return refreshState();
+  }
+  if (action === 'sys-test-mail') {
+    const to = prompt(translateText('输入接收测试邮件的邮箱地址：', getLang()));
+    if (!to) return;
+    const res = await api('/admin/api/system/test-mail', { method: 'POST', body: { to: to.trim() } });
+    if (!res.ok) return toast(res.message || '发送失败', true);
+    toast('测试邮件已发送，请查收');
+    return;
+  }
+  if (action === 'sys-clear-cache') {
+    const res = await api('/admin/api/cache', { method: 'DELETE' });
+    if (!res.ok) return toast(res.message, true);
+    toast('缓存已清空'); return refreshState();
   }
   if (action === 'clear-all-logs') {
     if (!confirm('确认清空全站调用日志？')) return;
@@ -1240,9 +2239,17 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('change', (e) => {
   if (e.target.id === 'exampleKey') state.selectedKey = e.target.value.trim();
+  if (e.target.id === 'inviteUsage') {
+    const v = e.target.value;
+    const maxU = $('#inviteMaxUses');
+    const perU = $('#invitePerUser');
+    if (v === 'single') { if (maxU) maxU.value = '1'; if (perU) perU.value = '1'; }
+    else if (v === 'total') { if (maxU && Number(maxU.value) <= 1) maxU.value = '10'; if (perU) perU.value = '0'; }
+    else if (v === 'per_user') { if (maxU) maxU.value = '0'; if (perU && Number(perU.value) === 0) perU.value = '1'; }
+  }
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeAuth();
+  if (e.key === 'Escape') { closeAuth(); toggleNotif(false); }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && state.route === 'home') runParse();
 });
 function closeSidebar() {
@@ -1259,6 +2266,10 @@ $('#sidebarMask')?.addEventListener('click', closeSidebar);
 document.addEventListener('click', (e) => { if (e.target.closest('#sidebarNav a')) closeSidebar(); });
 $('#modalClose').addEventListener('click', closeAuth);
 backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeAuth(); });
+$('#notifBtn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleNotif(); });
+document.addEventListener('click', (e) => {
+  if (notifPanel && !notifPanel.hidden && !e.target.closest('#notifPanel') && !e.target.closest('#notifBtn')) toggleNotif(false);
+});
 $('#themeToggle').addEventListener('click', () => {
   const cur = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   const next = cur === 'dark' ? 'light' : 'dark';
@@ -1284,4 +2295,28 @@ $('#langBtn').addEventListener('click', () => {
 document.documentElement.lang = getLang() === 'zh-TW' ? 'zh-Hant' : getLang() === 'zh-CN' ? 'zh-Hans' : 'en';
 applyI18n(document.body, getLang());
 
-refreshState();
+// 邀请链接：/?invite=PFU-XXXXXX 自动带上注册邀请码，未登录时直接打开注册弹窗
+try {
+  const inv = new URLSearchParams(location.search).get('invite');
+  if (inv) state.pendingInvite = inv.trim();
+} catch { /* ignore */ }
+
+refreshState().then(() => {
+  if (state.pendingInvite && !state.user) openAuth('register');
+});
+
+// 首页与实时价格页：定时刷新公开设置（不打断首页输入）
+setInterval(async () => {
+  if (document.hidden || PAGE !== 'home' || !['home', 'prices'].includes(state.route)) return;
+  const pub = await api('/api/auth/public').catch(() => null);
+  if (!pub?.ok) return;
+  state.publicSettings = pub.data;
+  if (state.route === 'prices') return renderView();
+  const el = $('#priceStrip');
+  if (el) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = priceStripHtml();
+    const next = tmp.firstElementChild;
+    if (next) { el.replaceWith(next); applyI18n(next, getLang()); }
+  }
+}, 15000);

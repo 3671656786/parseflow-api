@@ -1,17 +1,26 @@
 /**
- * ParseFlow 运维控制中心（Windows / Linux 通用，零依赖）
- * 用法：node scripts/control.js <start|stop|restart|status|version|deps|backup|restore|logs|update>
+ * ParseFlow 运维控制中心（Windows / Linux / macOS 通用，零依赖）
+ * 用法：node scripts/control.js <start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|update|sources [auto|github|githubapi|ghproxy]>
+ * - 若应用已由 PM2 托管（pm2 start ecosystem.config.cjs），start/stop/restart/update 自动走 PM2
+ * - 未使用 PM2 时使用 detached 后台进程 + data/parseflow.pid（双系统一致）
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  backupData, restoreBackup, safeUpdate, listBackups, UPDATE_SOURCE, UPDATE_SOURCES,
+  pingUpdateSources, assertAllowedUpdateSource, assertAllowedUpdateRepo, UPDATE_REPO,
+} from '../src/maintenance.mjs';
+import { LOG_DIR } from '../src/config.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA = path.join(ROOT, 'data');
 const PID_FILE = path.join(DATA, 'parseflow.pid');
-const LOG_FILE = path.join(DATA, 'parseflow.log');
-const BACKUP_DIR = path.join(DATA, 'backup');
+const LOG_FILE = path.join(LOG_DIR, 'parseflow.log');
+const ECOSYSTEM = 'ecosystem.config.cjs';
+const PM2_APP = 'parseflow-api';
+const IS_WIN = process.platform === 'win32';
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
 function readPort() {
@@ -31,6 +40,18 @@ const ok = (m) => console.log(`  \x1b[32m[OK]\x1b[0m ${m}`);
 const warn = (m) => console.log(`  \x1b[33m[WARN]\x1b[0m ${m}`);
 const fail = (m) => { console.error(`  \x1b[31m[FAIL]\x1b[0m ${m}`); process.exitCode = 1; };
 const info = (m) => console.log(`  \x1b[36m[INFO]\x1b[0m ${m}`);
+
+function runCapture(cmd, args, { timeout = 8000 } = {}) {
+  const r = spawnSync(cmd, args, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout,
+    windowsHide: true,
+    shell: IS_WIN && (cmd === 'pm2' || cmd === 'npm'),
+    env: process.env,
+  });
+  return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error };
+}
 
 function readPid() {
   try {
@@ -52,6 +73,60 @@ async function health() {
   } catch { return null; }
 }
 
+/* ───────────── PM2 集成（可选，服务器部署推荐） ───────────── */
+
+function pm2Available() {
+  return runCapture('pm2', ['--version'], { timeout: 5000 }).status === 0;
+}
+
+/** 读取 PM2 中本应用状态；未托管返回 null */
+function pm2AppInfo() {
+  if (!pm2Available()) return null;
+  const r = runCapture('pm2', ['jlist'], { timeout: 6000 });
+  if (r.status !== 0) return null;
+  try {
+    const list = JSON.parse(r.stdout || '[]');
+    const app = (Array.isArray(list) ? list : []).find((a) => a && (a.name === PM2_APP || a.pm2_env?.name === PM2_APP));
+    if (!app || !app.pm2_env) return null;
+    const startedAt = Number(app.pm2_env.pm_uptime) || 0;
+    return {
+      status: app.pm2_env.status || 'unknown',
+      pid: app.pid || 0,
+      restarts: Number(app.pm2_env.restart_time) || 0,
+      uptimeMs: startedAt && app.pm2_env.status === 'online' ? Math.max(0, Date.now() - startedAt) : 0,
+      cwd: app.pm2_env.pm_cwd || '',
+      script: app.pm2_env.pm_exec_path || '',
+    };
+  } catch { return null; }
+}
+
+function pm2Summary() {
+  const app = pm2AppInfo();
+  if (!app) return '';
+  const parts = [app.status];
+  if (app.pid) parts.push(`PID ${app.pid}`);
+  parts.push(`重启 ${app.restarts} 次`);
+  return parts.join(' · ');
+}
+
+function pm2StartApp() {
+  if (!pm2Available()) {
+    warn(`未检测到 PM2，请先安装：npm install -g pm2`);
+    return false;
+  }
+  const app = pm2AppInfo();
+  const r = app
+    ? runCapture('pm2', ['restart', PM2_APP, '--update-env'], { timeout: 20000 })
+    : runCapture('pm2', ['start', ECOSYSTEM], { timeout: 30000 });
+  if (r.status !== 0) {
+    const msg = (r.stderr || r.stdout || r.error?.message || '').trim().split('\n').slice(-3).join(' | ');
+    warn(`PM2 启动失败${msg ? '：' + msg : ''}`);
+    return false;
+  }
+  runCapture('pm2', ['save'], { timeout: 8000 });
+  return true;
+}
+
 function checkNode() {
   const major = Number(process.versions.node.split('.')[0]);
   if (major < 20) {
@@ -64,11 +139,11 @@ function checkNode() {
 
 function installDeps() {
   if (!checkNode()) return false;
-  const r = spawnSync('npm', ['install', '--omit=dev'], { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32' });
+  const r = spawnSync('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: ROOT, stdio: 'inherit', shell: IS_WIN });
   if (r.status !== 0) {
     warn('默认源安装失败，尝试 npmmirror 镜像...');
     const r2 = spawnSync('npm', ['install', '--omit=dev', '--registry=https://registry.npmmirror.com'], {
-      cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32',
+      cwd: ROOT, stdio: 'inherit', shell: IS_WIN,
     });
     if (r2.status !== 0) { fail('依赖安装失败，请检查网络'); return false; }
   }
@@ -76,41 +151,71 @@ function installDeps() {
   return true;
 }
 
-async function start() {
+async function waitHealth(times = 30) {
+  for (let i = 0; i < times; i++) {
+    const r = await health();
+    if (r) return r;
+    await new Promise((res) => setTimeout(res, 200));
+  }
+  return null;
+}
+
+async function startPm2() {
+  if (!installDeps()) return;
+  if (!pm2StartApp()) return;
+  const r = await waitHealth(40);
+  if (r) {
+    const app = pm2AppInfo();
+    ok(`ParseFlow v${r.version} 已由 PM2 托管运行${app?.pid ? `（PID ${app.pid}）` : ''}`);
+    console.log(`  控制台：${BASE}`);
+    console.log(`  接口：${BASE}/api/v1/media/parse`);
+    info('执行 pm2 save 已保存进程列表；服务器重启后自动恢复请执行 pm2 startup');
+  } else {
+    fail('PM2 已启动但健康检查未通过，请查看：pm2 logs parseflow-api');
+  }
+}
+
+async function start(usePm2 = false) {
   const h = await health();
   if (h) { ok(`服务已在运行（v${h.version}，端口 ${PORT}）`); return; }
   const stale = readPid();
   if (stale && pidAlive(stale)) { warn(`进程 ${stale} 存在但健康检查未通过，请先 stop`); }
+  // 已被 PM2 托管（含 stopped）或显式要求时，统一走 PM2，避免双开抢端口
+  if (usePm2 || pm2AppInfo()) return startPm2();
   if (!installDeps()) return;
   fs.mkdirSync(DATA, { recursive: true });
+  fs.mkdirSync(LOG_DIR, { recursive: true });
   const out = fs.openSync(LOG_FILE, 'a');
   const child = spawn(process.execPath, ['src/main.mjs'], {
     cwd: ROOT,
     detached: true,
     stdio: ['ignore', out, out],
     env: process.env,
+    windowsHide: true,
   });
   child.unref();
   fs.closeSync(out);
   fs.writeFileSync(PID_FILE, String(child.pid));
-  for (let i = 0; i < 30; i++) {
-    const r = await health();
-    if (r) {
-      ok(`ParseFlow v${r.version} 已启动（PID ${child.pid}）`);
-      console.log(`  控制台：${BASE}`);
-      console.log(`  接口：${BASE}/api/v1/media/parse`);
-      return;
-    }
-    await new Promise((r) => setTimeout(r, 200));
+  const r = await waitHealth(30);
+  if (r) {
+    ok(`ParseFlow v${r.version} 已启动（PID ${child.pid}）`);
+    console.log(`  控制台：${BASE}`);
+    console.log(`  接口：${BASE}/api/v1/media/parse`);
+    return;
   }
   fail(`启动超时，请查看日志：${LOG_FILE}`);
 }
 
 async function stop() {
+  if (pm2AppInfo()) {
+    const r = runCapture('pm2', ['stop', PM2_APP], { timeout: 15000 });
+    if (r.status === 0) { ok('已通过 PM2 停止服务'); return; }
+    warn('PM2 停止失败，尝试按 PID 停止...');
+  }
   const pid = readPid();
-  if (!pid) { warn('未找到 PID 文件'); return; }
+  if (!pid) { warn('未找到 PID 文件（服务可能未运行或由外部进程托管）'); return; }
   if (!pidAlive(pid)) { warn(`进程 ${pid} 已不存在`); fs.rmSync(PID_FILE, { force: true }); return; }
-  const r = process.platform === 'win32'
+  const r = IS_WIN
     ? spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' })
     : spawnSync('kill', [String(pid)], { stdio: 'ignore' });
   if (r.status === 0) ok(`已停止进程 ${pid}`);
@@ -118,69 +223,128 @@ async function stop() {
   fs.rmSync(PID_FILE, { force: true });
 }
 
+async function restart() {
+  if (pm2AppInfo()) {
+    if (!installDeps()) return;
+    const r = runCapture('pm2', ['restart', PM2_APP, '--update-env'], { timeout: 20000 });
+    if (r.status === 0) {
+      runCapture('pm2', ['save'], { timeout: 8000 });
+      const h = await waitHealth(40);
+      if (h) ok(`已通过 PM2 重启服务（v${h.version}）`);
+      else warn('PM2 已重启但健康检查未通过，请查看 pm2 logs parseflow-api');
+      return;
+    }
+    warn('PM2 重启失败，回退为按 PID 重启');
+  }
+  await stop();
+  await new Promise((r) => setTimeout(r, 400));
+  await start(false);
+}
+
 async function status() {
   const h = await health();
   const pid = readPid();
+  const app = pm2AppInfo();
+  const pm2Ok = pm2Available();
   console.log('');
   console.log(`  ParseFlow · 析流 v${pkg.version}`);
   console.log(`  ${h ? '\x1b[32m● 运行中\x1b[0m' : '\x1b[31m● 已停止\x1b[0m'}`);
   console.log(`  监听端口：${PORT}`);
-  console.log(`  PID：${pid && pidAlive(pid) ? pid : '—'}`);
+  if (app) console.log(`  PM2：${PM2_APP} [${app.status}]${app.pid ? ` PID ${app.pid}` : ''} · 重启 ${app.restarts} 次`);
+  else console.log(`  PM2：${pm2Ok ? '未托管（可使用 start-pm2 接入）' : '未安装（可选，npm install -g pm2）'}`);
+  console.log(`  PID：${pid && pidAlive(pid) ? pid : (app?.pid || '—')}`);
   if (h) console.log(`  运行时长：${h.uptime}s`);
   console.log(`  控制台：${BASE}`);
-  console.log(`  日志：${LOG_FILE}`);
+  console.log(`  日志：${app ? 'pm2 logs parseflow-api' : LOG_FILE}`);
   console.log('');
 }
 
 function backup() {
-  const ts = new Date().toISOString().replace(/[:.]/g, '-');
-  const dest = path.join(BACKUP_DIR, ts);
-  fs.mkdirSync(dest, { recursive: true });
-  let count = 0;
-  for (const name of ['db.json', 'secret.json', 'parseflow.pid']) {
-    const src = path.join(DATA, name);
-    if (fs.existsSync(src)) { fs.copyFileSync(src, path.join(dest, name)); count++; }
+  try {
+    const r = backupData();
+    ok(`已备份 ${r.files} 个文件到 ${r.dir}`);
+  } catch (e) {
+    fail(`备份失败：${e.message}`);
   }
-  const env = path.join(ROOT, '.env');
-  if (fs.existsSync(env)) { fs.copyFileSync(env, path.join(dest, '.env')); count++; }
-  ok(`已备份 ${count} 个文件到 ${dest}`);
 }
 
 function restore() {
-  if (!fs.existsSync(BACKUP_DIR)) { fail('没有找到备份目录'); return; }
-  const dirs = fs.readdirSync(BACKUP_DIR).filter((d) => fs.statSync(path.join(BACKUP_DIR, d)).isDirectory()).sort().reverse();
-  const target = process.argv[3] ? path.join(BACKUP_DIR, process.argv[3]) : path.join(BACKUP_DIR, dirs[0] || '');
-  if (!fs.existsSync(target)) { fail('备份目录不存在'); return; }
-  for (const name of ['db.json', 'secret.json', '.env']) {
-    const src = path.join(target, name);
-    if (fs.existsSync(src)) fs.copyFileSync(src, name === '.env' ? path.join(ROOT, name) : path.join(DATA, name));
+  try {
+    const r = restoreBackup(process.argv[3] || '');
+    if (!r.ok) { fail(r.message); return; }
+    ok(`已从 ${r.name} 恢复 ${r.restored} 个文件（data / .env / config.json），建议执行 restart`);
+  } catch (e) {
+    fail(`恢复失败：${e.message}`);
   }
-  ok(`已从 ${target} 恢复数据，建议执行 restart`);
 }
 
 async function update() {
   if (!fs.existsSync(path.join(ROOT, '.git'))) { fail('当前目录不是 git 仓库'); return; }
-  backup();
-  info('拉取最新代码（data/ 与 .env 保留）...');
-  const r = spawnSync('git', ['pull', '--ff-only'], { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32' });
-  if (r.status !== 0) { fail('git pull 失败'); return; }
-  ok('代码已更新');
-  installDeps();
-  await stop();
-  await start();
+  const source = UPDATE_SOURCE.get();
+  assertAllowedUpdateSource(source);
+  assertAllowedUpdateRepo(UPDATE_REPO);
+  info(`安全更新（下载源：${source}，白名单仓库：${UPDATE_REPO}）：先备份数据，再检查本地改动...`);
+  const r = await safeUpdate({ install: true, source });
+  for (const line of r.log || []) info(line);
+  if (!r.ok) {
+    fail(r.message);
+    if (r.backup) info(`更新前备份位置：${r.backup}`);
+    return;
+  }
+  ok(r.updated ? `代码已更新（${r.from} → ${r.to}）` : '当前已是最新版本');
+  if (!r.updated) { ok('无需重启服务'); return; }
+  await restart();
 }
 
 function logs() {
+  const app = pm2AppInfo();
+  if (app) {
+    const r = spawnSync('pm2', ['logs', PM2_APP, '--lines', '80', '--nostream'], {
+      cwd: ROOT, stdio: 'inherit', shell: IS_WIN, windowsHide: true,
+    });
+    if (r.status === 0) return;
+  }
   if (!fs.existsSync(LOG_FILE)) { warn('暂无日志文件'); return; }
   const text = fs.readFileSync(LOG_FILE, 'utf8').split('\n').slice(-120).join('\n');
   console.log(text);
 }
 
+async function sources() {
+  const arg = (process.argv[3] || '').trim();
+  if (arg) {
+    try {
+      assertAllowedUpdateSource(arg);
+      UPDATE_SOURCE.set(arg);
+      ok(`已保存下载源：${arg}（仅允许白名单：${UPDATE_SOURCES.map((s) => s.id).join(' / ')}）`);
+    } catch (e) {
+      fail(e.message);
+      return;
+    }
+  }
+  const selected = UPDATE_SOURCE.get();
+  info(`当前下载源：${selected}（白名单：${UPDATE_SOURCES.map((s) => s.id).join(' / ')}；仓库白名单：${UPDATE_REPO}）`);
+  info('正在自动 ping 各下载源延迟...');
+  const r = await pingUpdateSources();
+  for (const s of r.sources) {
+    const line = `${s.ok ? `${s.latencyMs}ms` : `不可用（${s.error || '超时'}）`} · ${s.label} · ${s.url}`;
+    if (s.ok) ok(line); else warn(line);
+  }
+  if (r.reachable) ok(`推荐下载源：${r.recommended}（自动模式将优先使用）`);
+  else fail('所有下载源暂不可达，请检查网络或代理');
+}
+
 const cmd = (process.argv[2] || 'status').toLowerCase();
 switch (cmd) {
-  case 'start': await start(); break;
+  case 'start': await start(false); break;
+  case 'start-pm2': await startPm2(); break;
+  case 'pm2': await startPm2(); break;
+  case 'pm2-status': {
+    const app = pm2AppInfo();
+    if (app) console.log(`${app.status}${app.pid ? ` · PID ${app.pid}` : ''} · 重启 ${app.restarts} 次`);
+    break;
+  }
   case 'stop': await stop(); break;
-  case 'restart': await stop(); await start(); break;
+  case 'restart': await restart(); break;
   case 'status': await status(); break;
   case 'version': console.log(pkg.version); break;
   case 'deps': installDeps(); break;
@@ -188,5 +352,6 @@ switch (cmd) {
   case 'restore': restore(); break;
   case 'logs': logs(); break;
   case 'update': await update(); break;
-  default: fail(`未知命令：${cmd}（start|stop|restart|status|version|deps|backup|restore|logs|update）`);
+  case 'sources': await sources(); break;
+  default: fail(`未知命令：${cmd}（start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|update|sources [auto|github|githubapi|ghproxy]）`);
 }

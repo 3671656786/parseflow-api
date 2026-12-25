@@ -33,7 +33,7 @@ cmd="\${1:-menu}"
 shift || true
 case "\$cmd" in
     menu)        exec bash "\$DIR/onekey.sh" ;;
-    start|stop|restart|status|version|deps|backup|restore|logs|update)
+    start|start-pm2|pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|update)
                  exec node "\$DIR/scripts/control.js" "\$cmd" "\$@" ;;
     help|-h|--help)
         cat <<'USAGE'
@@ -41,6 +41,7 @@ ParseFlow · 析流 CLI
 
   apikzt                  打开一键运维菜单
   apikzt start            启动服务（自动检查依赖）
+  apikzt start-pm2        用 PM2 启动 / 接入守护（需已安装 pm2）
   apikzt stop             停止服务
   apikzt restart          重启服务
   apikzt status           查看状态与健康检查

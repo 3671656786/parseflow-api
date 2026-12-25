@@ -1,7 +1,7 @@
 /** 开放接口分发：/api/v1/* —— 总开关 → 鉴权 → 三级限流 → 积分 → 注册表路由 → 统一信封 → 日志 */
 import { config } from '../config.mjs';
 import { extractBearer } from '../auth.mjs';
-import { findKeyBySecret, getUserById, touchKey, appendLog, chargeCredits, getSettings, apiCost } from '../store.mjs';
+import { findKeyBySecretAsync, getUserById, touchKey, appendLog, chargeCredits, getSettings, effectiveCost, minApiCost, usableCredits } from '../store.mjs';
 import { recordLedgerEntry } from '../billing.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
 import { corsHeaders, sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp } from '../http.mjs';
@@ -62,7 +62,7 @@ export async function handleOpenApi(req, res, url) {
   if (!presented) {
     return finish(401, errEnvelope({ code: 40101, message: '缺少 API Key：请在 Authorization: Bearer <KEY> 或 X-API-Key 请求头中提供', rid }));
   }
-  const key = findKeyBySecret(presented);
+  const key = await findKeyBySecretAsync(presented);
   if (!key) {
     return finish(401, errEnvelope({ code: 40101, message: 'API Key 无效', rid }));
   }
@@ -120,10 +120,11 @@ export async function handleOpenApi(req, res, url) {
     return finish(405, errEnvelope({ code: 40501, message: `方法不允许：${api.path} 仅支持 ${api.methods.join(' / ')}`, rid }), rateHeaders);
   }
 
-  // 4) 积分预检（管理员账号不计积分；按接口单独积分，未配置回退全局）
-  const cost = user.role === 'admin' ? 0 : apiCost(settings, api.id);
-  if (cost > 0 && settings.strictCredits && user.credits < cost) {
-    return finish(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: user.credits, cost } }), rateHeaders);
+  // 4) 积分预检（管理员账号不计积分；解析接口先按最低可能价格预检，成功后按平台定价扣费）
+  const minCost = user.role === 'admin' ? 0 : minApiCost(settings, api.id);
+  const availableCredits = usableCredits(user);
+  if (minCost > 0 && settings.strictCredits && availableCredits < minCost) {
+    return finish(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: availableCredits, cost: minCost }, meta: { creditsCost: 0, creditsRemaining: availableCredits } }), rateHeaders);
   }
 
   // 5) 参数收集
@@ -142,24 +143,47 @@ export async function handleOpenApi(req, res, url) {
     return finish(e.status || 400, errEnvelope({ code: 40003, message: e.message || '参数解析失败', rid }), rateHeaders);
   }
 
-  // 6) 执行 & 成功后扣积分
+  // 6) 执行 & 成功后扣积分（解析接口按平台定价，其余按接口定价）
   try {
     const result = await api.handler({ params, req, key, user, method });
     const status = result.status || 200;
     const elapsedMs = Date.now() - started;
     const success = status >= 200 && status < 300;
+    const cost = user.role === 'admin' ? 0 : effectiveCost(settings, api.id, result.data || null);
+    let charged = 0;
     if (success && cost > 0) {
       const charge = chargeCredits(user.id, cost);
       if (!charge.ok) {
-        return finish(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid }), rateHeaders);
+        return finish(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: user.credits, cost }, meta: { creditsCost: 0, creditsRemaining: usableCredits(getUserById(user.id) || user) } }), rateHeaders);
       }
       recordLedgerEntry(user.id, -cost, `API 调用：${api.id}`, key.name);
+      charged = cost;
       finish._creditsCost = cost;
     }
     finish._platform = result.data?.platform || '';
-    const body = success
-      ? okEnvelope({ data: result.data, api: api.id, version: api.version, elapsedMs, rateLimit: keyLimit, rid, message: result.message })
-      : errEnvelope({ code: result.code || 42200, message: result.message || '处理失败', rid, data: result.data ?? null, meta: { api: api.id, elapsedMs, rateLimit: keyLimit } });
+    const remainingCredits = usableCredits(getUserById(user.id) || user);
+    let body;
+    if (success) {
+      body = okEnvelope({
+        data: result.data,
+        api: api.id,
+        version: api.version,
+        elapsedMs,
+        rateLimit: keyLimit,
+        rid,
+        message: result.message,
+        creditsCost: charged,
+        creditsRemaining: remainingCredits,
+      });
+    } else {
+      body = errEnvelope({
+        code: result.code || 42200,
+        message: result.message || '处理失败',
+        rid,
+        data: result.data ?? null,
+        meta: { api: api.id, elapsedMs, rateLimit: keyLimit, creditsCost: 0, creditsRemaining: remainingCredits },
+      });
+    }
     touchKey(key.id);
     return finish(status, body, rateHeaders);
   } catch (e) {

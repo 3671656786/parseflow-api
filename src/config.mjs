@@ -25,6 +25,10 @@ try {
 export const DATA_DIR = process.env.API_PLATFORM_DATA_DIR
   ? path.resolve(process.env.API_PLATFORM_DATA_DIR)
   : path.join(ROOT, 'data');
+// 日志统一放在项目专属 logs/ 目录（可用 API_PLATFORM_LOG_DIR / PM2_LOG_DIR 覆盖）
+export const LOG_DIR = (process.env.API_PLATFORM_LOG_DIR || process.env.PM2_LOG_DIR)
+  ? path.resolve(process.env.API_PLATFORM_LOG_DIR || process.env.PM2_LOG_DIR)
+  : path.join(ROOT, 'logs');
 export const VERSION = '1.0.0';
 
 const FILE_CONFIG = (() => {
@@ -61,4 +65,8 @@ export const config = {
 
 export function ensureDataDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+export function ensureLogDir() {
+  fs.mkdirSync(LOG_DIR, { recursive: true });
 }

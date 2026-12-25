@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHmac, randomBytes } from 'node:crypto';
 import { DATA_DIR } from './config.mjs';
-import { getServerSecret } from './store.mjs';
+import { writeJsonAtomic } from './fs-util.mjs';
+import { getServerSecret, getSettings, usableCredits, chargeCredits } from './store.mjs';
+import { recordLedgerEntry } from './billing.mjs';
 
 const FILE = path.join(DATA_DIR, 'webhooks.json');
 
@@ -15,10 +17,7 @@ export function listWebhooks(userId = null) {
 }
 
 function saveAll(hooks) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = `${FILE}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ hooks }, null, 2) + '\n');
-  fs.renameSync(tmp, FILE);
+  writeJsonAtomic(FILE, { hooks });
 }
 
 export function addWebhook({ userId, url, events = ['parse.success', 'parse.failed'], secret = '' }) {
@@ -72,20 +71,39 @@ async function postOnce(hook, rawBody) {
   } finally { clearTimeout(timer); }
 }
 
-/** 异步触发，不阻塞 API 响应；失败重试一次 */
+/** 异步触发，不阻塞 API 响应；失败重试一次；每条成功推送按管理员配置扣积分 */
 export function dispatchWebhooks({ userId, event, payload }) {
   const hooks = listWebhooks(userId).filter((h) => h.enabled && h.events.includes(event));
   if (!hooks.length) return;
+  const cost = Math.max(0, Math.floor(Number(getSettings().webhookCostPerDelivery ?? 1) || 0));
   const delivery = randomBytes(6).toString('hex');
   const rawBody = JSON.stringify({ event, delivery, at: Date.now(), data: payload });
   for (const hook of hooks) {
     const item = { ...hook, _event: event, _delivery: delivery };
     void (async () => {
-      let ok = await postOnce(item, rawBody).catch(() => false);
-      if (!ok) ok = await postOnce(item, rawBody).catch(() => false);
+      let ok = false;
+      let insufficient = false;
+      if (cost > 0 && usableCredits(hook.userId, true) < cost) {
+        insufficient = true;
+      } else {
+        ok = await postOnce(item, rawBody).catch(() => false);
+        if (!ok) {
+          if (cost > 0 && usableCredits(hook.userId, true) < cost) insufficient = true;
+          else ok = await postOnce(item, rawBody).catch(() => false);
+        }
+        if (ok && cost > 0) {
+          const charged = chargeCredits(hook.userId, cost);
+          if (charged.ok) recordLedgerEntry(hook.userId, -cost, `Webhook 推送：${event}`, item.url);
+          else console.error('[Webhook 扣费失败]', hook.id, charged.reason);
+        }
+      }
       const all = listWebhooks();
       const target = all.find((h) => h.id === hook.id);
-      if (target) { target.lastStatus = ok ? 'ok' : 'fail'; target.lastAt = Date.now(); saveAll(all); }
+      if (target) {
+        target.lastStatus = insufficient ? 'insufficient_credits' : (ok ? 'ok' : 'fail');
+        target.lastAt = Date.now();
+        saveAll(all);
+      }
     })();
   }
 }

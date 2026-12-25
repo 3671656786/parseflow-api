@@ -2,12 +2,14 @@
 import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp } from '../http.mjs';
 import { signSessionToken, currentSessionUser } from '../auth.mjs';
 import {
-  getUserByName, createUser, verifySecret, updateUser, takeSignupSlot, getSettings, publicUserView,
-  saveEmailCode, verifyEmailCode, consumeEmailCode, emailCodeCooldown,
+  getUserByName, getUserById, createUser, verifySecret, updateUser, takeSignupSlot, getSettings, publicUserView,
+  ensureInviteCode, findUserByInviteCode,
 } from '../store.mjs';
+import { checkEmailSendRules, saveEmailCode, verifyEmailCode, consumeEmailCode, recordEmailSend } from '../otp-store.mjs';
 import { smtpConfig, sendMail, makeVerifyCode } from '../mailer.mjs';
 import { audit, recordFailedLogin, clearFailedLogin, generateTotpSecret, totpUri, verifyTotp } from '../audit.mjs';
 import { ledger } from '../billing.mjs';
+import { publicApiList } from '../registry/index.mjs';
 
 function setSessionCookie(res, token) {
   res.setHeader('Set-Cookie', `ap_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
@@ -33,7 +35,21 @@ export async function handleAuthApi(req, res, url) {
         defaultCredits: s.defaultCredits,
         defaultQps: s.defaultQps,
         creditCostPerCall: s.creditCostPerCall,
+        apiCosts: s.apiCosts || {},
+        platformCosts: s.platformCosts || {},
+        webhookCostPerDelivery: s.webhookCostPerDelivery,
+        qqGroups: Array.isArray(s.qqGroups) ? s.qqGroups : [],
+        checkinEnabled: Boolean(s.checkinEnabled),
+        checkinMin: s.checkinMin,
+        checkinMax: s.checkinMax,
+        inviteRewardInviter: s.inviteRewardInviter,
+        inviteRewardInvitee: s.inviteRewardInvitee,
+        announcement: s.announcement || '',
+        announcements: Array.isArray(s.announcements) && s.announcements.length
+          ? s.announcements
+          : (s.announcement ? [{ id: 'legacy', title: '站点公告', content: s.announcement, createdAt: 0 }] : []),
         smtpConfigured: smtpConfig().enabled,
+        apis: publicApiList(),
       },
       api: 'auth.public', version: '1.0', elapsedMs: 0, rid,
     }));
@@ -41,6 +57,7 @@ export async function handleAuthApi(req, res, url) {
 
   if (path === '/api/auth/me' && method === 'GET') {
     const user = currentSessionUser(req);
+    if (user) ensureInviteCode(user);
     return send(200, okEnvelope({ data: { user: user ? publicUserView(user) : null }, api: 'auth.me', version: '1.0', elapsedMs: 0, rid }));
   }
 
@@ -52,14 +69,17 @@ export async function handleAuthApi(req, res, url) {
     const email = String(body.email || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return send(400, errEnvelope({ code: 40001, message: '邮箱格式不正确', rid }));
     if (getUserByName(email)) return send(409, errEnvelope({ code: 40901, message: '该邮箱已注册', rid }));
-    const cd = emailCodeCooldown(email);
-    if (cd > 0) return send(429, errEnvelope({ code: 42901, message: `验证码发送过于频繁，请 ${Math.ceil(cd / 1000)} 秒后再试`, rid }));
+    // 发送节流：同邮箱冷却 60s / 同邮箱每小时上限 / 同 IP 每小时上限（Redis 或本地数据库表）
+    const rule = await checkEmailSendRules(email, clientIp(req));
+    if (!rule.allowed) return send(429, errEnvelope({ code: rule.code, message: rule.message, rid }));
+    const ttlMinutes = Math.max(1, Math.floor(Number(s.emailCodeTtlMinutes) || 10));
     const code = makeVerifyCode();
-    saveEmailCode(email, code);
+    await saveEmailCode(email, code, ttlMinutes * 60_000, 'register');
     try {
-      await sendMail(email, 'ParseFlow 注册验证码', `您的 ParseFlow 注册验证码为：${code}\n\n10 分钟内有效，请勿泄露给他人。`);
+      await sendMail(email, 'ParseFlow 注册验证码', `您的 ParseFlow 注册验证码为：${code}\n\n${ttlMinutes} 分钟内有效，请勿泄露给他人；连续输错 ${Math.max(1, Number(s.emailCodeMaxAttempts) || 3)} 次将自动失效。`);
+      await recordEmailSend(email, clientIp(req));
       audit({ action: 'email.code.send', target: email, ip: clientIp(req) });
-      return send(200, okEnvelope({ data: { email, expiresIn: 600 }, api: 'auth.email.code', version: '1.0', elapsedMs: 0, rid }));
+      return send(200, okEnvelope({ data: { email, expiresIn: ttlMinutes * 60 }, api: 'auth.email.code', version: '1.0', elapsedMs: 0, rid }));
     } catch (e) {
       return send(502, errEnvelope({ code: 50201, message: `邮件发送失败：${e.message}`, rid }));
     }
@@ -72,16 +92,48 @@ export async function handleAuthApi(req, res, url) {
     const code = String(body.code || '').trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return send(400, errEnvelope({ code: 40001, message: '请填写有效邮箱', rid }));
     if (!code) return send(400, errEnvelope({ code: 40001, message: '请填写邮箱验证码', rid }));
-    if (!verifyEmailCode(email, code)) return send(400, errEnvelope({ code: 40004, message: '邮箱验证码错误或已过期', rid }));
+    if (!(await verifyEmailCode(email, code, 'register'))) return send(400, errEnvelope({ code: 40004, message: '邮箱验证码错误或已过期（连续输错将失效，请重新获取）', rid }));
     if (!takeSignupSlot(clientIp(req))) return send(429, errEnvelope({ code: 42901, message: '今日注册次数已达上限', rid }));
+
+    // 邀请码：可选；填写后邀请人获得奖励，新用户额外获得奖励（均可由管理员配置）
+    const inviteInput = String(body.inviteCode || body.invite || '').trim();
+    let inviter = null;
+    if (inviteInput) {
+      inviter = findUserByInviteCode(inviteInput);
+      if (!inviter) return send(400, errEnvelope({ code: 40006, message: '邀请码无效，请核对后重试', rid }));
+    }
+
     try {
-      const user = createUser({ username: body.username, password: body.password, email, emailVerified: true });
-      consumeEmailCode(email);
-      ledger(user.id, user.credits, '注册赠送');
+      const user = createUser({
+        username: body.username, password: body.password, email, emailVerified: true,
+        invitedBy: inviter ? inviter.id : '',
+      });
+      await consumeEmailCode(email, 'register');
+      // 新用户初始积分重置为 0 后按「注册赠送」入账，避免与 createUser 默认值重复叠加
+      const baseCredits = Math.max(0, Math.floor(Number(s.defaultCredits) || 0));
+      updateUser(user.id, { credits: 0 });
+      ledger(user.id, baseCredits, '注册赠送');
+      let inviteExtra = 0;
+      if (inviter) {
+        const rewardInviter = Math.max(0, Math.floor(Number(s.inviteRewardInviter) || 0));
+        const rewardInvitee = Math.max(0, Math.floor(Number(s.inviteRewardInvitee) || 0));
+        inviteExtra = rewardInvitee;
+        if (rewardInvitee > 0) ledger(user.id, rewardInvitee, '邀请注册奖励', inviter.username);
+        if (rewardInviter > 0) ledger(inviter.id, rewardInviter, `邀请好友注册：${user.username}`, user.username);
+        updateUser(inviter.id, { invitedCount: (Number(inviter.invitedCount) || 0) + 1 });
+      }
       const token = signSessionToken(user.id);
       setSessionCookie(res, token);
-      audit({ action: 'auth.register', target: user.username, ip: clientIp(req) });
-      return send(200, okEnvelope({ data: { token, user: publicUserView(user) }, api: 'auth.register', version: '1.0', elapsedMs: 0, rid }));
+      audit({ action: 'auth.register', target: user.username, ip: clientIp(req), ref: inviter ? inviter.username : '' });
+      const fresh = getUserById(user.id);
+      return send(200, okEnvelope({
+        data: {
+          token,
+          user: publicUserView(fresh),
+          rewards: { base: baseCredits, inviteExtra, total: fresh.credits, invitedBy: inviter ? inviter.username : '' },
+        },
+        api: 'auth.register', version: '1.0', elapsedMs: 0, rid,
+      }));
     } catch (e) {
       return send(e.status || 400, errEnvelope({ code: 40001, message: e.message, rid }));
     }
@@ -100,6 +152,7 @@ export async function handleAuthApi(req, res, url) {
       return send(401, errEnvelope({ code: 40103, message: '需要有效的 2FA 动态验证码', rid, data: { totpRequired: true } }));
     }
     clearFailedLogin(ip);
+    ensureInviteCode(user);
     updateUser(user.id, { lastLoginAt: Date.now() });
     const token = signSessionToken(user.id);
     setSessionCookie(res, token);

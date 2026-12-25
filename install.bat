@@ -34,7 +34,7 @@ if errorlevel 1 (
 for /f "tokens=*" %%V in ('node -v') do set "NODEVER=%%V"
 echo  [INFO] Node version: %NODEVER%
 
-REM ---------- 3. Clone or update ----------
+REM ---------- 3. Clone or update (never overwrite local changes) ----------
 cd /d "%TARGET%"
 if exist ".git" (
     echo  [INFO] Existing repo found. Updating code ^(data / .env preserved^)...
@@ -43,7 +43,20 @@ if exist ".git" (
         echo  [FAIL] git fetch failed. Check network or proxy.
         goto :END
     )
-    git reset --hard origin/main
+    git status --porcelain -uno > "%TEMP%\pf_dirty.txt" 2>nul
+    for %%A in ("%TEMP%\pf_dirty.txt") do set "DIRTY=%%~zA"
+    if not "%DIRTY%"=="0" (
+        echo  [WARN] Local changes detected. Skip overwriting tracked files to protect your edits.
+        echo  [WARN] Commit or stash them first, then update again. Continuing with current code.
+    ) else (
+        git merge --ff-only origin/main
+        if errorlevel 1 (
+            echo  [WARN] Cannot fast-forward. Keeping current code unchanged.
+        ) else (
+            echo  [INFO] Code updated.
+        )
+    )
+    if exist "%TEMP%\pf_dirty.txt" del /q "%TEMP%\pf_dirty.txt" >nul 2>&1
 ) else (
     if exist "src\main.mjs" (
         echo  [INFO] Source directory detected, skip clone.

@@ -3,8 +3,12 @@
  * 单文件原子替换，零外部依赖；所有敏感值仅存 scrypt 哈希。
  */
 import fs from 'node:fs';
+import { renameWithRetry } from './fs-util.mjs';
 import path from 'node:path';
-import { randomBytes, scryptSync, timingSafeEqual, createCipheriv, createDecipheriv, createHash } from 'node:crypto';
+import { randomBytes, randomInt, scrypt, scryptSync, timingSafeEqual, createCipheriv, createDecipheriv, createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+
+const scryptAsync = promisify(scrypt);
 import { DATA_DIR, ensureDataDir } from './config.mjs';
 
 const FILES = {
@@ -24,13 +28,52 @@ export const DEFAULT_SETTINGS = {
   globalQps: 600,
   creditCostPerCall: 1,
   apiCosts: { 'media.parse': 1, 'media.batch': 2, 'media.inspect': 1 },
+  // 按平台单独定价（键为平台名称，如 '抖音'、'快手'）；未配置的平台回退接口基础积分
+  platformCosts: {},
+  // Webhook 推送：每条成功推送消耗的积分（管理员可修改，0 = 免费）
+  webhookCostPerDelivery: 1,
   strictCredits: true,
   ipBlacklist: [],
   autoBanThreshold: 10,
+  // 邮箱验证码安全策略（发送节流 + 校验防爆破）
+  emailCooldownSeconds: 60,
+  emailHourlyLimit: 5,
+  ipEmailHourlyLimit: 20,
+  emailCodeTtlMinutes: 10,
+  emailCodeMaxAttempts: 3,
+  // 邀请奖励：老用户（邀请人）与新用户（被邀请人额外奖励，叠加注册赠送 defaultCredits）
+  inviteRewardInviter: 500,
+  inviteRewardInvitee: 1000,
+  // 每日签到：随机积分区间（含边界）
+  checkinEnabled: true,
+  checkinMin: 100,
+  checkinMax: 300,
+  // 官方 QQ 交流群（支持多个）：{ name, number, link }
+  qqGroups: [],
+  // 站点公告（旧字段，保留兼容）
+  announcement: '',
+  // 网站公告列表（最新在前；通知 / 时间线展示）
+  announcements: [
+    {
+      id: 'welcome',
+      title: '欢迎使用 ParseFlow · 析流',
+      content: '多平台媒体解析 API 已上线：内置 8 平台 + 本地扩展 45 平台，全程在本机服务器完成解析。\n登录后可在用户中心创建 API Key、每日签到领取随机积分、邀请好友双方得奖励；主界面可查看实时价格。',
+      createdAt: Date.parse('2026-12-25T00:00:00+08:00'),
+    },
+  ],
 };
 
+const NUMERIC_SETTINGS = new Set([
+  'dailyRegisterLimit', 'defaultCredits', 'defaultQps', 'globalQps', 'creditCostPerCall', 'webhookCostPerDelivery',
+  'autoBanThreshold', 'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax',
+  'emailCooldownSeconds', 'emailHourlyLimit', 'ipEmailHourlyLimit', 'emailCodeTtlMinutes', 'emailCodeMaxAttempts',
+]);
+const BOOLEAN_SETTINGS = new Set([
+  'apiEnabled', 'homepageEnabled', 'demoEnabled', 'registrationEnabled', 'strictCredits', 'checkinEnabled',
+]);
+
 function emptyDb() {
-  return { users: [], keys: [], logs: [], settings: { ...DEFAULT_SETTINGS }, signups: {}, emailCodes: {}, createdAt: Date.now() };
+  return { users: [], keys: [], logs: [], settings: { ...DEFAULT_SETTINGS }, signups: {}, emailCodes: {}, emailSends: { email: {}, ip: {} }, checkins: {}, createdAt: Date.now() };
 }
 
 function readJson(file, fallback) {
@@ -38,21 +81,6 @@ function readJson(file, fallback) {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
     return fallback;
-  }
-}
-
-function renameWithRetry(from, to, attempts = 12) {
-  for (let i = 0; i < attempts; i++) {
-    try {
-      fs.renameSync(from, to);
-      return;
-    } catch (e) {
-      if (e.code !== 'EPERM' && e.code !== 'EACCES' && e.code !== 'EBUSY') throw e;
-      // Windows 上杀软/其它进程可能短暂持有目标文件句柄，退避重试
-      const spinUntil = Date.now() + 25 + i * 10;
-      while (Date.now() < spinUntil) { /* 同步等待 */ }
-      if (i === attempts - 1) throw e;
-    }
   }
 }
 
@@ -77,8 +105,36 @@ function writeJson(file, data) {
 
 let cache = null;
 
+/** 分配唯一 8 位数字 UID（10000000–99999999），used 为已占用集合 */
+function newUid(used) {
+  for (let i = 0; i < 20000; i++) {
+    const uid = String(randomInt(10000000, 100000000));
+    if (!used.has(uid)) return uid;
+  }
+  throw new Error('无法分配唯一 8 位 UID');
+}
+
+/** 兼容历史数据：为每个用户补齐 / 修复重复的 8 位 UID */
+function ensureUserUids(d) {
+  if (!Array.isArray(d.users)) d.users = [];
+  const used = new Set();
+  let changed = false;
+  for (const u of d.users) {
+    const uid = String(u.uid || '');
+    if (/^\d{8}$/.test(uid) && !used.has(uid)) { used.add(uid); continue; }
+    const next = newUid(used);
+    u.uid = next;
+    used.add(next);
+    changed = true;
+  }
+  return changed;
+}
+
 export function db() {
-  if (!cache) cache = readJson(FILES.db, emptyDb());
+  if (!cache) {
+    cache = readJson(FILES.db, emptyDb());
+    if (ensureUserUids(cache)) writeJson(FILES.db, cache);
+  }
   return cache;
 }
 
@@ -88,13 +144,32 @@ export function saveDb() {
   writeJson(FILES.db, d);
 }
 
-export function hashSecret(secret, salt = randomBytes(16).toString('hex')) {
+export function hashSecret(secret, salt = randomBytes(16).toString('hex'), algo = 'scrypt') {
+  if (algo === 'sha256') {
+    return { salt, hash: createHash('sha256').update(`${salt}:${secret}`).digest('hex'), algo };
+  }
   return { salt, hash: scryptSync(String(secret), salt, 32).toString('hex') };
 }
 
-export function verifySecret(secret, salt, hash) {
+function verifySha256(secret, salt, hash) {
+  const a = Buffer.from(createHash('sha256').update(`${salt}:${secret}`).digest('hex'), 'hex');
+  const b = Buffer.from(String(hash || ''), 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function verifySecret(secret, salt, hash, algo = 'scrypt') {
   if (!salt || !hash) return false;
+  if (algo === 'sha256') return verifySha256(secret, salt, hash);
   const a = Buffer.from(scryptSync(String(secret), salt, 32).toString('hex'), 'hex');
+  const b = Buffer.from(String(hash), 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** 异步校验（兼容旧 scrypt 密钥；新 API Key 用 sha256，不阻塞事件循环） */
+export async function verifySecretAsync(secret, salt, hash, algo = 'scrypt') {
+  if (!salt || !hash) return false;
+  if (algo === 'sha256') return verifySha256(secret, salt, hash);
+  const a = await scryptAsync(String(secret), salt, 32);
   const b = Buffer.from(String(hash), 'hex');
   return a.length === b.length && timingSafeEqual(a, b);
 }
@@ -175,7 +250,42 @@ export function getUserByName(username) {
   return db().users.find((u) => u.username.toLowerCase() === name) || null;
 }
 
-export function createUser({ username, password, role = 'user', email = '', emailVerified = false }) {
+/* ───────────── 用户邀请码 ───────────── */
+
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** 生成全局唯一、便于手抄的用户邀请码（如 PFU-7K3M9Q） */
+export function generateInviteCode() {
+  const users = db().users || [];
+  for (let attempt = 0; attempt < 50; attempt++) {
+    let body = '';
+    const bytes = randomBytes(6);
+    for (let i = 0; i < 6; i++) body += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+    const code = 'PFU-' + body;
+    if (!users.some((u) => String(u.inviteCode || '').toUpperCase() === code)) return code;
+  }
+  return 'PFU-' + randomBytes(4).toString('hex').toUpperCase();
+}
+
+/** 为历史用户补齐邀请码（惰性、幂等） */
+export function ensureInviteCode(user) {
+  if (!user) return '';
+  if (user.inviteCode) return user.inviteCode;
+  user.inviteCode = generateInviteCode();
+  saveDb();
+  return user.inviteCode;
+}
+
+export function findUserByInviteCode(code) {
+  const target = String(code || '').trim().toUpperCase();
+  if (!target) return null;
+  const hit = (db().users || []).find((u) => String(u.inviteCode || '').toUpperCase() === target);
+  if (hit) return hit;
+  // 兼容历史用户：懒生成后再匹配（用户名/ID 不作为邀请码）
+  return null;
+}
+
+export function createUser({ username, password, role = 'user', email = '', emailVerified = false, invitedBy = '' }) {
   const d = db();
   const clean = String(username || '').trim();
   if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(clean)) {
@@ -188,8 +298,10 @@ export function createUser({ username, password, role = 'user', email = '', emai
     throw Object.assign(new Error('用户名已存在'), { status: 409 });
   }
   const { salt, hash } = hashSecret(password);
+  const usedUids = new Set(d.users.map((u) => String(u.uid || '')));
   const user = {
     id: randomBytes(8).toString('hex'),
+    uid: newUid(usedUids),
     username: clean,
     passwordSalt: salt,
     passwordHash: hash,
@@ -202,6 +314,9 @@ export function createUser({ username, password, role = 'user', email = '', emai
     qps: Number(d.settings.defaultQps) || 30,
     enabled: true,
     defaultKeyRateLimit: 0,
+    inviteCode: generateInviteCode(),
+    invitedBy: String(invitedBy || ''),
+    invitedCount: 0,
     createdAt: Date.now(),
     lastLoginAt: null,
   };
@@ -230,15 +345,21 @@ export function updateUser(id, patch) {
 export function publicUserView(u) {
   return {
     id: u.id,
+    uid: u.uid || '',
     username: u.username,
     role: u.role,
     email: u.email || '',
     emailVerified: Boolean(u.emailVerified),
     totpEnabled: Boolean(u.totpEnabled),
+    twoFactorEnabled: Boolean(u.totpEnabled),
     credits: u.credits,
+    creditsExpireAt: u.creditsExpireAt || null,
     qps: u.qps,
     enabled: u.enabled,
     defaultKeyRateLimit: u.defaultKeyRateLimit || 0,
+    inviteCode: u.inviteCode || '',
+    invitedBy: u.invitedBy || '',
+    invitedCount: u.invitedCount || 0,
     createdAt: u.createdAt,
     lastLoginAt: u.lastLoginAt,
   };
@@ -266,14 +387,31 @@ export function takeSignupSlot(ip) {
 
 /* ───────────── 积分 ───────────── */
 
+/** 可用积分：套餐积分过期后视为 0（creditsExpireAt 为空表示永久有效） */
+export function usableCredits(userOrId, persist = false) {
+  const d = db();
+  const user = typeof userOrId === 'string' ? d.users.find((u) => u.id === userOrId) : userOrId;
+  if (!user) return 0;
+  if (user.creditsExpireAt && Number(user.creditsExpireAt) <= Date.now()) {
+    if (persist) {
+      user.credits = 0;
+      user.creditsExpireAt = 0;
+      saveDb();
+    }
+    return 0;
+  }
+  return Math.max(0, Number(user.credits) || 0);
+}
+
 export function chargeCredits(userId, cost) {
   const d = db();
   const user = d.users.find((u) => u.id === userId);
   if (!user) return { ok: false, reason: '用户不存在' };
-  if (cost <= 0) return { ok: true, balance: user.credits };
-  if (user.credits < cost) return { ok: false, reason: '积分不足', balance: user.credits };
-  user.credits -= cost;
-  saveDb();
+  const available = usableCredits(user, true);
+  if (cost <= 0) return { ok: true, balance: available };
+  if (available < cost) return { ok: false, reason: '积分不足', balance: available };
+  user.credits = available - cost;
+  scheduleDbSave();
   return { ok: true, balance: user.credits };
 }
 
@@ -290,7 +428,8 @@ export function listKeys(userId = null) {
 export function createKey({ userId, name, note = '', rateLimit = 0, platforms = [], ipWhitelist = [], expiresAt = null, dailyLimit = 0 }) {
   const secret = KEY_PREFIX + randomBytes(24).toString('hex');
   const index = secret.slice(0, KEY_INDEX_LEN);
-  const { salt, hash } = hashSecret(secret);
+  // 密钥本身是 192 位高熵随机值，加盐 SHA-256 足够安全且支持高并发鉴权；用户密码仍使用 scrypt
+  const { salt, hash, algo } = hashSecret(secret, undefined, 'sha256');
   const enc = encryptSecret(secret);
   const d = db();
   const record = {
@@ -301,6 +440,7 @@ export function createKey({ userId, name, note = '', rateLimit = 0, platforms = 
     index,
     salt,
     hash,
+    algo,
     enc,
     enabled: true,
     rateLimit: Number(rateLimit) > 0 ? Math.floor(Number(rateLimit)) : 0,
@@ -321,8 +461,19 @@ export function findKeyBySecret(secret) {
   const s = String(secret || '');
   if (!s.startsWith(KEY_PREFIX) || s.length < KEY_INDEX_LEN + 8) return null;
   const index = s.slice(0, KEY_INDEX_LEN);
-  const hit = (db().keys || []).find((k) => k.index === index && verifySecret(s, k.salt, k.hash));
+  const hit = (db().keys || []).find((k) => k.index === index && verifySecret(s, k.salt, k.hash, k.algo));
   return hit || null;
+}
+
+/** 异步版 Key 鉴权：开放接口高并发路径使用，不阻塞事件循环 */
+export async function findKeyBySecretAsync(secret) {
+  const s = String(secret || '');
+  if (!s.startsWith(KEY_PREFIX) || s.length < KEY_INDEX_LEN + 8) return null;
+  const index = s.slice(0, KEY_INDEX_LEN);
+  for (const k of (db().keys || [])) {
+    if (k.index === index && await verifySecretAsync(s, k.salt, k.hash, k.algo)) return k;
+  }
+  return null;
 }
 
 export function getKeyById(id) {
@@ -356,7 +507,7 @@ export function touchKey(id) {
   if (!hit) return;
   hit.calls = (hit.calls || 0) + 1;
   hit.lastUsedAt = Date.now();
-  saveDb();
+  scheduleDbSave();
 }
 
 export function deleteKey(id) {
@@ -387,34 +538,150 @@ export function publicKeyView(k) {
   };
 }
 
-/* ───────────── 邮箱验证码 ───────────── */
+/* ───────────── 邮箱验证码（发送节流 + 用途绑定 + 错误次数限制） ───────────── */
 
-export function saveEmailCode(email, code, ttlMs = 10 * 60_000) {
+function pruneHours(list, now = Date.now()) {
+  const cutoff = now - 3600_000;
+  return (Array.isArray(list) ? list : []).filter((t) => Number(t) > cutoff);
+}
+
+function emailCodeKey(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+/**
+ * 发送前节流检查（参考安全策略）：
+ * - 同一邮箱冷却期内拒绝（默认 60 秒）
+ * - 同一邮箱每小时上限（默认 5 次）
+ * - 同一 IP 每小时上限（默认 20 次）
+ */
+export function checkEmailSendRules(email, ip = '') {
+  const s = getSettings();
   const d = db();
-  if (!d.emailCodes) d.emailCodes = {};
-  const { salt, hash } = hashSecret(code);
-  d.emailCodes[String(email).toLowerCase()] = { salt, hash, expireAt: Date.now() + ttlMs, sentAt: Date.now() };
+  const key = emailCodeKey(email);
+  const now = Date.now();
+  const cooldownMs = Math.max(0, Number(s.emailCooldownSeconds) || 0) * 1000;
+  const rec = d.emailCodes?.[key];
+  if (rec && cooldownMs > 0) {
+    const wait = cooldownMs - (now - (rec.sentAt || 0));
+    if (wait > 0) {
+      return { allowed: false, code: 42901, message: `验证码发送过于频繁，请 ${Math.ceil(wait / 1000)} 秒后再试` };
+    }
+  }
+  const sends = d.emailSends || {};
+  const perEmail = pruneHours((sends.email || {})[key], now);
+  const emailLimit = Math.max(1, Number(s.emailHourlyLimit) || 5);
+  if (perEmail.length >= emailLimit) {
+    return { allowed: false, code: 42902, message: `该邮箱每小时最多发送 ${emailLimit} 次验证码，请稍后再试` };
+  }
+  const ipKey = String(ip || '').trim();
+  if (ipKey) {
+    const perIp = pruneHours((sends.ip || {})[ipKey], now);
+    const ipLimit = Math.max(1, Number(s.ipEmailHourlyLimit) || 20);
+    if (perIp.length >= ipLimit) {
+      return { allowed: false, code: 42903, message: `当前网络每小时最多发送 ${ipLimit} 次验证码，请稍后再试` };
+    }
+  }
+  return { allowed: true };
+}
+
+/** 发送成功后记录邮箱 / IP 的发送时间戳（用于每小时限额） */
+export function recordEmailSend(email, ip = '') {
+  const d = db();
+  const now = Date.now();
+  if (!d.emailSends || typeof d.emailSends !== 'object') d.emailSends = { email: {}, ip: {} };
+  if (!d.emailSends.email) d.emailSends.email = {};
+  if (!d.emailSends.ip) d.emailSends.ip = {};
+  const key = emailCodeKey(email);
+  d.emailSends.email[key] = [...pruneHours(d.emailSends.email[key], now), now];
+  const ipKey = String(ip || '').trim();
+  if (ipKey) d.emailSends.ip[ipKey] = [...pruneHours(d.emailSends.ip[ipKey], now), now];
   saveDb();
 }
 
-export function verifyEmailCode(email, code) {
+/** 保存验证码：与邮箱 + 用途（scene）绑定，记录尝试次数，默认 10 分钟有效 */
+export function saveEmailCode(email, code, ttlMs = 10 * 60_000, scene = 'register') {
   const d = db();
-  const rec = d.emailCodes?.[String(email || '').toLowerCase()];
-  if (!rec || rec.expireAt <= Date.now()) return false;
-  return verifySecret(code, rec.salt, rec.hash);
+  if (!d.emailCodes) d.emailCodes = {};
+  const key = emailCodeKey(email);
+  const { salt, hash } = hashSecret(code);
+  d.emailCodes[key] = {
+    salt, hash, scene: String(scene || 'register'),
+    attempts: 0, expireAt: Date.now() + ttlMs, sentAt: Date.now(),
+  };
+  saveDb();
 }
 
+/**
+ * 校验验证码：匹配邮箱 + 用途 + 未过期 + 未超错误次数。
+ * 连续输错达到上限（默认 3 次）立即作废，必须重新获取。
+ */
+export function verifyEmailCode(email, code, scene = 'register') {
+  const d = db();
+  const key = emailCodeKey(email);
+  const rec = d.emailCodes?.[key];
+  if (!rec || rec.expireAt <= Date.now()) return false;
+  if (rec.scene && rec.scene !== String(scene || 'register')) return false;
+  const maxAttempts = Math.max(1, Number(d.settings?.emailCodeMaxAttempts) || 3);
+  if ((rec.attempts || 0) >= maxAttempts) {
+    delete d.emailCodes[key];
+    saveDb();
+    return false;
+  }
+  if (verifySecret(String(code || '').trim(), rec.salt, rec.hash)) return true;
+  rec.attempts = (rec.attempts || 0) + 1;
+  if (rec.attempts >= maxAttempts) {
+    // 达到错误上限：直接作废该验证码（同时清除冷却，允许用户立即重新获取）
+    delete d.emailCodes[key];
+  }
+  saveDb();
+  return false;
+}
+
+/** 验证成功即销毁，确保一码一用 */
 export function consumeEmailCode(email) {
   const d = db();
-  if (d.emailCodes) delete d.emailCodes[String(email || '').toLowerCase()];
+  if (d.emailCodes) delete d.emailCodes[emailCodeKey(email)];
   saveDb();
 }
 
 export function emailCodeCooldown(email) {
   const d = db();
-  const rec = d.emailCodes?.[String(email || '').toLowerCase()];
+  const rec = d.emailCodes?.[emailCodeKey(email)];
   if (!rec) return 0;
-  return Math.max(0, 60_000 - (Date.now() - rec.sentAt));
+  const cooldownMs = Math.max(0, Number(d.settings?.emailCooldownSeconds ?? DEFAULT_SETTINGS.emailCooldownSeconds) || 0) * 1000;
+  return Math.max(0, cooldownMs - (Date.now() - rec.sentAt));
+}
+
+/**
+ * 定期清理过期验证码与发送计数（未启用 Redis 时的数据库表方案）：
+ * 查询时已按 expire_at 过滤，这里再物理删除过期行，避免数据无限增长。
+ */
+export function cleanupExpiredEmailCodes(now = Date.now()) {
+  const d = db();
+  let removed = 0;
+  let changed = false;
+  if (d.emailCodes && typeof d.emailCodes === 'object') {
+    for (const [email, rec] of Object.entries(d.emailCodes)) {
+      if (!rec || rec.expireAt <= now) {
+        delete d.emailCodes[email];
+        removed += 1;
+        changed = true;
+      }
+    }
+  }
+  if (d.emailSends && typeof d.emailSends === 'object') {
+    for (const group of ['email', 'ip']) {
+      const map = d.emailSends[group] || {};
+      for (const key of Object.keys(map)) {
+        const kept = pruneHours(map[key], now);
+        if (kept.length === 0) { delete map[key]; changed = true; }
+        else if (kept.length !== (map[key] || []).length) { map[key] = kept; changed = true; }
+      }
+    }
+  }
+  if (changed) saveDb();
+  return removed;
 }
 
 /* ───────────── 调用日志 ───────────── */
@@ -425,18 +692,45 @@ export function listLogs({ userId = null, limit = 100 } = {}) {
   return logs.slice(0, Math.min(500, Math.max(1, Number(limit) || 100)));
 }
 
+let dbSaveTimer = null;
+
+/** 高并发热路径合并落盘：内存状态立即生效，磁盘写入在 15ms 内合并为一次 */
+export function scheduleDbSave() {
+  if (dbSaveTimer) return;
+  dbSaveTimer = setTimeout(() => {
+    dbSaveTimer = null;
+    try { saveDb(); } catch (e) { console.error('[数据落盘失败]', e); }
+  }, 15);
+}
+
+/** 立即将待落盘状态写入磁盘（退出前 / 清空日志时调用） */
+export function flushDbSave() {
+  if (dbSaveTimer) {
+    clearTimeout(dbSaveTimer);
+    dbSaveTimer = null;
+  }
+  saveDb();
+}
+
 export function appendLog(entry) {
   const d = db();
   if (!d.logs) d.logs = [];
   d.logs.unshift(entry);
   if (d.logs.length > MAX_LOGS) d.logs.length = MAX_LOGS;
-  saveDb();
+  scheduleDbSave();
 }
+
+process.on('exit', () => {
+  if (dbSaveTimer) {
+    dbSaveTimer = null;
+    try { saveDb(); } catch { /* 退出阶段忽略 */ }
+  }
+});
 
 export function clearLogs(userId = null) {
   const d = db();
   d.logs = userId ? (d.logs || []).filter((l) => l.userId !== userId) : [];
-  saveDb();
+  flushDbSave();
 }
 
 /* ───────────── 站点设置 ───────────── */
@@ -453,14 +747,76 @@ export function updateSettings(patch) {
     if (k === 'apiCosts') {
       const clean = {};
       for (const [id, cost] of Object.entries(v && typeof v === 'object' ? v : {})) {
+        if (cost === null || cost === '') continue;
         const n = Number(cost);
         if (id && Number.isFinite(n) && n >= 0) clean[String(id).slice(0, 80)] = Math.floor(n);
       }
       next.apiCosts = { ...(next.apiCosts || {}), ...clean };
       continue;
     }
+    if (k === 'platformCosts') {
+      const cur = { ...(next.platformCosts || {}) };
+      for (const [name, cost] of Object.entries(v && typeof v === 'object' ? v : {})) {
+        const key = String(name || '').trim().slice(0, 80);
+        if (!key) continue;
+        // 传 null / 空串表示清除该平台的单独定价，回退接口基础积分
+        if (cost === null || cost === '') { delete cur[key]; continue; }
+        const n = Number(cost);
+        if (Number.isFinite(n) && n >= 0) cur[key] = Math.floor(n);
+      }
+      next.platformCosts = cur;
+      continue;
+    }
+    if (k === 'ipBlacklist') {
+      next.ipBlacklist = Array.isArray(v)
+        ? v.map((s) => String(s).trim()).filter(Boolean)
+        : String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+      continue;
+    }
+    if (k === 'announcement') {
+      next.announcement = String(v ?? '').slice(0, 2000);
+      continue;
+    }
+    if (k === 'announcements') {
+      const list = Array.isArray(v) ? v : [];
+      next.announcements = list
+        .filter((x) => x && typeof x === 'object')
+        .map((x) => ({
+          id: String(x.id || randomBytes(5).toString('hex')).slice(0, 40),
+          title: String(x.title || '').trim().slice(0, 120),
+          content: String(x.content || '').trim().slice(0, 4000),
+          createdAt: Number(x.createdAt) || Date.now(),
+        }))
+        .filter((x) => x.title || x.content)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, 50);
+      continue;
+    }
+    if (k === 'qqGroups') {
+      const list = Array.isArray(v) ? v : [];
+      next.qqGroups = list
+        .filter((x) => x && typeof x === 'object')
+        .map((x) => ({
+          name: String(x.name || '').trim().slice(0, 60),
+          number: String(x.number || '').trim().replace(/[^\d]/g, '').slice(0, 20),
+          link: String(x.link || '').trim().slice(0, 500),
+        }))
+        .filter((x) => x.number || x.link)
+        .slice(0, 10);
+      continue;
+    }
+    if (NUMERIC_SETTINGS.has(k)) {
+      const n = Number(v);
+      next[k] = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+      continue;
+    }
+    if (BOOLEAN_SETTINGS.has(k)) {
+      next[k] = Boolean(v);
+      continue;
+    }
     next[k] = v;
   }
+  if (next.checkinMax < next.checkinMin) next.checkinMax = next.checkinMin;
   d.settings = next;
   saveDb();
   return next;
@@ -473,4 +829,39 @@ export function apiCost(settings, apiId) {
     return Math.max(0, Math.floor(Number(map[apiId])));
   }
   return Math.max(0, Math.floor(Number(settings?.creditCostPerCall) || 0));
+}
+
+function platformCostOf(settings, platformName) {
+  const map = settings?.platformCosts || {};
+  const key = String(platformName || '').trim();
+  if (!key) return null;
+  if (map[key] !== undefined && Number.isFinite(Number(map[key]))) {
+    return Math.max(0, Math.floor(Number(map[key])));
+  }
+  return null;
+}
+
+/**
+ * 计算实际应扣积分：解析接口优先使用「平台单独定价」，否则回退接口定价。
+ * data 为接口返回数据（含 platformName / platform）。
+ */
+export function effectiveCost(settings, apiId, data = null) {
+  if (apiId === 'media.parse' && data) {
+    const byName = platformCostOf(settings, data.platformName);
+    if (byName !== null) return byName;
+    const byKey = platformCostOf(settings, data.platform);
+    if (byKey !== null) return byKey;
+  }
+  return apiCost(settings, apiId);
+}
+
+/** 调用前预检使用的最低可能价格：平台单独定价可能低于接口基础价时取最小值 */
+export function minApiCost(settings, apiId) {
+  const base = apiCost(settings, apiId);
+  if (apiId !== 'media.parse') return base;
+  const vals = Object.values(settings?.platformCosts || {})
+    .map((v) => Number(v))
+    .filter((n) => Number.isFinite(n) && n >= 0)
+    .map((n) => Math.floor(n));
+  return vals.length ? Math.min(base, ...vals) : base;
 }

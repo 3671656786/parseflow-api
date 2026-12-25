@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  UPDATE_SOURCES, GH_PROXY, ALLOWED_UPDATE_REPOS, ALLOWED_UPDATE_HOSTS,
+  assertAllowedUpdateSource, assertAllowedUpdateRepo, assertAllowedUpdateUrl,
+  proxyUrl, assetDownloadUrl, sourceEndpoints,
+  pingUpdateSources, fetchLatestRelease, gitFetchSpec, resolveSource,
+} from '../src/update-sources.mjs';
+
+const REPO = '3671656786/parseflow-api';
+
+test('下载源清单包含 GitHub 直链 / GitHub API / gh-proxy.com', () => {
+  const ids = UPDATE_SOURCES.map((s) => s.id);
+  assert.deepEqual(ids, ['auto', 'github', 'githubapi', 'ghproxy']);
+  assert.equal(GH_PROXY, 'https://gh-proxy.com/');
+  assert.equal(proxyUrl('https://github.com/a/b'), 'https://gh-proxy.com/https://github.com/a/b');
+  assert.equal(sourceEndpoints('ghproxy', REPO).gitRemote, 'https://gh-proxy.com/https://github.com/3671656786/parseflow-api.git');
+  assert.equal(assetDownloadUrl('ghproxy', { browser_download_url: 'https://github.com/a/b/releases/download/v1/x.zip' }, REPO, 'v1'),
+    'https://gh-proxy.com/https://github.com/a/b/releases/download/v1/x.zip');
+  assert.equal(assetDownloadUrl('githubapi', { id: 42, browser_download_url: 'https://github.com/a/b/releases/download/v1/x.zip' }, REPO),
+    'https://api.github.com/repos/3671656786/parseflow-api/releases/assets/42');
+  assert.deepEqual(gitFetchSpec('ghproxy', 'main', REPO).args, ['fetch', 'https://gh-proxy.com/https://github.com/3671656786/parseflow-api.git', 'main']);
+  assert.equal(gitFetchSpec('auto', 'main', REPO).ref, 'origin/main');
+});
+
+test('自动 ping 延迟并按最快可用源排序', async () => {
+  const delays = { 'https://github.com/3671656786/parseflow-api': 400, 'https://api.github.com/repos/3671656786/parseflow-api': 120, 'https://gh-proxy.com/https://github.com/3671656786/parseflow-api': 40 };
+  const mockFetch = async (url) => {
+    await new Promise((r) => setTimeout(r, delays[url] ?? 10));
+    return { status: 200, ok: true, body: { cancel() {} } };
+  };
+  const res = await pingUpdateSources({ fetchImpl: mockFetch });
+  assert.equal(res.reachable, true);
+  assert.equal(res.recommended, 'ghproxy');
+  assert.equal(res.sources[0].id, 'ghproxy');
+  assert.equal(await resolveSource('auto', { pingResult: res, fetchImpl: mockFetch }), 'ghproxy');
+  assert.equal(await resolveSource('github', { fetchImpl: mockFetch }), 'github');
+});
+
+test('无 Release 发布包的仓库返回 hasRelease:false 并回退 Git 源码更新', async () => {
+  const mockFetch = async (url) => {
+    if (url.includes('/releases/latest')) return { status: 404, ok: false, json: async () => ({}) };
+    return { status: 200, ok: true, body: { cancel() {} } };
+  };
+  const r = await fetchLatestRelease({ source: 'auto', fetchImpl: mockFetch, pingResult: { reachable: true, recommended: 'github', sources: [] } });
+  assert.equal(r.hasRelease, false);
+  assert.match(r.reason, /没有发布包|暂无 Release/);
+  assert.equal(r.source, 'github');
+
+  const okFetch = async (url) => {
+    if (url.includes('/releases/latest')) return {
+      status: 200, ok: true,
+      json: async () => ({ tag_name: 'v1.2.3', name: 'v1.2.3', assets: [{ name: 'app.zip', size: 10, browser_download_url: 'https://github.com/a/b/releases/download/v1.2.3/app.zip' }] }),
+    };
+    return { status: 200, ok: true, body: { cancel() {} } };
+  };
+  const has = await fetchLatestRelease({ source: 'ghproxy', fetchImpl: okFetch });
+  assert.equal(has.hasRelease, true);
+  assert.equal(has.tag, 'v1.2.3');
+  assert.equal(has.assets[0].url, 'https://gh-proxy.com/https://github.com/a/b/releases/download/v1.2.3/app.zip');
+});
+
+test('在线更新白名单：仅允许官方仓库 / 白名单下载源 / 白名单主机', () => {
+  assert.ok(ALLOWED_UPDATE_REPOS.has(REPO));
+  assert.deepEqual([...ALLOWED_UPDATE_HOSTS].sort(), ['api.github.com', 'gh-proxy.com', 'github.com']);
+  for (const id of ['auto', 'github', 'githubapi', 'ghproxy']) assert.equal(assertAllowedUpdateSource(id), id);
+  assert.throws(() => assertAllowedUpdateSource('evil'), /下载源不在白名单/);
+  assert.throws(() => assertAllowedUpdateRepo('attacker/evil'), /更新仓库不在白名单/);
+  assert.throws(() => assertAllowedUpdateUrl('https://evil.example.com/x.zip'), /更新主机不在白名单/);
+  assert.throws(() => proxyUrl('https://evil.example.com/x.zip'), /更新主机不在白名单/);
+  assert.throws(() => assetDownloadUrl('ghproxy', { browser_download_url: 'https://evil.example.com/x.zip' }, REPO), /更新主机不在白名单/);
+  assert.throws(() => gitFetchSpec('auto', 'main', 'attacker/evil'), /更新仓库不在白名单/);
+});
