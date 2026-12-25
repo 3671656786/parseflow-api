@@ -214,18 +214,60 @@ export async function checkUpdate({ source = UPDATE_SOURCE.get() } = {}) {
  * 4) 仅允许快进合并（--ff-only），失败则保持原样
  * 5) 仅当依赖声明变化时执行 npm install --omit=dev
  */
-export async function safeUpdate({ install = true, timeoutMs = 120000, source = UPDATE_SOURCE.get() } = {}) {
+const RESET_SCRIPT_ALLOW = ['install.sh', 'onekey.sh', 'scripts/register-cli.sh'];
+
+/** 归一化行尾/权限差异；仅运维脚本有本地改动且显式允许时先备份再还原 */
+function prepareCleanWorktree({ resetScripts = false, log } = {}) {
+  run('git', ['config', 'core.filemode', 'false'], { timeout: 8000 });
+  let info = gitInfo();
+  if (!info.dirty) return { ok: true, info };
+  const real = run('git', ['diff', '--name-only', '--ignore-space-at-eol', '--ignore-cr-at-eol'], { timeout: 8000 });
+  const staged = run('git', ['diff', '--cached', '--name-only', '--ignore-space-at-eol', '--ignore-cr-at-eol'], { timeout: 8000 });
+  const realFiles = new Set([...(real.ok ? real.stdout.split('\n') : []), ...(staged.ok ? staged.stdout.split('\n') : [])]
+    .map((s) => s.trim()).filter(Boolean));
+  if (realFiles.size === 0) {
+    const r = run('git', ['checkout', '--', ...info.dirtyFiles], { timeout: 8000 });
+    if (r.ok) {
+      log?.push('已自动归一化仅行尾/可执行位差异的本地文件');
+      return { ok: true, info: gitInfo() };
+    }
+  }
+  if (resetScripts && info.dirtyFiles.every((f) => RESET_SCRIPT_ALLOW.includes(f))) {
+    const dir = path.join(BACKUP_DIR, 'scripts-' + new Date().toISOString().replace(/[:.]/g, '-'));
+    fs.mkdirSync(dir, { recursive: true });
+    for (const f of info.dirtyFiles) {
+      const dest = path.join(dir, f);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, f), dest);
+    }
+    const r = run('git', ['checkout', '--', ...info.dirtyFiles], { timeout: 8000 });
+    if (r.ok) {
+      log?.push(`已备份并还原本地脚本改动到 ${dir}`);
+      return { ok: true, info: gitInfo() };
+    }
+  }
+  return { ok: false, info, dirtyFiles: info.dirtyFiles };
+}
+
+export async function safeUpdate({
+  install = true,
+  timeoutMs = 120000,
+  source = UPDATE_SOURCE.get(),
+  resetScripts = process.env.API_PLATFORM_UPDATE_RESET_SCRIPTS === '1',
+} = {}) {
   assertAllowedUpdateRepo(UPDATE_REPO);
   assertAllowedUpdateSource(source);
   const log = [];
   const push = (line) => { log.push(line); return line; };
-  const info = gitInfo();
+  let info = gitInfo();
   if (!info.repo || !info.available) return { ok: false, message: '当前目录不是 git 仓库或状态异常', log };
-  if (info.dirty) {
+  const prepared = prepareCleanWorktree({ resetScripts, log });
+  info = prepared.info;
+  if (!prepared.ok) {
     return {
       ok: false,
-      message: `检测到本地已修改的文件（${info.dirtyFiles.slice(0, 6).join('、')}${info.dirtyFiles.length > 6 ? ' 等' : ''}），为防止覆盖已中止更新；请先提交或还原这些改动后重试`,
-      dirtyFiles: info.dirtyFiles,
+      message: `检测到本地已修改的文件（${prepared.dirtyFiles.slice(0, 6).join('、')}${prepared.dirtyFiles.length > 6 ? ' 等' : ''}），为防止覆盖已中止更新；若为服务器运维脚本差异，可先备份后执行 apikzt update --reset-scripts`,
+      dirtyFiles: prepared.dirtyFiles,
       log,
     };
   }
@@ -258,6 +300,11 @@ export async function safeUpdate({ install = true, timeoutMs = 120000, source = 
     for (const sh of ['install.sh', 'onekey.sh', 'scripts/install-ubuntu22.sh']) {
       try { if (fs.existsSync(path.join(ROOT, sh))) fs.chmodSync(path.join(ROOT, sh), 0o755); } catch { /* ignore */ }
     }
+  }
+  if (!IS_WIN && typeof process.getuid === 'function' && process.getuid() === 0
+      && fs.existsSync(path.join(ROOT, 'scripts', 'register-cli.sh'))) {
+    const reg = run('bash', ['scripts/register-cli.sh', ROOT], { timeout: 10000 });
+    push(reg.ok ? '已刷新系统命令 apikzt' : 'apikzt 刷新失败（可手动执行 sudo bash scripts/register-cli.sh）');
   }
   const missing = dataBefore.filter((rel) => !fs.existsSync(path.join(ROOT, rel)));
   if (missing.length) {

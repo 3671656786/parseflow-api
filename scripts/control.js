@@ -1,6 +1,6 @@
 /**
  * ParseFlow 运维控制中心（Windows / Linux / macOS 通用，零依赖）
- * 用法：node scripts/control.js <start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|env|update|sources [auto|github|githubapi|ghproxy]>
+ * 用法：node scripts/control.js <start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|env|update [--reset-scripts]|sources [auto|github|githubapi|ghproxy]>
  * - 若应用已由 PM2 托管（pm2 start ecosystem.config.cjs），start/stop/restart/update 自动走 PM2
  * - 未使用 PM2 时使用 detached 后台进程 + data/parseflow.pid（双系统一致）
  */
@@ -314,7 +314,8 @@ async function update() {
   assertAllowedUpdateSource(source);
   assertAllowedUpdateRepo(UPDATE_REPO);
   info(`安全更新（下载源：${source}，白名单仓库：${UPDATE_REPO}）：先备份数据，再检查本地改动...`);
-  const r = await safeUpdate({ install: true, source });
+  const resetScripts = process.argv.includes('--reset-scripts') || process.env.API_PLATFORM_UPDATE_RESET_SCRIPTS === '1';
+  const r = await safeUpdate({ install: true, source, resetScripts });
   for (const line of r.log || []) info(line);
   if (!r.ok) {
     fail(r.message);

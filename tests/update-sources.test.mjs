@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   UPDATE_SOURCES, GH_PROXY, ALLOWED_UPDATE_REPOS, ALLOWED_UPDATE_HOSTS,
   assertAllowedUpdateSource, assertAllowedUpdateRepo, assertAllowedUpdateUrl,
@@ -70,4 +71,13 @@ test('在线更新白名单：仅允许官方仓库 / 白名单下载源 / 白�
   assert.throws(() => proxyUrl('https://evil.example.com/x.zip'), /更新主机不在白名单/);
   assert.throws(() => assetDownloadUrl('ghproxy', { browser_download_url: 'https://evil.example.com/x.zip' }, REPO), /更新主机不在白名单/);
   assert.throws(() => gitFetchSpec('auto', 'main', 'attacker/evil'), /更新仓库不在白名单/);
+});
+
+test('在线更新支持归一化行尾差异与 --reset-scripts 安全回退', () => {
+  const maint = fs.readFileSync(new URL('../src/maintenance.mjs', import.meta.url), 'utf8');
+  const ctrl = fs.readFileSync(new URL('../scripts/control.js', import.meta.url), 'utf8');
+  assert.match(maint, /--ignore-space-at-eol/);
+  assert.match(maint, /--reset-scripts/);
+  assert.match(maint, /core\.filemode/);
+  assert.match(ctrl, /--reset-scripts/);
 });

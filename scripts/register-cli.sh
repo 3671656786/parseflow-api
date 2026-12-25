@@ -50,7 +50,7 @@ ParseFlow · 析流 CLI
   apikzt backup           备份数据（含密钥）
   apikzt restore [目录名]  从最近备份恢复
   apikzt logs             查看运行日志
-  apikzt update           在线更新（保留数据并重启）
+  apikzt update           在线更新（保留数据并重启；脚本差异可加 --reset-scripts）
 
 项目目录: \$DIR
 USAGE

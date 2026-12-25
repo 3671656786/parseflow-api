@@ -59,9 +59,21 @@ if [ -d "$TARGET/.git" ]; then
     warn "GitHub 直连失败，尝试 gh-proxy.com 代理加速..."
     git fetch "$PROXY_REPO" "$BRANCH" || fail "git fetch 失败，请检查网络或切换下载源（UPDATE_SOURCE）"
   }
+  if [ "${API_PLATFORM_UPDATE_RESET_SCRIPTS:-0}" = "1" ]; then
+    BACKUP_SCRIPTS="$TARGET/data/backup/scripts-$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+    mkdir -p "$BACKUP_SCRIPTS"
+    for f in install.sh onekey.sh scripts/register-cli.sh; do
+      if [ -f "$TARGET/$f" ] && ! git -C "$TARGET" diff --quiet -- "$f"; then
+        mkdir -p "$BACKUP_SCRIPTS/$(dirname "$f")"
+        cp -a "$TARGET/$f" "$BACKUP_SCRIPTS/$f"
+        git -C "$TARGET" checkout -- "$f"
+        info "已备份并还原本地脚本：$f"
+      fi
+    done
+  fi
   if [ -n "$(git status --porcelain -uno 2>/dev/null)" ]; then
     warn "检测到本地已修改的跟踪文件，已跳过代码覆盖（防止丢失你的修改）。"
-    warn "如需更新，请先 git stash 或提交后再执行；当前继续使用现有代码。"
+    warn "如需更新，请先 git stash 或提交后再执行，或设置 API_PLATFORM_UPDATE_RESET_SCRIPTS=1 仅备份并还原运维脚本；当前继续使用现有代码。"
   elif git merge --ff-only FETCH_HEAD; then
     info "代码已更新"
   else
