@@ -58,7 +58,16 @@ function fmtTime(ts) {
   return new Date(ts).toLocaleString('zh-CN', { hour12: false });
 }
 function fmtNum(n) {
-  return typeof n === 'number' ? n.toLocaleString('zh-CN') : '—';
+  return typeof n === 'number' ? n.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : '—';
+}
+function roundCredits(n) {
+  const v = Number(n);
+  const r = Number.isFinite(v) ? Math.round((v + Number.EPSILON) * 100) / 100 : 0;
+  return r === 0 ? 0 : r;
+}
+function batchSelectedKeys(kind) {
+  return [...document.querySelectorAll(`.batch-check[data-batch-kind="${kind}"]:checked`)]
+    .map((el) => el.dataset.batchKey);
 }
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -502,9 +511,9 @@ function parsePriceInfo() {
   const map = ps.platformCosts || {};
   const overrides = Object.entries(map)
     .filter(([, v]) => Number.isFinite(Number(v)))
-    .map(([k, v]) => [k, Math.max(0, Math.floor(Number(v)))])
+    .map(([k, v]) => [k, roundCredits(Math.max(0, Number(v)))])
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
-  return { base: Math.max(0, Math.floor(base)), overrides };
+  return { base: roundCredits(Math.max(0, base)), overrides };
 }
 
 function priceStripHtml() {
@@ -526,17 +535,17 @@ function renderPrices() {
   const apis = state.adminState?.apis || state.userState?.apis || state.publicSettings?.apis || [];
   const platforms = apis[0]?.platforms || [];
   const map = ps.platformCosts || {};
-  const fallback = Math.max(0, Math.floor(Number(ps.creditCostPerCall ?? 1) || 0));
+  const fallback = roundCredits(Math.max(0, Number(ps.creditCostPerCall ?? 1) || 0));
   const apiCostOf = (id) => {
     const v = ps.apiCosts?.[id];
-    return v !== undefined && Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : fallback;
+    return v !== undefined && Number.isFinite(Number(v)) ? roundCredits(Math.max(0, Number(v))) : fallback;
   };
   const base = apiCostOf('media.parse');
-  const whCost = Math.max(0, Math.floor(Number(ps.webhookCostPerDelivery ?? 1) || 0));
+  const whCost = roundCredits(Math.max(0, Number(ps.webhookCostPerDelivery ?? 1) || 0));
   const rows = platforms.map((p) => {
     const own = map[p.name] !== undefined ? map[p.name] : (map[p.key] !== undefined ? map[p.key] : undefined);
     const custom = own !== undefined && Number.isFinite(Number(own));
-    return { ...p, price: custom ? Math.max(0, Math.floor(Number(own))) : base, custom };
+    return { ...p, price: custom ? roundCredits(Math.max(0, Number(own))) : base, custom };
   }).sort((a, b) => b.price - a.price || a.name.localeCompare(b.name, 'zh-CN'));
   const filter = state.priceFilter || 'all';
   const shown = rows.filter((r) => {
@@ -759,7 +768,7 @@ function renderUserOverview(s) {
       <div class="q-title"><span>剩余额度</span><span class="tag ok">正常</span></div>
       <div class="q-num">${fmtNum(quota)} <small style="font-size:12px;font-weight:500">积分</small></div>
       <div class="q-bar"><span style="width:${pct}%"></span></div>
-      <div class="q-foot">可用 ${fmtNum(Math.floor(quota / Math.max(1, parseCost)))} 次解析</div>
+      <div class="q-foot">可用 ${fmtNum(Math.floor(quota / Math.max(0.01, parseCost)))} 次解析</div>
       <div class="btn-row" style="margin-top:2px">
         <button type="button" class="btn btn-primary btn-sm" data-action="utab" data-value="checkin">每日签到</button>
         <button type="button" class="btn btn-soft btn-sm" data-action="utab" data-value="billing">套餐与积分</button>
@@ -1065,7 +1074,7 @@ function renderAdmin() {
         <td>${u.role === 'admin' ? '<span class="tag admin">管理员</span>' : '<span class="tag">用户</span>'}</td>
         <td class="mono">${fmtNum(u.credits)}</td><td>${u.qps || '默认'}</td>
         <td><span class="tag ${u.enabled ? 'ok' : 'off'}">${u.enabled ? '正常' : '禁用'}</span></td>
-        <td><input class="input" style="width:92px;padding:4px 8px" type="number" id="creditDelta-${esc(u.id)}" placeholder="+100 / -50" />
+        <td><input class="input" style="width:92px;padding:4px 8px" type="number" step="0.01" id="creditDelta-${esc(u.id)}" placeholder="+100 / -50" />
           <button type="button" class="btn btn-soft btn-sm" data-action="adjust-credits" data-value="${esc(u.id)}">调整</button></td>
         <td><button type="button" class="btn btn-soft btn-sm" data-action="toggle-user" data-value="${esc(u.id)}">${u.enabled ? '禁用' : '启用'}</button>
           <button type="button" class="btn btn-soft btn-sm" data-action="admin-reset-pass" data-value="${esc(u.id)}" data-name="${esc(u.username)}">改密</button></td></tr>`).join('')}
@@ -1096,7 +1105,7 @@ function renderAdmin() {
       <button type="button" class="btn btn-soft btn-sm" data-action="export" data-value="invites">导出兑换码 CSV</button></div>
     <div class="card"><h3 class="card-title">生成兑换码</h3><p class="card-sub">用户在「用户中心 → 套餐与积分」输入兑换码即可领取奖励</p>
       <div class="form-grid">
-        <div class="field"><label>每码积分（固定 / 套餐 / 阶梯默认值）</label><input class="input" id="inviteCredits" type="number" min="1" value="100" /></div>
+        <div class="field"><label>每码积分（固定 / 套餐 / 阶梯默认值）</label><input class="input" id="inviteCredits" type="number" min="0.01" step="0.01" value="100" /></div>
         <div class="field"><label>生成数量（1-50）</label><input class="input" id="inviteCount" type="number" min="1" max="50" value="1" /></div>
         <div class="field"><label>备注</label><input class="input" id="inviteNote" placeholder="例如：活动赠送" /></div>
       </div>
@@ -1117,8 +1126,8 @@ function renderAdmin() {
         </select></div>
       </div>
       <div class="form-grid" style="margin-top:4px">
-        <div class="field"><label>随机最小积分</label><input class="input" id="inviteCreditsMin" type="number" min="1" placeholder="仅随机礼包" /></div>
-        <div class="field"><label>随机最大积分</label><input class="input" id="inviteCreditsMax" type="number" min="1" placeholder="仅随机礼包" /></div>
+        <div class="field"><label>随机最小积分</label><input class="input" id="inviteCreditsMin" type="number" min="0.01" step="0.01" placeholder="仅随机礼包" /></div>
+        <div class="field"><label>随机最大积分</label><input class="input" id="inviteCreditsMax" type="number" min="0.01" step="0.01" placeholder="仅随机礼包" /></div>
         <div class="field"><label>套餐有效期（天，0 = 永久）</label><input class="input" id="invitePackageDays" type="number" min="0" value="0" placeholder="套餐 / 阶梯使用" /></div>
         <div class="field"><label>阶梯奖励积分（逗号分隔，按第 1/2/3 次）</label><input class="input" id="inviteTiers" placeholder="例如 100,200,300" /></div>
       </div>
@@ -1159,7 +1168,7 @@ function renderAdmin() {
     <div class="card"><h3 class="card-title">套餐配置</h3><p class="card-sub">展示在用户中心「套餐与积分」，可修改积分数量、价格与有效期</p>
       ${plans.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>套餐</th><th>积分</th><th>价格（元）</th><th>有效期（天，0=永久）</th><th>状态</th><th>操作</th></tr></thead><tbody>
       ${plans.map((p) => `<tr><td>${esc(p.name)} <span class="muted mono" style="font-size:10.5px">${esc(p.id)}</span></td>
-        <td><input class="input" style="width:96px;padding:4px 8px" type="number" min="0" id="planCredits-${esc(p.id)}" value="${Number(p.credits) || 0}" /></td>
+        <td><input class="input" style="width:96px;padding:4px 8px" type="number" min="0" step="0.01" id="planCredits-${esc(p.id)}" value="${Number(p.credits) || 0}" /></td>
         <td><input class="input" style="width:80px;padding:4px 8px" type="number" min="0" step="0.01" id="planPrice-${esc(p.id)}" value="${Number(p.price) || 0}" /></td>
         <td><input class="input" style="width:84px;padding:4px 8px" type="number" min="0" id="planDays-${esc(p.id)}" value="${Number(p.validityDays) || 0}" /></td>
         <td><label class="switch-inline"><input type="checkbox" id="planEnabled-${esc(p.id)}" ${p.enabled ? 'checked' : ''} /> 启用</label></td>
@@ -1181,27 +1190,28 @@ function renderAdmin() {
     content = `<div class="card"><h3 class="card-title">接口计费（积分 / 次）</h3>
       <p class="card-sub">可为每个解析/扩展接口单独设置每次成功调用消耗的积分，未单独设置时回退全局值（当前 ${Number(st.creditCostPerCall ?? 0)}）。</p>
       <div class="form-grid" style="margin-bottom:12px">
-        <div class="field"><label>批量设置所有接口为</label>
-          <div style="display:flex;gap:8px"><input class="input" id="batchApiCost" type="number" min="0" placeholder="例如 2" />
+        <div class="field"><label>批量填充已勾选接口为（支持 0.01 精度）</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input" id="batchApiCost" type="number" min="0" step="0.01" placeholder="例如 0.5" />
           <button type="button" class="btn btn-soft btn-sm" data-action="apply-batch-cost" style="white-space:nowrap">批量填充</button></div></div>
       </div>
-      <div class="table-wrap"><table class="data"><thead><tr><th>接口</th><th>路径</th><th>分组</th><th>单次积分</th></tr></thead><tbody>
-      ${(s.apis || []).map((a) => `<tr><td>${esc(a.title)}<br><span class="muted mono" style="font-size:11px">${esc(a.id)}</span></td>
+      <div class="table-wrap"><table class="data"><thead><tr><th style="width:36px"><input type="checkbox" data-batch-all="api" title="全选 / 取消全选" /></th><th>接口</th><th>路径</th><th>分组</th><th>单次积分</th></tr></thead><tbody>
+      ${(s.apis || []).map((a) => `<tr><td><input type="checkbox" class="batch-check" data-batch-kind="api" data-batch-key="${esc(a.id)}" /></td><td>${esc(a.title)}<br><span class="muted mono" style="font-size:11px">${esc(a.id)}</span></td>
         <td class="mono">${esc(a.path)}</td><td>${esc(a.category || '开放接口')}</td>
-        <td><input class="input" style="width:100px;padding:4px 8px" type="number" min="0" data-api-cost="${esc(a.id)}" value="${Number(costs[a.id] ?? st.creditCostPerCall ?? 0)}" /></td></tr>`).join('')}
+        <td><input class="input" style="width:100px;padding:4px 8px" type="number" min="0" step="0.01" data-api-cost="${esc(a.id)}" value="${Number(costs[a.id] ?? st.creditCostPerCall ?? 0)}" /></td></tr>`).join('')}
       </tbody></table></div>
     </div>
     <div class="card"><h3 class="card-title">平台计费（积分 / 次）</h3>
       <p class="card-sub">按平台单独定价（例如快手 3 积分、抖音 2 积分）；留空则跟随「媒体解析」接口价格（当前 ${baseParseCost} 积分）。</p>
       <div class="form-grid" style="margin-bottom:12px">
-        <div class="field"><label>批量设置所有平台为（留空清除）</label>
-          <div style="display:flex;gap:8px"><input class="input" id="batchPlatformCost" type="number" min="0" placeholder="例如 2" />
+        <div class="field"><label>批量填充已勾选平台为（支持 0.01 精度）</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input" id="batchPlatformCost" type="number" min="0" step="0.01" placeholder="例如 0.5" />
           <button type="button" class="btn btn-soft btn-sm" data-action="apply-batch-platform-cost" style="white-space:nowrap">批量填充</button>
+          <button type="button" class="btn btn-soft btn-sm" data-action="clear-selected-platform-cost" style="white-space:nowrap">清空已选</button>
           <button type="button" class="btn btn-soft btn-sm" data-action="clear-batch-platform-cost" style="white-space:nowrap">全部清空</button></div></div>
       </div>
-      <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>平台</th><th>来源</th><th>单次积分</th></tr></thead><tbody>
-      ${platformNames.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.source)}</td>
-        <td><input class="input" style="width:110px;padding:4px 8px" type="number" min="0" data-platform-cost="${esc(p.name)}" value="${pcosts[p.name] !== undefined ? Number(pcosts[p.name]) : ''}" placeholder="${baseParseCost}" /></td></tr>`).join('')}
+      <div class="table-wrap table-scroll"><table class="data"><thead><tr><th style="width:36px"><input type="checkbox" data-batch-all="platform" title="全选 / 取消全选" /></th><th>平台</th><th>来源</th><th>单次积分</th></tr></thead><tbody>
+      ${platformNames.map((p) => `<tr><td><input type="checkbox" class="batch-check" data-batch-kind="platform" data-batch-key="${esc(p.name)}" /></td><td>${esc(p.name)}</td><td>${esc(p.source)}</td>
+        <td><input class="input" style="width:110px;padding:4px 8px" type="number" min="0" step="0.01" data-platform-cost="${esc(p.name)}" value="${pcosts[p.name] !== undefined ? Number(pcosts[p.name]) : ''}" placeholder="${baseParseCost}" /></td></tr>`).join('')}
       </tbody></table></div>
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="save-settings">保存设置</button></div>
     </div>
@@ -1217,7 +1227,7 @@ function renderAdmin() {
         <input type="checkbox" data-setting="${k}" ${st[k] ? 'checked' : ''} /></div>`).join('')}
       <div class="form-grid" style="margin-top:16px">
         ${[['defaultCredits', '新用户注册赠送积分'], ['inviteRewardInviter', '邀请人奖励积分'], ['inviteRewardInvitee', '被邀请人额外奖励积分'], ['checkinMin', '签到最低积分'], ['checkinMax', '签到最高积分'], ['emailCooldownSeconds', '邮箱验证码冷却（秒）'], ['emailHourlyLimit', '同邮箱每小时发码上限'], ['ipEmailHourlyLimit', '同 IP 每小时发码上限'], ['emailCodeTtlMinutes', '验证码有效期（分钟）'], ['emailCodeMaxAttempts', '验证码最多错误次数'], ['defaultQps', '新用户 QPS（次/分）'], ['globalQps', '平台全局 QPS（次/分）'], ['creditCostPerCall', '默认单次扣费（回退值）'], ['webhookCostPerDelivery', 'Webhook 每条推送积分（0=免费）'], ['dailyRegisterLimit', '每日注册上限'], ['autoBanThreshold', '登录失败自动封禁阈值']]
-          .map(([k, label]) => `<div class="field"><label>${label}</label><input class="input" type="number" min="0" data-setting="${k}" value="${Number(st[k] ?? 0)}" /></div>`).join('')}
+          .map(([k, label]) => `<div class="field"><label>${label}</label><input class="input" type="number" min="0" ${['defaultCredits', 'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax', 'creditCostPerCall', 'webhookCostPerDelivery'].includes(k) ? 'step="0.01"' : 'step="1"'} data-setting="${k}" value="${Number(st[k] ?? 0)}" /></div>`).join('')}
         <div class="field"><label>IP 黑名单（逗号分隔）</label><input class="input" data-setting="ipBlacklist" value="${esc((st.ipBlacklist || []).join(', '))}" /></div>
       </div>
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="save-settings">保存设置</button></div>
@@ -1962,10 +1972,14 @@ document.addEventListener('click', async (e) => {
     toast('已更新'); return refreshState();
   }
   if (action === 'apply-batch-cost') {
-    const v = Number($('#batchApiCost')?.value);
-    if (!Number.isFinite(v) || v < 0) return toast('请输入不小于 0 的整数', true);
-    document.querySelectorAll('[data-api-cost]').forEach((el) => { el.value = String(Math.floor(v)); });
-    return toast('已批量填充，请点击保存设置使其生效');
+    const keys = new Set(batchSelectedKeys('api'));
+    if (!keys.size) return toast('请先勾选要填充的接口（可点表头全选）', true);
+    const v = roundCredits($('#batchApiCost')?.value);
+    if (!Number.isFinite(v) || v < 0 || $('#batchApiCost')?.value.trim() === '') return toast('请输入不小于 0 的积分（最多 2 位小数）', true);
+    document.querySelectorAll('[data-api-cost]').forEach((el) => {
+      if (keys.has(el.dataset.apiCost)) el.value = String(v);
+    });
+    return toast(`已填充 ${keys.size} 个接口，请点击保存设置使其生效`);
   }
   if (action === 'add-announcement') {
     const title = $('#annTitle')?.value.trim() || '';
@@ -1995,16 +2009,28 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'price-filter') { state.priceFilter = value; return renderView(); }
   if (action === 'apply-batch-platform-cost') {
+    const keys = new Set(batchSelectedKeys('platform'));
+    if (!keys.size) return toast('请先勾选要填充的平台（可点表头全选）', true);
     const raw = $('#batchPlatformCost')?.value.trim();
-    if (raw === '') return toast('请输入不小于 0 的整数', true);
-    const v = Number(raw);
-    if (!Number.isFinite(v) || v < 0) return toast('请输入不小于 0 的整数', true);
-    document.querySelectorAll('[data-platform-cost]').forEach((el) => { el.value = String(Math.floor(v)); });
-    return toast('已批量填充，请点击保存设置使其生效');
+    if (raw === '') return toast('请输入不小于 0 的积分（最多 2 位小数）', true);
+    const v = roundCredits(raw);
+    if (!Number.isFinite(v) || v < 0) return toast('请输入不小于 0 的积分（最多 2 位小数）', true);
+    document.querySelectorAll('[data-platform-cost]').forEach((el) => {
+      if (keys.has(el.dataset.platformCost)) el.value = String(v);
+    });
+    return toast(`已填充 ${keys.size} 个平台，请点击保存设置使其生效`);
+  }
+  if (action === 'clear-selected-platform-cost') {
+    const keys = new Set(batchSelectedKeys('platform'));
+    if (!keys.size) return toast('请先勾选要清空的平台', true);
+    document.querySelectorAll('[data-platform-cost]').forEach((el) => {
+      if (keys.has(el.dataset.platformCost)) el.value = '';
+    });
+    return toast(`已清空 ${keys.size} 个平台单独定价，保存后生效`);
   }
   if (action === 'clear-batch-platform-cost') {
     document.querySelectorAll('[data-platform-cost]').forEach((el) => { el.value = ''; });
-    return toast('已清空平台单独定价，保存后生效');
+    return toast('已清空全部平台单独定价，保存后生效');
   }
   if (action === 'save-settings') {
     const patch = {};
@@ -2019,7 +2045,7 @@ document.addEventListener('click', async (e) => {
     document.querySelectorAll('[data-api-cost]').forEach((el) => {
       const id = el.dataset.apiCost;
       const n = Number(el.value);
-      if (id && Number.isFinite(n) && n >= 0) apiCosts[id] = Math.floor(n);
+      if (id && Number.isFinite(n) && n >= 0) apiCosts[id] = roundCredits(n);
     });
     if (Object.keys(apiCosts).length) patch.apiCosts = apiCosts;
     const platformCosts = {};
@@ -2030,7 +2056,7 @@ document.addEventListener('click', async (e) => {
       if (raw === '') platformCosts[name] = null;
       else {
         const n = Number(raw);
-        if (Number.isFinite(n) && n >= 0) platformCosts[name] = Math.floor(n);
+        if (Number.isFinite(n) && n >= 0) platformCosts[name] = roundCredits(n);
       }
     });
     if (Object.keys(platformCosts).length) patch.platformCosts = platformCosts;
@@ -2081,7 +2107,7 @@ document.addEventListener('click', async (e) => {
       perUserLimit: Math.max(0, Math.floor(Number($('#invitePerUser')?.value ?? 1))),
       rewardType: $('#inviteReward')?.value || 'fixed',
       packageDays: Math.max(0, Math.floor(Number($('#invitePackageDays')?.value) || 0)),
-      tiers: String($('#inviteTiers')?.value || '').split(/[,\s，]+/).map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0).map((n) => ({ credits: Math.floor(n) })),
+      tiers: String($('#inviteTiers')?.value || '').split(/[,\s，]+/).map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0).map((n) => ({ credits: roundCredits(n) })),
       startsAt: toTime($('#inviteStartsAt')?.value),
       endsAt: toTime($('#inviteEndsAt')?.value),
       audienceUsers: String($('#inviteUsers')?.value || '').split(/[,\s，]+/).map((x) => x.trim()).filter(Boolean),
@@ -2089,8 +2115,8 @@ document.addEventListener('click', async (e) => {
     };
     const minV = Number($('#inviteCreditsMin')?.value);
     const maxV = Number($('#inviteCreditsMax')?.value);
-    if (Number.isFinite(minV) && minV > 0) body.creditsMin = Math.floor(minV);
-    if (Number.isFinite(maxV) && maxV > 0) body.creditsMax = Math.floor(maxV);
+    if (Number.isFinite(minV) && minV > 0) body.creditsMin = roundCredits(minV);
+    if (Number.isFinite(maxV) && maxV > 0) body.creditsMax = roundCredits(maxV);
     if (body.rewardType === 'random' && (!body.creditsMin || !body.creditsMax)) {
       return toast('随机礼包请填写最小与最大积分', true);
     }
@@ -2128,7 +2154,7 @@ document.addEventListener('click', async (e) => {
     const id = value;
     const plan = {
       id,
-      credits: Math.max(0, Math.floor(Number($(`#planCredits-${id}`)?.value) || 0)),
+      credits: roundCredits(Math.max(0, Number($(`#planCredits-${id}`)?.value) || 0)),
       price: Math.max(0, Number($(`#planPrice-${id}`)?.value) || 0),
       validityDays: Math.max(0, Math.floor(Number($(`#planDays-${id}`)?.value) || 0)),
       enabled: Boolean($(`#planEnabled-${id}`)?.checked),
@@ -2310,6 +2336,12 @@ $('#themeToggle').addEventListener('click', () => {
   const next = cur === 'dark' ? 'light' : 'dark';
   if (typeof window.__setTheme === 'function') window.__setTheme(next);
   else { document.documentElement.dataset.theme = next; localStorage.setItem('pf_theme', next); }
+});
+document.addEventListener('change', (e) => {
+  const all = e.target.closest?.('[data-batch-all]');
+  if (!all) return;
+  const kind = all.dataset.batchAll;
+  document.querySelectorAll(`.batch-check[data-batch-kind="${kind}"]`).forEach((el) => { el.checked = all.checked; });
 });
 window.addEventListener('hashchange', () => { syncRoute(); renderNav(); renderView(); });
 $('#langBtn').addEventListener('click', () => {

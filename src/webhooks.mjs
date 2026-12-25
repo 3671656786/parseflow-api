@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHmac, randomBytes } from 'node:crypto';
 import { DATA_DIR } from './config.mjs';
 import { writeJsonAtomic } from './fs-util.mjs';
-import { getServerSecret, getSettings, usableCredits, chargeCredits } from './store.mjs';
+import { getServerSecret, getSettings, usableCredits, chargeCredits, roundCredits } from './store.mjs';
 import { recordLedgerEntry } from './billing.mjs';
 
 const FILE = path.join(DATA_DIR, 'webhooks.json');
@@ -75,7 +75,7 @@ async function postOnce(hook, rawBody) {
 export function dispatchWebhooks({ userId, event, payload }) {
   const hooks = listWebhooks(userId).filter((h) => h.enabled && h.events.includes(event));
   if (!hooks.length) return;
-  const cost = Math.max(0, Math.floor(Number(getSettings().webhookCostPerDelivery ?? 1) || 0));
+  const cost = roundCredits(Math.max(0, Number(getSettings().webhookCostPerDelivery ?? 1) || 0));
   const delivery = randomBytes(6).toString('hex');
   const rawBody = JSON.stringify({ event, delivery, at: Date.now(), data: payload });
   for (const hook of hooks) {

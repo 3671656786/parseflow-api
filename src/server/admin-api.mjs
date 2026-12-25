@@ -5,7 +5,7 @@ import { currentSessionUser } from '../auth.mjs';
 import {
   listUsers, publicUserView, createUser, updateUser, getUserById,
   listKeys, publicKeyView, getKeyById, updateKey, deleteKey,
-  listLogs, clearLogs, getSettings, updateSettings, appendLog,
+  listLogs, clearLogs, getSettings, updateSettings, appendLog, roundCredits,
 } from '../store.mjs';
 import { publicApiList, getApiByPath } from '../registry/index.mjs';
 import { LOCAL_EXT_PLATFORMS } from '../engines/local-platforms.mjs';
@@ -100,8 +100,8 @@ export async function handleAdminApi(req, res, url) {
     if (body.credits !== undefined || body.creditsDelta !== undefined) {
       const delta = body.creditsDelta !== undefined ? Number(body.creditsDelta) : NaN;
       const val = Number(body.credits);
-      if (Number.isFinite(delta) && delta !== 0) patch.credits = Math.max(0, (target.credits || 0) + Math.floor(delta));
-      else if (Number.isFinite(val)) patch.credits = Math.max(0, Math.floor(val));
+      if (Number.isFinite(delta) && delta !== 0) patch.credits = roundCredits(Math.max(0, (target.credits || 0) + delta));
+      else if (Number.isFinite(val)) patch.credits = roundCredits(Math.max(0, val));
       // 管理员调整积分视为永久有效，清除过期标记
       if (patch.credits !== undefined) patch.creditsExpireAt = null;
     }

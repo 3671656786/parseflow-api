@@ -1,6 +1,6 @@
 /** 每日签到：随机积分 + 20 以内加减法验证（跨平台、原子持久化到 db.json） */
 import { randomInt } from 'node:crypto';
-import { db, saveDb, getUserById, getSettings } from './store.mjs';
+import { db, saveDb, getUserById, getSettings, roundCredits } from './store.mjs';
 import { ledger } from './billing.mjs';
 
 const MAX_HISTORY = 60;
@@ -37,8 +37,8 @@ function summarize(rec, settings) {
   }
   return {
     enabled: Boolean(settings.checkinEnabled),
-    min: Math.max(0, Math.floor(Number(settings.checkinMin) || 0)),
-    max: Math.max(0, Math.floor(Number(settings.checkinMax) || 0)),
+    min: roundCredits(Math.max(0, Number(settings.checkinMin) || 0)),
+    max: roundCredits(Math.max(0, Number(settings.checkinMax) || 0)),
     checkedToday,
     today: dayKey(),
     days: Number(rec.totalDays) || history.length || 0,
@@ -92,16 +92,18 @@ export function performCheckin(userId, captcha) {
     return { ok: false, status: 409, code: 40901, message: '今日已签到，明天再来吧', data: summarize(rec, settings) };
   }
 
-  const min = Math.max(0, Math.floor(Number(settings.checkinMin) || 0));
-  const max = Math.max(min, Math.floor(Number(settings.checkinMax) || 0));
-  const amount = max > min ? randomInt(min, max + 1) : min;
+  const min = roundCredits(Math.max(0, Number(settings.checkinMin) || 0));
+  const max = roundCredits(Math.max(min, Number(settings.checkinMax) || 0));
+  const minCents = Math.round(min * 100);
+  const maxCents = Math.round(max * 100);
+  const amount = maxCents > minCents ? randomInt(minCents, maxCents + 1) / 100 : min;
 
   const entry = ledger(userId, amount, '每日签到');
   const fresh = getUserById(userId);
   rec.history.unshift({ date: today, amount, at: Date.now() });
   if (rec.history.length > MAX_HISTORY) rec.history.length = MAX_HISTORY;
   rec.totalDays = (Number(rec.totalDays) || 0) + 1;
-  rec.totalCredits = (Number(rec.totalCredits) || 0) + amount;
+  rec.totalCredits = roundCredits((Number(rec.totalCredits) || 0) + amount);
   rec.lastDate = today;
   const d = db();
   if (!d.checkins) d.checkins = {};

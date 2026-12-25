@@ -686,6 +686,13 @@ const EN_PHRASES = [
   ["累计运行时间", "Cumulative Uptime"],
   ["自平台启动以来累计运行，重启不清零", "Total running time since first launch; never resets on restart"],
   ["永久累计", "Permanent counter"],
+  ["例如 0.5", "e.g. 0.5"],
+  ["全选 / 取消全选", "Select all / Deselect all"],
+  ["请先勾选要填充的接口（可点表头全选）", "Select APIs to fill first (click header to select all)"],
+  ["请输入不小于 0 的积分（最多 2 位小数）", "Enter credits >= 0 (up to 2 decimals)"],
+  ["请先勾选要填充的平台（可点表头全选）", "Select platforms to fill first (click header to select all)"],
+  ["请先勾选要清空的平台", "Select platforms to clear first"],
+  ["已清空全部平台单独定价，保存后生效", "Cleared all platform prices; save to apply"],
 ];
 
 

@@ -63,6 +63,18 @@ export const DEFAULT_SETTINGS = {
   ],
 };
 
+/** 积分统一保留 2 位小数（精确到 0.01），消除浮点误差 */
+export function roundCredits(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return 0;
+  const r = Math.round((v + Number.EPSILON) * 100) / 100;
+  return r === 0 ? 0 : r;
+}
+
+const CREDIT_SETTINGS = new Set([
+  'defaultCredits', 'creditCostPerCall', 'webhookCostPerDelivery',
+  'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax',
+]);
 const NUMERIC_SETTINGS = new Set([
   'dailyRegisterLimit', 'defaultCredits', 'defaultQps', 'globalQps', 'creditCostPerCall', 'webhookCostPerDelivery',
   'autoBanThreshold', 'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax',
@@ -326,7 +338,7 @@ export function createUser({ username, password, role = 'user', email = '', emai
     emailVerified: Boolean(emailVerified),
     totpSecret: '',
     totpEnabled: false,
-    credits: Number(d.settings.defaultCredits) || 0,
+    credits: roundCredits(d.settings.defaultCredits),
     qps: Number(d.settings.defaultQps) || 30,
     enabled: true,
     defaultKeyRateLimit: 0,
@@ -416,7 +428,7 @@ export function usableCredits(userOrId, persist = false) {
     }
     return 0;
   }
-  return Math.max(0, Number(user.credits) || 0);
+  return roundCredits(Math.max(0, Number(user.credits) || 0));
 }
 
 export function chargeCredits(userId, cost) {
@@ -424,9 +436,10 @@ export function chargeCredits(userId, cost) {
   const user = d.users.find((u) => u.id === userId);
   if (!user) return { ok: false, reason: '用户不存在' };
   const available = usableCredits(user, true);
-  if (cost <= 0) return { ok: true, balance: available };
-  if (available < cost) return { ok: false, reason: '积分不足', balance: available };
-  user.credits = available - cost;
+  const amount = roundCredits(cost);
+  if (amount <= 0) return { ok: true, balance: available };
+  if (available < amount) return { ok: false, reason: '积分不足', balance: available };
+  user.credits = roundCredits(available - amount);
   scheduleDbSave();
   return { ok: true, balance: user.credits };
 }
@@ -765,7 +778,7 @@ export function updateSettings(patch) {
       for (const [id, cost] of Object.entries(v && typeof v === 'object' ? v : {})) {
         if (cost === null || cost === '') continue;
         const n = Number(cost);
-        if (id && Number.isFinite(n) && n >= 0) clean[String(id).slice(0, 80)] = Math.floor(n);
+        if (id && Number.isFinite(n) && n >= 0) clean[String(id).slice(0, 80)] = roundCredits(n);
       }
       next.apiCosts = { ...(next.apiCosts || {}), ...clean };
       continue;
@@ -778,7 +791,7 @@ export function updateSettings(patch) {
         // 传 null / 空串表示清除该平台的单独定价，回退接口基础积分
         if (cost === null || cost === '') { delete cur[key]; continue; }
         const n = Number(cost);
-        if (Number.isFinite(n) && n >= 0) cur[key] = Math.floor(n);
+        if (Number.isFinite(n) && n >= 0) cur[key] = roundCredits(n);
       }
       next.platformCosts = cur;
       continue;
@@ -823,7 +836,8 @@ export function updateSettings(patch) {
     }
     if (NUMERIC_SETTINGS.has(k)) {
       const n = Number(v);
-      next[k] = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+      if (!Number.isFinite(n) || n < 0) next[k] = 0;
+      else next[k] = CREDIT_SETTINGS.has(k) ? roundCredits(n) : Math.floor(n);
       continue;
     }
     if (BOOLEAN_SETTINGS.has(k)) {
@@ -842,9 +856,9 @@ export function updateSettings(patch) {
 export function apiCost(settings, apiId) {
   const map = settings?.apiCosts || {};
   if (apiId && map[apiId] !== undefined && Number.isFinite(Number(map[apiId]))) {
-    return Math.max(0, Math.floor(Number(map[apiId])));
+    return roundCredits(Math.max(0, Number(map[apiId])));
   }
-  return Math.max(0, Math.floor(Number(settings?.creditCostPerCall) || 0));
+  return roundCredits(Math.max(0, Number(settings?.creditCostPerCall) || 0));
 }
 
 function platformCostOf(settings, platformName) {
@@ -852,7 +866,7 @@ function platformCostOf(settings, platformName) {
   const key = String(platformName || '').trim();
   if (!key) return null;
   if (map[key] !== undefined && Number.isFinite(Number(map[key]))) {
-    return Math.max(0, Math.floor(Number(map[key])));
+    return roundCredits(Math.max(0, Number(map[key])));
   }
   return null;
 }
@@ -878,6 +892,6 @@ export function minApiCost(settings, apiId) {
   const vals = Object.values(settings?.platformCosts || {})
     .map((v) => Number(v))
     .filter((n) => Number.isFinite(n) && n >= 0)
-    .map((n) => Math.floor(n));
+    .map((n) => roundCredits(n));
   return vals.length ? Math.min(base, ...vals) : base;
 }

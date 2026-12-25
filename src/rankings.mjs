@@ -1,5 +1,5 @@
 /** 调用排行榜：按今天 / 本周 / 本月 / 今年聚合调用日志（公开只读，不暴露敏感信息） */
-import { db } from './store.mjs';
+import { db, roundCredits } from './store.mjs';
 
 const PLATFORM_NAMES = {
   blbl: '哔哩哔哩',
@@ -122,7 +122,7 @@ export function buildRankings({ range = 'week', now = Date.now() } = {}) {
     calls: allLogs.length,
     success: allLogs.filter((l) => Boolean(l.ok)).length,
     failed: allLogs.filter((l) => !l.ok).length,
-    credits: allLogs.reduce((a, l) => a + (Number(l.creditsCost) || 0), 0),
+    credits: roundCredits(allLogs.reduce((a, l) => a + (Number(l.creditsCost) || 0), 0)),
   };
   return {
     range: r,
@@ -133,11 +133,11 @@ export function buildRankings({ range = 'week', now = Date.now() } = {}) {
       success,
       failed: total - success,
       successRate: total ? Math.round((success / total) * 1000) / 10 : 0,
-      credits,
+      credits: roundCredits(credits),
     },
     series,
-    platforms: topList(platforms),
-    apis: topList(apis).map((a) => ({ ...a })),
-    users: topList(users).map((u) => ({ username: u.username, calls: u.calls, credits: u.credits })),
+    platforms: topList(platforms).map((p) => ({ ...p, credits: roundCredits(p.credits) })),
+    apis: topList(apis).map((a) => ({ ...a, credits: roundCredits(a.credits) })),
+    users: topList(users).map((u) => ({ username: u.username, calls: u.calls, credits: roundCredits(u.credits) })),
   };
 }

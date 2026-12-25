@@ -4,7 +4,7 @@ import { currentSessionUser } from '../auth.mjs';
 import {
   listKeys, publicKeyView, createKey, getKeyById, revealKey, updateKey, deleteKey,
   listLogs, clearLogs, getSettings, chargeCredits, apiCost, effectiveCost, minApiCost,
-  publicUserView, ensureInviteCode, listUsers, appendLog, usableCredits, getUserById,
+  publicUserView, ensureInviteCode, listUsers, appendLog, usableCredits, getUserById, roundCredits,
 } from '../store.mjs';
 import { audit } from '../audit.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
@@ -187,9 +187,9 @@ export async function handleUserApi(req, res, url) {
           code,
           invitedCount: invited.length,
           invitedUsers: invited.slice(0, 30),
-          rewardInviter: Math.max(0, Math.floor(Number(s.inviteRewardInviter) || 0)),
-          rewardInvitee: Math.max(0, Math.floor(Number(s.inviteRewardInvitee) || 0)),
-          registerBonus: Math.max(0, Math.floor(Number(s.defaultCredits) || 0)),
+          rewardInviter: roundCredits(Math.max(0, Number(s.inviteRewardInviter) || 0)),
+          rewardInvitee: roundCredits(Math.max(0, Number(s.inviteRewardInvitee) || 0)),
+          registerBonus: roundCredits(Math.max(0, Number(s.defaultCredits) || 0)),
         },
       },
       api: 'user.billing', version: '1.0', elapsedMs: 0, rid,

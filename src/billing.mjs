@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
 import { DATA_DIR } from './config.mjs';
 import { writeJsonAtomic } from './fs-util.mjs';
-import { db, saveDb, getUserById, updateUser } from './store.mjs';
+import { db, saveDb, getUserById, updateUser, roundCredits } from './store.mjs';
 
 const FILE = path.join(DATA_DIR, 'billing.json');
 const MAX_REDEMPTIONS = 5000;
@@ -81,12 +81,14 @@ process.on('exit', () => {
 export function ledger(userId, delta, reason, ref = '') {
   const user = getUserById(userId);
   if (!user) return null;
-  updateUser(userId, { credits: Math.max(0, (user.credits || 0) + delta) });
+  const d = roundCredits(delta);
+  const balance = roundCredits(Math.max(0, (user.credits || 0) + d));
+  updateUser(userId, { credits: balance });
   const b = billing();
   b.ledger.unshift({
     id: randomBytes(6).toString('hex'),
-    at: Date.now(), userId, username: user.username, delta, reason, ref,
-    balance: Math.max(0, (user.credits || 0) + delta),
+    at: Date.now(), userId, username: user.username, delta: d, reason, ref,
+    balance,
   });
   if (b.ledger.length > 2000) b.ledger.length = 2000;
   scheduleBillingSave();
@@ -96,10 +98,11 @@ export function ledger(userId, delta, reason, ref = '') {
 export function recordLedgerEntry(userId, delta, reason, ref = '') {
   const user = getUserById(userId);
   if (!user) return null;
+  const d = roundCredits(delta);
   const b = billing();
   b.ledger.unshift({
     id: randomBytes(6).toString('hex'), at: Date.now(), userId, username: user.username,
-    delta, reason, ref, balance: user.credits || 0,
+    delta: d, reason, ref, balance: roundCredits(user.credits || 0),
   });
   if (b.ledger.length > 2000) b.ledger.length = 2000;
   scheduleBillingSave();
@@ -117,6 +120,12 @@ function toNonNegInt(v, fallback = 0) {
   return Math.min(MAX_NUM, Math.max(0, Math.floor(n)));
 }
 
+function toCredits(v, fallback = 0) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(MAX_NUM, roundCredits(Math.max(0, n)));
+}
+
 /** 兼容旧数据并补全规则字段（旧码视为：总量 maxUses、每用户 1 次、固定积分） */
 export function normalizeInvite(rec = {}) {
   const rewardType = INVITE_REWARD_TYPES.includes(rec.rewardType) ? rec.rewardType : 'fixed';
@@ -132,7 +141,7 @@ export function normalizeInvite(rec = {}) {
       ? 1
       : toNonNegInt(rec.perUserLimit, 0),
     rewardType,
-    credits: Math.max(1, toNonNegInt(rec.credits, 100)),
+    credits: Math.max(0.01, toCredits(rec.credits, 100)),
     // 时间窗（毫秒时间戳；0 / null 表示不限）
     startsAt: rec.startsAt ? Number(rec.startsAt) || null : null,
     endsAt: rec.endsAt ? Number(rec.endsAt) || null : null,
@@ -145,8 +154,8 @@ export function normalizeInvite(rec = {}) {
       : [],
   };
   if (rewardType === 'random') {
-    const min = Math.max(1, toNonNegInt(rec.creditsMin, out.credits));
-    const max = Math.max(min, toNonNegInt(rec.creditsMax, min));
+    const min = Math.max(0.01, toCredits(rec.creditsMin, out.credits));
+    const max = Math.max(min, toCredits(rec.creditsMax, min));
     out.creditsMin = min;
     out.creditsMax = max;
   }
@@ -157,7 +166,7 @@ export function normalizeInvite(rec = {}) {
     const tiers = Array.isArray(rec.tiers)
       ? rec.tiers
         .map((t) => ({
-          credits: Math.max(1, toNonNegInt(t?.credits, 0)),
+          credits: Math.max(0.01, toCredits(t?.credits, 0)),
           packageDays: toNonNegInt(t?.packageDays, 0),
         }))
         .filter((t) => t.credits > 0)
@@ -262,7 +271,9 @@ function audienceAllowed(inv, user) {
 
 function computeReward(inv, userUses) {
   if (inv.rewardType === 'random') {
-    return { credits: randomInt(inv.creditsMin, inv.creditsMax + 1), packageDays: 0, rewardType: 'random' };
+    const min = Math.round(inv.creditsMin * 100);
+    const max = Math.round(inv.creditsMax * 100);
+    return { credits: randomInt(min, max + 1) / 100, packageDays: 0, rewardType: 'random' };
   }
   if (inv.rewardType === 'package') {
     return { credits: inv.credits, packageDays: inv.packageDays || 0, rewardType: 'package' };
@@ -315,7 +326,7 @@ export function redeemInvite(userId, code, meta = {}) {
   }
 
   const reward = computeReward(inv, userUses);
-  const credits = Math.max(1, Math.floor(reward.credits));
+  const credits = Math.max(0.01, roundCredits(reward.credits));
 
   // 若此前套餐积分已过期，先清零再入账，避免过期积分“复活”
   const current = getUserById(userId);

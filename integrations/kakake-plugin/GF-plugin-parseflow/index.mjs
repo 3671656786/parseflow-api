@@ -76,7 +76,6 @@ let runtime = {
   retryCount: 2,
 };
 let configFile = '';
-let settingsFile = '';
 let lastCtx = null;
 
 const seenEventIds = new Set();
@@ -84,9 +83,16 @@ const seenOrder = [];
 const msgSeqMap = new Map();
 const cooldownMap = new Map();   // key: scope:openid -> last trigger ts
 const mediaCache = new Map();    // url -> { fileInfo, expiresAt }
-let settings = { normalOwners: [], whitelist: [], autoParse: {}, overrides: {}, groupOverrides: {} };
+const EMPTY_STATE = () => ({ normalOwners: [], whitelist: [], autoParse: {}, overrides: {}, groupOverrides: {} });
+let settings = EMPTY_STATE();
 
-/* ───────────── 持久化：config.json（控制台） + settings.json（主人指令改的运行时状态） ───────────── */
+/* ───────────── 统一持久化：控制台配置与主人聊天设置共用同一个 config.json ─────────────
+ * 宿主 ctx.configPath = data/<账号>/GF-plugin-parseflow/config.json（= ctx.dataPath/config.json）。
+ * · 控制台字段（apiKey/baseUrl/开关等）写在 config.json 顶层
+ * · 主人聊天状态（群级开关/主人/白名单/自动解析）写在 config.json 的 _runtime 子对象
+ * · API 密钥只有顶层 apiKey 一个字段：控制台填写与「解析密钥」指令写的是同一处，互不覆盖
+ * · 兼容旧版独立 settings.json：首次读取时自动迁入 _runtime
+ */
 
 function resolveConfigPath(ctx) {
   if (!ctx) return configFile || '';
@@ -95,7 +101,17 @@ function resolveConfigPath(ctx) {
   return configFile || '';
 }
 
-function readFileConfig() {
+function ensureConfigFile() {
+  if (configFile) return configFile;
+  const dir = lastCtx?.dataPath;
+  if (dir) {
+    try { fs.mkdirSync(dir, { recursive: true }); } catch { /* ignore */ }
+    configFile = path.join(dir, 'config.json');
+  }
+  return configFile;
+}
+
+function readRawConfig() {
   if (!configFile) return {};
   try {
     if (fs.existsSync(configFile)) return JSON.parse(fs.readFileSync(configFile, 'utf8')) || {};
@@ -105,28 +121,50 @@ function readFileConfig() {
   return {};
 }
 
-function loadSettings() {
-  if (!settingsFile) return { normalOwners: [], whitelist: [], autoParse: {}, overrides: {}, groupOverrides: {} };
+function writeRawConfig(obj) {
+  if (!ensureConfigFile()) return;
   try {
-    const s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
-    return {
-      normalOwners: Array.isArray(s.normalOwners) ? s.normalOwners.map(String) : [],
-      whitelist: Array.isArray(s.whitelist) ? s.whitelist.map(String) : [],
-      autoParse: s.autoParse && typeof s.autoParse === 'object' ? s.autoParse : {},
-      overrides: s.overrides && typeof s.overrides === 'object' ? s.overrides : {},
-      groupOverrides: s.groupOverrides && typeof s.groupOverrides === 'object' ? s.groupOverrides : {},
-    };
-  } catch { return { normalOwners: [], whitelist: [], autoParse: {}, overrides: {}, groupOverrides: {} }; }
+    fs.mkdirSync(path.dirname(configFile), { recursive: true });
+    fs.writeFileSync(configFile, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+  } catch (e) {
+    lastCtx?.logger?.warn?.('[GF-plugin-parseflow] 写入插件配置失败：' + (e?.message || e));
+  }
 }
 
-function saveSettings() {
-  if (!settingsFile) return;
-  try {
-    fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-    fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n', 'utf8');
-  } catch (e) {
-    lastCtx?.logger?.warn?.('[GF-plugin-parseflow] 写入运行时设置失败：' + (e?.message || e));
+/** 从同一个 config.json 的 _runtime 读主人聊天状态（旧 settings.json 自动迁入） */
+function loadSettings() {
+  const raw = readRawConfig();
+  let st = raw._runtime || null;
+  let migrated = false;
+  if (!st) {
+    const legacy = configFile ? path.join(path.dirname(configFile), 'settings.json') : '';
+    if (legacy && fs.existsSync(legacy)) {
+      try { st = JSON.parse(fs.readFileSync(legacy, 'utf8')); migrated = true; } catch { /* ignore */ }
+    }
   }
+  const out = {
+    normalOwners: Array.isArray(st?.normalOwners) ? st.normalOwners.map(String) : [],
+    whitelist: Array.isArray(st?.whitelist) ? st.whitelist.map(String) : [],
+    autoParse: st?.autoParse && typeof st.autoParse === 'object' ? st.autoParse : {},
+    overrides: st?.overrides && typeof st.overrides === 'object' ? { ...st.overrides } : {},
+    groupOverrides: st?.groupOverrides && typeof st.groupOverrides === 'object' ? st.groupOverrides : {},
+  };
+  // 旧版 settings.json 的 overrides.apiKey 不再使用（密钥统一以 config.json 顶层 apiKey 为准）
+  delete out.overrides.apiKey;
+  if (migrated) {
+    const raw2 = readRawConfig();
+    raw2._runtime = out;
+    writeRawConfig(raw2);
+    lastCtx?.logger?.info?.('[GF-plugin-parseflow] 已将旧 settings.json 状态合并进 config.json（两处配置现已共用同一文件）');
+  }
+  return out;
+}
+
+/** 主人聊天状态写回同一个 config.json（保留控制台配置字段） */
+function saveSettings() {
+  const raw = readRawConfig();
+  raw._runtime = settings;
+  writeRawConfig(raw);
 }
 
 function loadConfig(ctx) {
@@ -134,16 +172,15 @@ function loadConfig(ctx) {
     lastCtx = ctx;
     const p = resolveConfigPath(ctx);
     if (p) configFile = p;
-    if (ctx.dataPath) settingsFile = path.join(ctx.dataPath, 'settings.json');
     settings = loadSettings();
   }
-  const f = readFileConfig();
+  const f = readRawConfig();
   const intOr = (v, d) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : d; };
   const ov = settings.overrides || {};
   runtime = {
     baseUrl: String(process.env.PARSEFLOW_BASE_URL || f.baseUrl || DEFAULT_BASE_URL).trim().replace(/\/+$/, '') || DEFAULT_BASE_URL,
-    // 密钥优先级：环境变量 > 主人聊天里用「解析密钥」设置的 > 控制台配置的
-    apiKey: String(process.env.PARSEFLOW_API_KEY || ov.apiKey || f.apiKey || '').trim(),
+    // 密钥唯一来源：环境变量 > config.json 顶层 apiKey（控制台与「解析密钥」共用同一字段）
+    apiKey: String(process.env.PARSEFLOW_API_KEY || f.apiKey || '').trim(),
     trigger: String(f.trigger || DEFAULT_TRIGGER).trim() || DEFAULT_TRIGGER,
     supremeOwner: String(f.supremeOwner || '').trim(),
     showRawLinks: ov.showRawLinks !== undefined ? ov.showRawLinks !== false : f.showRawLinks !== false,
@@ -161,29 +198,27 @@ function loadConfig(ctx) {
   return runtime;
 }
 
+/** 控制台保存：合并进同一个 config.json，保留 _runtime 主人聊天状态 */
 function saveConfig(config) {
-  if (!configFile) {
-    const dir = lastCtx?.dataPath;
-    if (dir) {
-      try { fs.mkdirSync(dir, { recursive: true }); } catch { /* ignore */ }
-      configFile = path.join(dir, 'config.json');
-    }
-  }
-  if (!configFile) return;
-  try {
-    fs.mkdirSync(path.dirname(configFile), { recursive: true });
-    fs.writeFileSync(configFile, JSON.stringify(config, null, 2) + '\n', 'utf8');
-  } catch (e) {
-    lastCtx?.logger?.warn?.('[GF-plugin-parseflow] 写入插件配置失败：' + (e?.message || e));
-  }
+  const raw = readRawConfig();
+  Object.assign(raw, config);
+  writeRawConfig(raw);
 }
 
 /**
- * 按作用域写设置：
- * · 群聊里改（groupOpenid 传入）→ 写 groupOverrides[群openid]，仅本群生效、互不跨群
- * · 单聊里改（主人）→ 写 overrides，作为全局默认
+ * 按作用域写设置（统一写同一个 config.json）：
+ * · apiKey → 直接写顶层 apiKey（与控制台共用字段）
+ * · 群聊里改（groupOpenid 传入）→ 写 _runtime.groupOverrides[群openid]，仅本群生效
+ * · 单聊里改（主人）→ 写 _runtime.overrides，作为全局默认
  */
 function applyOverride(key, value, groupOpenid) {
+  if (key === 'apiKey' && !groupOpenid) {
+    const raw = readRawConfig();
+    raw.apiKey = value;
+    writeRawConfig(raw);
+    loadConfig(null);
+    return;
+  }
   if (groupOpenid) {
     settings.groupOverrides = settings.groupOverrides || {};
     settings.groupOverrides[groupOpenid] = settings.groupOverrides[groupOpenid] || {};
@@ -222,8 +257,7 @@ function maskKey(k) {
 
 function apiKeySource() {
   if (process.env.PARSEFLOW_API_KEY) return '环境变量';
-  if (settings.overrides?.apiKey) return '主人指令设置';
-  if (readFileConfig().apiKey) return '控制台配置';
+  if (readRawConfig().apiKey) return '插件配置 / 解析密钥指令（共用同一字段）';
   return '';
 }
 
@@ -316,7 +350,7 @@ export function plugin_set_config(ctx, config) {
     lastCtx = ctx;
     const p = resolveConfigPath(ctx);
     if (p) configFile = p;
-    if (ctx.dataPath) settingsFile = path.join(ctx.dataPath, 'settings.json');
+    settings = loadSettings(); // 读取同一 config.json 里的 _runtime，避免旧内存覆盖
   }
   saveConfig({
     baseUrl: String(config?.baseUrl ?? DEFAULT_BASE_URL).trim().replace(/\/+$/, '') || DEFAULT_BASE_URL,

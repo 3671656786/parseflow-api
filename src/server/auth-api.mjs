@@ -3,7 +3,7 @@ import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp } 
 import { signSessionToken, currentSessionUser } from '../auth.mjs';
 import {
   getUserByName, getUserById, createUser, verifySecret, updateUser, takeSignupSlot, getSettings, publicUserView,
-  ensureInviteCode, findUserByInviteCode,
+  ensureInviteCode, findUserByInviteCode, roundCredits,
 } from '../store.mjs';
 import { checkEmailSendRules, saveEmailCode, verifyEmailCode, consumeEmailCode, recordEmailSend } from '../otp-store.mjs';
 import { smtpConfig, sendMail, makeVerifyCode } from '../mailer.mjs';
@@ -112,13 +112,13 @@ export async function handleAuthApi(req, res, url) {
       });
       await consumeEmailCode(email, 'register');
       // 新用户初始积分重置为 0 后按「注册赠送」入账，避免与 createUser 默认值重复叠加
-      const baseCredits = Math.max(0, Math.floor(Number(s.defaultCredits) || 0));
+      const baseCredits = roundCredits(Math.max(0, Number(s.defaultCredits) || 0));
       updateUser(user.id, { credits: 0 });
       ledger(user.id, baseCredits, '注册赠送');
       let inviteExtra = 0;
       if (inviter) {
-        const rewardInviter = Math.max(0, Math.floor(Number(s.inviteRewardInviter) || 0));
-        const rewardInvitee = Math.max(0, Math.floor(Number(s.inviteRewardInvitee) || 0));
+        const rewardInviter = roundCredits(Math.max(0, Number(s.inviteRewardInviter) || 0));
+        const rewardInvitee = roundCredits(Math.max(0, Number(s.inviteRewardInvitee) || 0));
         inviteExtra = rewardInvitee;
         if (rewardInvitee > 0) ledger(user.id, rewardInvitee, '邀请注册奖励', inviter.username);
         if (rewardInviter > 0) ledger(inviter.id, rewardInviter, `邀请好友注册：${user.username}`, user.username);

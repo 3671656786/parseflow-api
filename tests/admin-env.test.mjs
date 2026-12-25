@@ -85,6 +85,25 @@ test('服务端加密密钥首次部署随机生成并持久化，重启不变�
   }
 });
 
+test('已有 .env 自动补齐 Redis 等可选配置且不覆盖已有值', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-env-merge-'));
+  const r = isolated(`
+    import fs from 'node:fs';
+    import { ensureEnvKeys } from ${JSON.stringify(pathToFileURL(path.join(ROOT, 'src', 'config.mjs')).href)};
+    fs.writeFileSync(${JSON.stringify(path.join(tmp, '.env'))}, 'API_PLATFORM_PORT=8790\\nOTP_REDIS_ENABLED=true\\nREDIS_URL=redis://:secret@127.0.0.1:6379/0\\n');
+    const added = ensureEnvKeys(${JSON.stringify(path.join(tmp, '.env'))}, ${JSON.stringify(path.join(ROOT, '.env.example'))});
+    const text = fs.readFileSync(${JSON.stringify(path.join(tmp, '.env'))}, 'utf8');
+    console.log(JSON.stringify({ added: added.length, hasRedisHost: /^REDIS_HOST=/m.test(text), keepEnabled: /^OTP_REDIS_ENABLED=true$/m.test(text), keepUrl: /REDIS_URL=redis:\\/\\/:secret/m.test(text) }));
+  `, tmp);
+  assert.equal(r.status, 0, r.stderr);
+  const d = JSON.parse(r.stdout.trim().split('\n').pop());
+  assert.ok(d.added > 0);
+  assert.equal(d.hasRedisHost, true);
+  assert.equal(d.keepEnabled, true);
+  assert.equal(d.keepUrl, true);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 test('data/ 与 .env 不入库，自动更新不会覆盖数据目录', () => {
   const gitignore = fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8');
   assert.match(gitignore, /^data\/$/m);

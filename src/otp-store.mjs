@@ -29,13 +29,14 @@ export function otpConfig() {
   const enabled = envBool('OTP_REDIS_ENABLED', false);
   const urlRaw = (process.env.REDIS_URL || '').trim();
   const urlCfg = parseRedisUrl(urlRaw);
-  const host = (process.env.REDIS_HOST || urlCfg?.host || '127.0.0.1').trim();
-  const port = Number(process.env.REDIS_PORT || urlCfg?.port || 6379);
-  const username = process.env.REDIS_USERNAME || urlCfg?.username || '';
-  const password = process.env.REDIS_PASSWORD || urlCfg?.password || '';
-  const db = Number(process.env.REDIS_DB ?? urlCfg?.db ?? 0);
-  const useTls = envBool('REDIS_TLS', Boolean(urlCfg?.tls));
-  const prefix = (process.env.REDIS_KEY_PREFIX || urlCfg?.keyPrefix || KEY_PREFIX_DEFAULT).trim();
+  // REDIS_URL 为完整连接串时优先于拆分的 REDIS_HOST/PORT 等字段（避免模板默认值干扰）
+  const host = (urlCfg?.host || process.env.REDIS_HOST || '127.0.0.1').trim();
+  const port = Number(urlCfg?.port || process.env.REDIS_PORT || 6379);
+  const username = urlCfg?.username || process.env.REDIS_USERNAME || '';
+  const password = urlCfg?.password || process.env.REDIS_PASSWORD || '';
+  const db = Number(urlCfg?.db ?? process.env.REDIS_DB ?? 0);
+  const useTls = Boolean(urlCfg?.tls) || envBool('REDIS_TLS', false);
+  const prefix = (urlCfg?.keyPrefix || process.env.REDIS_KEY_PREFIX || KEY_PREFIX_DEFAULT).trim();
   const timeoutMs = Math.max(500, Number(process.env.REDIS_TIMEOUT_MS) || 2500);
   return {
     enabled,

@@ -25,6 +25,32 @@ export function ensureEnvFile() {
 }
 ensureEnvFile();
 
+/** 新增可选配置项自动补齐到已有 .env（只追加缺失键，绝不覆盖已有值） */
+const AUTO_MERGE_KEYS = new Set([
+  'OTP_REDIS_ENABLED', 'REDIS_URL', 'REDIS_HOST', 'REDIS_PORT', 'REDIS_USERNAME',
+  'REDIS_PASSWORD', 'REDIS_DB', 'REDIS_TLS', 'REDIS_KEY_PREFIX', 'REDIS_TIMEOUT_MS',
+  'UPDATE_SOURCE',
+]);
+export function ensureEnvKeys(envPath = path.join(ROOT, '.env'), example = path.join(ROOT, '.env.example')) {
+  if (!fs.existsSync(envPath) || !fs.existsSync(example)) return [];
+  const current = fs.readFileSync(envPath, 'utf8').replace(/\r\n?/g, '\n');
+  const lines = fs.readFileSync(example, 'utf8').replace(/\r\n?/g, '\n').split('\n');
+  const missing = [];
+  for (const line of lines) {
+    const m = /^([A-Z][A-Z0-9_]*)\s*=/.exec(line);
+    if (!m || !AUTO_MERGE_KEYS.has(m[1])) continue;
+    if (new RegExp(`^[ \\t]*${m[1]}[ \\t]*=`, 'm').test(current)) continue;
+    missing.push(line);
+  }
+  if (missing.length) {
+    const addition = `\n# ───────────── 自动补齐的可选配置（默认关闭，按需要修改）─────────────\n${missing.join('\n')}\n`;
+    fs.writeFileSync(envPath, current.replace(/\s*$/, '\n') + addition, 'utf8');
+    console.log(`[INFO] 已向 .env 补齐 ${missing.length} 项可选配置（默认值，未覆盖原有配置）`);
+  }
+  return missing;
+}
+ensureEnvKeys();
+
 // 优先使用 dotenv 解析 .env（支持引号/注释/export），未安装依赖时降级到内置轻量解析
 try {
   const dotenv = await import('dotenv');
@@ -50,7 +76,7 @@ export const DATA_DIR = process.env.API_PLATFORM_DATA_DIR
 export const LOG_DIR = (process.env.API_PLATFORM_LOG_DIR || process.env.PM2_LOG_DIR)
   ? path.resolve(process.env.API_PLATFORM_LOG_DIR || process.env.PM2_LOG_DIR)
   : path.join(ROOT, 'logs');
-export const VERSION = '1.1.3';
+export const VERSION = '1.1.4';
 
 const FILE_CONFIG = (() => {
   try {
