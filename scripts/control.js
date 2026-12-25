@@ -234,19 +234,58 @@ async function start(usePm2 = false) {
   fail(`启动超时，请查看日志：${LOG_FILE}`);
 }
 
+/** PID 文件缺失时，按监听端口反查进程（systemd / nohup / 外部托管场景） */
+function findPidByPort(port) {
+  if (IS_WIN) {
+    const r = spawnCmd('netstat', ['-ano'], { encoding: 'utf8', timeout: 5000 });
+    if (r.status !== 0) return null;
+    for (const line of String(r.stdout || '').split(/\r?\n/)) {
+      const m = /^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)/i.exec(line);
+      if (m && Number(m[1]) === Number(port)) return Number(m[2]) || null;
+    }
+    return null;
+  }
+  const ss = spawnCmd('ss', ['-ltnp'], { encoding: 'utf8', timeout: 5000 });
+  if (ss.status === 0) {
+    for (const line of String(ss.stdout || '').split(/\r?\n/)) {
+      if (!line.includes(':' + port + ' ')) continue;
+      const m = /pid=(\d+)/.exec(line);
+      if (m) return Number(m[1]);
+    }
+  }
+  const fuser = spawnCmd('fuser', ['-n', 'tcp', String(port)], { encoding: 'utf8', timeout: 5000 });
+  if (fuser.status === 0) {
+    const m = /(\d+)/.exec(String(fuser.stdout || fuser.stderr || ''));
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
 async function stop() {
   if (pm2AppInfo()) {
     const r = runCapture('pm2', ['stop', PM2_APP], { timeout: 15000 });
     clearPm2Cache();
-    if (r.status === 0) { ok('已通过 PM2 停止服务'); return; }
+    if (r.status === 0) { ok('已通过 PM2 停止服务'); fs.rmSync(PID_FILE, { force: true }); return; }
     warn('PM2 停止失败，尝试按 PID 停止...');
   }
-  const pid = readPid();
-  if (!pid) { warn('未找到 PID 文件（服务可能未运行或由外部进程托管）'); return; }
+  if (!IS_WIN && spawnCmd('systemctl', ['is-active', '--quiet', 'parseflow'], { timeout: 3000 }).status === 0) {
+    const r = spawnCmd('systemctl', ['stop', 'parseflow'], { timeout: 10000 });
+    if (r.status === 0) { ok('已通过 systemd 停止服务'); fs.rmSync(PID_FILE, { force: true }); return; }
+    warn('systemd 停止失败，尝试按端口/PID 停止...');
+  }
+  let pid = readPid();
+  if (!pid || !pidAlive(pid)) {
+    const portPid = findPidByPort(PORT);
+    if (portPid) {
+      info(`PID 文件缺失或失效，已通过端口 ${PORT} 反查到进程 ${portPid}`);
+      pid = portPid;
+    }
+  }
+  if (!pid) { warn('未找到 PID 文件，且端口未检测到监听进程'); return; }
   if (!pidAlive(pid)) { warn(`进程 ${pid} 已不存在`); fs.rmSync(PID_FILE, { force: true }); return; }
   const r = IS_WIN
-    ? spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' })
-    : spawnSync('kill', [String(pid)], { stdio: 'ignore' });
+    ? spawnCmd('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 10000 })
+    : spawnCmd('kill', [String(pid)], { timeout: 10000 });
   if (r.status === 0) ok(`已停止进程 ${pid}`);
   else fail(`停止进程 ${pid} 失败`);
   fs.rmSync(PID_FILE, { force: true });

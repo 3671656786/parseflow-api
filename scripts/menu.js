@@ -60,7 +60,7 @@ function header(state, pm2) {
   console.log(`  ${C.cyan}┌────────────────────────────────────────────────┐${C.rst}`);
   console.log(`    ${C.bold}ParseFlow · 析流${C.rst} ${C.dim}·${C.rst} ${C.bold}一键运维${C.rst}`);
   console.log(`    ${C.gray}v${pkg.version}${C.rst}    ${dot}`);
-  console.log(`    ${C.gray}PM2：${pm2 ? `${C.green}${pm2}${C.rst}${C.gray}` : '未托管（可选，安装 pm2 后可用第 10 项接入）'}${C.rst}`);
+  console.log(`    ${C.gray}PM2：${pm2 ? `${C.green}${pm2}${C.rst}${C.gray}` : '未托管（可选，命令：apikzt start-pm2）'}${C.rst}`);
   console.log(`  ${C.cyan}└────────────────────────────────────────────────┘${C.rst}`);
 }
 function group(t) { console.log(`  ${C.dim}── ${t} ${'─'.repeat(Math.max(2, 34 - t.length))}${C.rst}`); }
@@ -81,7 +81,6 @@ item(1, '启动服务', '自动检查 / 安装依赖');
 item(2, '停止服务');
 item(3, '重启服务');
 item(4, '查看状态', '含版本与健康检查');
-item(10, 'PM2 启动 / 重启', '服务器部署推荐 · 需已安装 pm2');
 console.log('');
 group('依赖与数据');
 item(5, '检查 / 安装依赖');
@@ -91,12 +90,10 @@ console.log('');
 group('代码运维');
 item(8, '在线更新', '仅允许白名单源，不动数据');
 item(9, '查看日志');
-item(11, '下载源测速 / 选择', '白名单：auto / github / githubapi / ghproxy');
 console.log('');
 group('退出');
 item(0, '退出');
 console.log('');
-console.log(`  ${C.dim}控制台 http://127.0.0.1:${port} ｜ /api/v1/media/parse ｜ Linux 可用 apikzt 命令${C.rst}`);
-console.log(`  ${C.dim}PM2：pm2 start ecosystem.config.cjs ｜ node scripts/control.js start-pm2${C.rst}`);
+console.log(`  ${C.dim}端口 ${port} | 控制台 http://127.0.0.1:${port} | apikzt 查看命令行用法${C.rst}`);
 console.log('');
-process.stdout.write(`  ${C.cyan}➜${C.rst} ${C.bold}请选择${C.rst} ${C.dim}[0-11]${C.rst}: `);
+process.stdout.write(`  ${C.cyan}➜${C.rst} ${C.bold}请选择${C.rst} ${C.dim}[0-9]${C.rst}: `);

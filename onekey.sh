@@ -37,7 +37,7 @@ print_header() {
   if [ -n "$pm2_state" ]; then
     echo "    ${C_GREEN}PM2：${pm2_state}${C_RST}"
   else
-    echo "    ${C_GRAY}PM2：未托管（安装 pm2 后可用第 10 项接入）${C_RST}"
+    echo "    ${C_GRAY}PM2：未托管（可选，命令：apikzt start-pm2）${C_RST}"
   fi
   echo "  ${C_CYAN}└────────────────────────────────────────────────┘${C_RST}"
 }
@@ -61,7 +61,6 @@ while true; do
   item 2 "停止服务"
   item 3 "重启服务"
   item 4 "查看状态"   "含版本与健康检查"
-  item 10 "PM2 启动 / 重启" "服务器部署推荐 · 需已安装 pm2"
   echo ""
   group "依赖与数据"
   item 5 "检查 / 安装依赖"
@@ -71,14 +70,13 @@ while true; do
   group "代码运维"
   item 8 "在线更新"   "仅允许白名单源，不动数据"
   item 9 "查看日志"
-  item 11 "下载源测速 / 选择" "auto / github / githubapi / ghproxy"
   echo ""
   group "退出"
   item 0 "退出"
   echo ""
   printf "  ${C_DIM}端口 %s | 控制台 http://127.0.0.1:%s | apikzt 查看命令行用法${C_RST}\n" "$PORT" "$PORT"
   echo ""
-  printf "  ${C_CYAN}➜${C_RST} ${C_B}请选择${C_RST} ${C_DIM}[0-11]${C_RST}: "
+  printf "  ${C_CYAN}➜${C_RST} ${C_B}请选择${C_RST} ${C_DIM}[0-9]${C_RST}: "
   read -r choice
   echo ""
   case "$choice" in
@@ -91,10 +89,8 @@ while true; do
     7) node scripts/control.js restore ;;
     8) node scripts/control.js update ;;
     9) node scripts/control.js logs ;;
-    10) node scripts/control.js start-pm2 ;;
-    11) node scripts/control.js sources ;;
     0) exit 0 ;;
-    *) printf "  ${C_RED}✗ 无效选择${C_RST}：%s（请输入 0-11）\n" "$choice" ;;
+    *) printf "  ${C_RED}✗ 无效选择${C_RST}：%s（请输入 0-9）\n" "$choice" ;;
   esac
   echo ""
   printf "  ${C_DIM}按回车返回菜单...${C_RST}"

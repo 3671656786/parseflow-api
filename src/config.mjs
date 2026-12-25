@@ -50,7 +50,7 @@ export const DATA_DIR = process.env.API_PLATFORM_DATA_DIR
 export const LOG_DIR = (process.env.API_PLATFORM_LOG_DIR || process.env.PM2_LOG_DIR)
   ? path.resolve(process.env.API_PLATFORM_LOG_DIR || process.env.PM2_LOG_DIR)
   : path.join(ROOT, 'logs');
-export const VERSION = '1.1.1';
+export const VERSION = '1.1.2';
 
 const FILE_CONFIG = (() => {
   try {
