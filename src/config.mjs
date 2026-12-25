@@ -11,7 +11,7 @@ export function ensureEnvFile() {
   if (fs.existsSync(envPath)) return false;
   const example = path.join(ROOT, '.env.example');
   const password = randomBytes(12).toString('base64url').replace(/[^A-Za-z0-9]/g, '').slice(0, 16) || 'ParseFlow2026';
-  let text = fs.existsSync(example) ? fs.readFileSync(example, 'utf8') : 'API_PLATFORM_PORT=8790\nAPI_PLATFORM_ADMIN_PASSWORD=\n';
+  let text = fs.existsSync(example) ? fs.readFileSync(example, 'utf8') : 'API_PLATFORM_PORT=8790\nAPI_PLATFORM_ADMIN_USERNAME=admin\nAPI_PLATFORM_ADMIN_PASSWORD=\n';
   text = text.replace(/\r\n?/g, '\n');
   if (/^[ \t]*API_PLATFORM_ADMIN_PASSWORD[ \t]*=/m.test(text)) {
     text = text.replace(/^[ \t]*API_PLATFORM_ADMIN_PASSWORD[ \t]*=.*$/m, `API_PLATFORM_ADMIN_PASSWORD=${password}`);
@@ -19,7 +19,8 @@ export function ensureEnvFile() {
     text = text.replace(/\s*$/, '\n') + `API_PLATFORM_ADMIN_PASSWORD=${password}\n`;
   }
   fs.writeFileSync(envPath, text, 'utf8');
-  console.log(`[INFO] 未检测到 .env，已自动生成（初始管理员：admin / ${password}）`);
+  const username = (process.env.API_PLATFORM_ADMIN_USERNAME || '').trim() || 'admin';
+  console.log(`[INFO] 未检测到 .env，已自动生成（初始管理员：${username} / ${password}）`);
   return true;
 }
 ensureEnvFile();
@@ -76,6 +77,7 @@ export const config = {
   host: process.env.API_PLATFORM_HOST || FILE_CONFIG.host || '0.0.0.0',
   // 端口以 .env / 环境变量为准；无 .env 时固定默认 8790（网站与 API 共用同一端口）
   port: intEnv('API_PLATFORM_PORT', 8790),
+  adminUsername: (process.env.API_PLATFORM_ADMIN_USERNAME || '').trim() || FILE_CONFIG.adminUsername || 'admin',
   adminPassword: (process.env.API_PLATFORM_ADMIN_PASSWORD || '').trim() || FILE_CONFIG.adminPassword || '',
   defaultRateLimit: intEnv('API_PLATFORM_RATE_LIMIT', FILE_CONFIG.defaultRateLimit || 60),
   corsOrigins,

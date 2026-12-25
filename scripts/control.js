@@ -88,25 +88,43 @@ function pm2Available() {
   return runCapture('pm2', ['--version'], { timeout: 5000 }).status === 0;
 }
 
-/** 读取 PM2 中本应用状态；未托管返回 null */
-function pm2AppInfo() {
-  if (!pm2Available()) return null;
-  const r = runCapture('pm2', ['jlist'], { timeout: 6000 });
-  if (r.status !== 0) return null;
+function parsePm2List(stdout) {
+  const s = String(stdout || '');
+  const a = s.indexOf('[');
+  const b = s.lastIndexOf(']');
+  if (a < 0 || b <= a) return [];
   try {
-    const list = JSON.parse(r.stdout || '[]');
-    const app = (Array.isArray(list) ? list : []).find((a) => a && (a.name === PM2_APP || a.pm2_env?.name === PM2_APP));
-    if (!app || !app.pm2_env) return null;
-    const startedAt = Number(app.pm2_env.pm_uptime) || 0;
-    return {
-      status: app.pm2_env.status || 'unknown',
-      pid: app.pid || 0,
-      restarts: Number(app.pm2_env.restart_time) || 0,
-      uptimeMs: startedAt && app.pm2_env.status === 'online' ? Math.max(0, Date.now() - startedAt) : 0,
-      cwd: app.pm2_env.pm_cwd || '',
-      script: app.pm2_env.pm_exec_path || '',
-    };
-  } catch { return null; }
+    const v = JSON.parse(s.slice(a, b + 1));
+    return Array.isArray(v) ? v : [];
+  } catch { return []; }
+}
+
+let pm2Cache = { at: 0, info: null };
+function clearPm2Cache() { pm2Cache = { at: 0, info: null }; }
+
+/** 读取 PM2 中本应用状态；未托管返回 null（短时缓存，状态变更后清除） */
+function pm2AppInfo() {
+  if (Date.now() - pm2Cache.at < 1500) return pm2Cache.info;
+  let info = null;
+  if (pm2Available()) {
+    const r = runCapture('pm2', ['jlist'], { timeout: 6000 });
+    if (r.status === 0) {
+      const app = parsePm2List(r.stdout).find((a) => a && (a.name === PM2_APP || a.pm2_env?.name === PM2_APP));
+      if (app?.pm2_env) {
+        const startedAt = Number(app.pm2_env.pm_uptime) || 0;
+        info = {
+          status: app.pm2_env.status || 'unknown',
+          pid: app.pid || 0,
+          restarts: Number(app.pm2_env.restart_time) || 0,
+          uptimeMs: startedAt && app.pm2_env.status === 'online' ? Math.max(0, Date.now() - startedAt) : 0,
+          cwd: app.pm2_env.pm_cwd || '',
+          script: app.pm2_env.pm_exec_path || '',
+        };
+      }
+    }
+  }
+  pm2Cache = { at: Date.now(), info };
+  return info;
 }
 
 function pm2Summary() {
@@ -133,6 +151,7 @@ function pm2StartApp() {
     return false;
   }
   runCapture('pm2', ['save'], { timeout: 8000 });
+  clearPm2Cache();
   return true;
 }
 
@@ -218,6 +237,7 @@ async function start(usePm2 = false) {
 async function stop() {
   if (pm2AppInfo()) {
     const r = runCapture('pm2', ['stop', PM2_APP], { timeout: 15000 });
+    clearPm2Cache();
     if (r.status === 0) { ok('已通过 PM2 停止服务'); return; }
     warn('PM2 停止失败，尝试按 PID 停止...');
   }
@@ -236,6 +256,7 @@ async function restart() {
   if (pm2AppInfo()) {
     if (!installDeps()) return;
     const r = runCapture('pm2', ['restart', PM2_APP, '--update-env'], { timeout: 20000 });
+    clearPm2Cache();
     if (r.status === 0) {
       runCapture('pm2', ['save'], { timeout: 8000 });
       const h = await waitHealth(40);

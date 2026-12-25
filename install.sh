@@ -84,8 +84,10 @@ if [ ! -f "$TARGET/.env" ]; then
   PASSWORD="$(openssl rand -base64 12 | tr -dc 'A-Za-z0-9@#%_' | head -c 16 || true)"
   [ -z "$PASSWORD" ] && PASSWORD="ParseFlow@$(date +%s)"
   cp "$TARGET/.env.example" "$TARGET/.env"
+  ADMIN_USER="$(grep -E '^API_PLATFORM_ADMIN_USERNAME=' "$TARGET/.env" | head -1 | cut -d= -f2)"
+  ADMIN_USER="${ADMIN_USER:-admin}"
   sed -i "s|^API_PLATFORM_ADMIN_PASSWORD=.*|API_PLATFORM_ADMIN_PASSWORD=${PASSWORD}|" "$TARGET/.env"
-  info "已生成 .env，初始管理员：admin / ${PASSWORD}"
+  info "已生成 .env，初始管理员：${ADMIN_USER} / ${PASSWORD}"
 else
   info "已存在 .env，保留原配置"
 fi
@@ -104,23 +106,45 @@ if [ "$(id -u)" -eq 0 ] && [ -f "$TARGET/scripts/register-cli.sh" ]; then
   bash "$TARGET/scripts/register-cli.sh" "$TARGET" || warn "系统命令注册失败，可稍后手动执行"
 fi
 
-# 6. 启动服务（systemd / PM2 / 内置后台进程 三选一，均保留 data 与 .env）
-if systemctl is-active --quiet parseflow 2>/dev/null; then
-  info "检测到 parseflow.service 已在运行，直接通过 systemd 管理"
-elif [ "${USE_PM2:-0}" = "1" ]; then
-  if ! command -v pm2 >/dev/null 2>&1; then
-    info "安装 PM2..."
-    npm install -g pm2 || warn "PM2 安装失败，回退为内置后台进程启动"
+# 6. 启动服务（保留 data 与 .env；有进程时询问是否重启；检测到 pm2 直接调用）
+if [ "${USE_PM2:-0}" = "1" ] && ! command -v pm2 >/dev/null 2>&1; then
+  info "安装 PM2..."
+  npm install -g pm2 || warn "PM2 安装失败，回退为内置后台进程启动"
+fi
+
+PORT_NUM="$(grep -E '^API_PLATFORM_PORT=' "$TARGET/.env" 2>/dev/null | head -1 | cut -d= -f2)"
+PORT_NUM="${PORT_NUM:-8790}"
+PORT_BUSY=0
+if command -v ss >/dev/null 2>&1; then
+  ss -ltn 2>/dev/null | grep -q ":${PORT_NUM} " && PORT_BUSY=1
+elif command -v netstat >/dev/null 2>&1; then
+  netstat -ltn 2>/dev/null | grep -q ":${PORT_NUM} " && PORT_BUSY=1
+elif curl -fsS --max-time 2 "http://127.0.0.1:${PORT_NUM}/health" >/dev/null 2>&1; then
+  PORT_BUSY=1
+fi
+
+if [ "$PORT_BUSY" = "1" ] || systemctl is-active --quiet parseflow 2>/dev/null || node "$TARGET/scripts/control.js" pm2-status 2>/dev/null | grep -q "online"; then
+  info "检测到已有实例在运行（端口 ${PORT_NUM}）"
+  REPLY="${API_PLATFORM_RESTART:-}"
+  if [ -z "$REPLY" ] && [ -r /dev/tty ] && [ -t 1 ]; then
+    read -r -p "  是否重启现有服务？[y/N]: " REPLY < /dev/tty || REPLY=""
   fi
-  if command -v pm2 >/dev/null 2>&1; then
-    info "使用 PM2 启动（ecosystem.config.cjs）..."
-    pm2 start "$TARGET/ecosystem.config.cjs" --update-env || node scripts/control.js start
-    pm2 save >/dev/null 2>&1 || true
-  else
-    node scripts/control.js start
-  fi
+  case "$REPLY" in
+    y|Y|yes|YES|1)
+      info "重启服务..."
+      node "$TARGET/scripts/control.js" restart
+      ;;
+    *)
+      info "保留现有进程，跳过本次启动（如需重启：apikzt restart 或 bash onekey.sh）"
+      ;;
+  esac
+elif command -v pm2 >/dev/null 2>&1; then
+  info "检测到 pm2，直接调用 pm2 启动"
+  cd "$TARGET"
+  pm2 start ecosystem.config.cjs --update-env 2>/dev/null || pm2 restart parseflow-api
+  pm2 save >/dev/null 2>&1 || true
 else
-  node scripts/control.js start
+  node "$TARGET/scripts/control.js" start
 fi
 
 echo ""

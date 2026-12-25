@@ -83,7 +83,7 @@ try {
     env: {
       ...process.env,
       API_PLATFORM_HOST: '127.0.0.1', API_PLATFORM_PORT: String(PORT),
-      API_PLATFORM_DATA_DIR: TMP, API_PLATFORM_ADMIN_PASSWORD: 'stress123456',
+      API_PLATFORM_DATA_DIR: TMP, API_PLATFORM_ADMIN_USERNAME: 'admin', API_PLATFORM_ADMIN_PASSWORD: 'stress123456',
       API_PLATFORM_TRUSTED_PROXIES: '127.0.0.1',
     },
     stdio: 'ignore',

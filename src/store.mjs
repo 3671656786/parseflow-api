@@ -9,7 +9,7 @@ import { randomBytes, randomInt, scrypt, scryptSync, timingSafeEqual, createCiph
 import { promisify } from 'node:util';
 
 const scryptAsync = promisify(scrypt);
-import { DATA_DIR, ensureDataDir } from './config.mjs';
+import { DATA_DIR, ensureDataDir, config } from './config.mjs';
 
 const FILES = {
   db: path.join(DATA_DIR, 'db.json'),
@@ -213,13 +213,13 @@ export function decryptSecret(payload) {
 export function ensureAdmin() {
   const d = db();
   const admin = d.users.find((u) => u.role === 'admin');
-  if (admin) return { admin, generated: false };
+  if (admin) return { admin, generated: false, username: admin.username };
 
   const password = (process.env.API_PLATFORM_ADMIN_PASSWORD || '').trim() || randomBytes(9).toString('base64url');
   const { salt, hash } = hashSecret(password);
   const user = {
     id: randomBytes(8).toString('hex'),
-    username: 'admin',
+    username: config.adminUsername,
     passwordSalt: salt,
     passwordHash: hash,
     role: 'admin',
@@ -232,7 +232,7 @@ export function ensureAdmin() {
   };
   d.users.unshift(user);
   saveDb();
-  return { admin: user, generated: true, password };
+  return { admin: user, generated: true, password, username: user.username };
 }
 
 /* ───────────── 用户 ───────────── */

@@ -216,7 +216,7 @@ try {
   const newLog = path.join(LOG_DIR, 'parseflow.log');
   if (fs.existsSync(legacyLog) && !fs.existsSync(newLog)) fs.renameSync(legacyLog, newLog);
 } catch { /* ignore */ }
-const { generated, password } = ensureAdmin();
+const { generated, password, username } = ensureAdmin();
 loadTasks();
 // 未启用 Redis 时：验证码存本地数据库表，定期清理过期行（每 10 分钟）
 startOtpCleanup(10 * 60_000);
@@ -270,7 +270,9 @@ server.listen(config.port, config.host, () => {
   console.log('  ├─────────────────────────────────────────────────────┤');
   console.log(`  │  控制台：http://${shownHost}:${config.port}`.padEnd(56) + '│');
   console.log(`  │  开放接口：http://${shownHost}:${config.port}/api/v1/media/parse`.padEnd(56) + '│');
-  console.log(`  │  管理员：admin / ${String(password).slice(0, 24)}`.padEnd(56) + '│');
+  const shownPass = generated ? String(password || '').slice(0, 24)
+    : (config.adminPassword ? '由 .env 配置' : '已设置（不显示）');
+  console.log(`  │  管理员：${username} / ${shownPass}`.padEnd(56) + '│');
   if (generated) console.log('  │  ↑ 首次生成的初始密码（请妥善保存，可随时修改）        │');
   console.log('  ╰─────────────────────────────────────────────────────╯');
   console.log('');

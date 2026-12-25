@@ -229,8 +229,17 @@ export async function safeUpdate({ install = true, timeoutMs = 120000, source = 
       log,
     };
   }
+  const trackedData = run('git', ['ls-files', 'data/'], { timeout: 8000 });
+  if (trackedData.ok && trackedData.stdout) {
+    return {
+      ok: false,
+      message: '检测到 data/ 目录被 git 跟踪，为防止覆盖数据已中止更新',
+      log,
+    };
+  }
   const backup = backupData();
   push(`已备份 ${backup.files} 个文件到 ${backup.dir}`);
+  const dataBefore = ['data/secret.json', 'data/db.json', '.env'].filter((r) => fs.existsSync(path.join(ROOT, r)));
   const branch = info.branch && info.branch !== 'HEAD' ? info.branch : 'main';
   const before = info.commit;
   const release = await fetchLatestRelease({ source, timeoutMs: 8000 });
@@ -250,6 +259,11 @@ export async function safeUpdate({ install = true, timeoutMs = 120000, source = 
       try { if (fs.existsSync(path.join(ROOT, sh))) fs.chmodSync(path.join(ROOT, sh), 0o755); } catch { /* ignore */ }
     }
   }
+  const missing = dataBefore.filter((rel) => !fs.existsSync(path.join(ROOT, rel)));
+  if (missing.length) {
+    return { ok: false, message: `更新后数据文件缺失：${missing.join('、')}，请从备份 ${backup.dir} 恢复`, log, backup: backup.dir };
+  }
+  push('已确认 data/ 与 .env 未被覆盖');
   const after = run('git', ['rev-parse', '--short', 'HEAD'], { timeout: 8000 });
   const newCommit = after.ok ? after.stdout : before;
   const updated = newCommit !== before;

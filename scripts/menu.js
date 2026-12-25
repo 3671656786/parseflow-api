@@ -39,12 +39,16 @@ function pm2State() {
   try {
     const isWin = process.platform === 'win32';
     const r = spawnSync(isWin ? 'pm2 jlist' : 'pm2', isWin ? [] : ['jlist'], {
-      cwd: ROOT, encoding: 'utf8', timeout: 2000, windowsHide: true,
+      cwd: ROOT, encoding: 'utf8', timeout: 4000, windowsHide: true,
       shell: isWin,
     });
     if (r.status !== 0) return '';
-    const list = JSON.parse(r.stdout || '[]');
-    const app = (Array.isArray(list) ? list : []).find((a) => a && (a.name === 'parseflow-api' || a.pm2_env?.name === 'parseflow-api'));
+    const out = String(r.stdout || '');
+    const a = out.indexOf('[');
+    const b = out.lastIndexOf(']');
+    if (a < 0 || b <= a) return '';
+    const list = JSON.parse(out.slice(a, b + 1));
+    const app = (Array.isArray(list) ? list : []).find((x) => x && (x.name === 'parseflow-api' || x.pm2_env?.name === 'parseflow-api'));
     if (!app?.pm2_env) return '';
     return `${app.pm2_env.status}${app.pid ? ` · PID ${app.pid}` : ''} · 重启 ${Number(app.pm2_env.restart_time) || 0} 次`;
   } catch { return ''; }
@@ -76,16 +80,16 @@ group('服务控制');
 item(1, '启动服务', '自动检查 / 安装依赖');
 item(2, '停止服务');
 item(3, '重启服务');
-item(4, '查看状态', '含版本、健康检查与 PM2');
+item(4, '查看状态', '含版本与健康检查');
 item(10, 'PM2 启动 / 重启', '服务器部署推荐 · 需已安装 pm2');
 console.log('');
 group('依赖与数据');
 item(5, '检查 / 安装依赖');
-item(6, '备份数据', '数据 / .env / config.json');
+item(6, '备份数据', '密钥与数据库快照');
 item(7, '恢复数据', '从最近备份');
 console.log('');
 group('代码运维');
-item(8, '在线更新', '仅允许白名单仓库与下载源，不覆盖本地改动');
+item(8, '在线更新', '仅允许白名单源，不动数据');
 item(9, '查看日志');
 item(11, '下载源测速 / 选择', '白名单：auto / github / githubapi / ghproxy');
 console.log('');
