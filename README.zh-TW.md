@@ -15,6 +15,7 @@
 - 🧩 **支援含連結文字**：`text` 參數可直接傳入整段中文分享文案，自動擷取連結
 - 🛡️ **完整營運 SaaS**：前台體驗頁、使用者中心、管理後台、註冊登入、API Key、積分扣費、三級 QPS 限流、呼叫日誌
 - 📚 **API 文件與範例**：網站內建完整文件與線上除錯，附 Node.js / TypeScript / PHP / cURL 可執行範例
+- ▶️ **前端線上觀看**：解析結果頁直接播放（瀏覽器直連 CDN，流量不經過本站伺服器）；B 站用官方嵌入播放器，其他平台直連；防盜鏈 403 直鏈可用 `examples/nodejs/local-player-proxy.mjs` 本機代理觀看／下載
 - 🤖 **咔咔珂外掛適配**：`integrations/kakake-plugin/kakake-plugin-parseflow` 可直接放入 kakake 的 `plugins/`
 - ⬆️ **一鍵腳本**：Windows / Linux 雙端 `install.*` 與 `onekey.*`，Linux 註冊系統指令 `apikzt`
 - 🌏 **跨系統與反向代理**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真實 IP 辨識（防偽造）

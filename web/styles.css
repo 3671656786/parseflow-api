@@ -450,3 +450,18 @@ pre.code {
   .app-shell .container { padding: 14px 12px 36px; }
   .section-head h1 { font-size: 21px; }
 }
+
+/* ───────── 前端在线播放器（浏览器直连 CDN，流量不经过服务端） ───────── */
+.player-shell { margin-top: 16px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--surface-sunken); }
+.player-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; background: var(--surface-card); border-bottom: 1px solid var(--line); }
+.player-bar strong { font-size: 13px; color: var(--text-strong); }
+.player-hint { display: block; font-size: 11px; color: var(--text-subtle); margin-top: 2px; }
+.player-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.player-frame { position: relative; background: #111; aspect-ratio: 16 / 9; width: 100%; }
+.video-player, .player-frame iframe { display: block; width: 100%; height: 100%; border: 0; background: #000; }
+.player-note { margin: 0; padding: 9px 14px; font-size: 11.5px; line-height: 1.6; color: var(--text-subtle); background: var(--surface-card); border-top: 1px solid var(--line); }
+@media (max-width: 600px) {
+  .player-bar { padding: 9px 10px; }
+  .player-frame { aspect-ratio: 16 / 10; }
+  .player-actions .btn { padding: 4px 9px; font-size: 11.5px; }
+}

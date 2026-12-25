@@ -505,7 +505,22 @@ const EN_PHRASES = [
   ['批量填充', 'Fill all'],
   ['单次积分', 'Credits / call'],
   ['分组', 'Group'],
+  ['下载直链所需请求头（Referer / UA 提示）', 'Request headers for direct download (Referer / UA hints)'],
+  ['平台字幕或歌词（部分平台）', 'Platform subtitles or lyrics (some platforms)'],
+  ['实况图（封面 + 动态片段）', 'Live photos (cover + motion clip)'],
+
+  ['在线观看', 'Watch Online'],
+  ['复制地址', 'Copy URL'],
+  ['复制直链', 'Copy direct link'],
+  ['新窗口打开', 'Open in new tab'],
+  ['下载视频', 'Download video'],
+  ['打开直链', 'Open direct link'],
+  ['B 站官方嵌入播放器 · 浏览器直连 B 站，不经过本站服务器', 'Official Bilibili embed player · streams straight from Bilibili, never through our server'],
+  ['浏览器直连 CDN 播放，不经过本站服务器', 'Streams directly from the CDN in your browser, never through our server'],
+  ['CDN 直链带 Referer 校验，页面内无法直接下载；需要离线保存文件请接入客户端按 API 返回的 downloadHeaders 下载。', 'This CDN link enforces Referer checks, so in-page download is unavailable; use the API downloadHeaders in a client to save it locally.'],
+  ['当前平台 CDN 限制了跨源直接播放（常见于防盗链），可点击「新窗口打开」或「下载视频」，也可以复制地址到本地播放器打开。', 'This CDN blocks cross-origin playback (hotlink protection). Use Open in new tab / Download video, or copy the URL into a local player.'],
 ];
+
 
 const TW_PHRASE_RE = new RegExp(TW_PHRASES.map(([k]) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length).join('|'), 'g');
 const TW_PHRASE_MAP = new Map(TW_PHRASES);

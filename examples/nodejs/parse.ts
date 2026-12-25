@@ -19,6 +19,7 @@ interface MediaData {
   videoUrl: string | null;
   images: string[];
   audioUrl: string;
+  downloadHeaders?: Record<string, string>;
 }
 
 const baseUrl = process.env.API_BASE_URL ?? 'http://127.0.0.1:8790';
@@ -40,6 +41,8 @@ async function parse(text: string): Promise<MediaData> {
 
 parse(text).then((d) => {
   console.log(d.platformName, '|', d.title, '|', d.videoUrl ?? d.cover);
+  console.log('下载请求头：', d.downloadHeaders ?? {});
+  console.log('提示：部分平台 CDN 有防盗链，浏览器直开可能 403；可用 examples/nodejs/local-player-proxy.mjs 本地播放。');
 }).catch((e: unknown) => {
   console.error('解析失败:', e instanceof Error ? e.message : e);
   process.exitCode = 1;

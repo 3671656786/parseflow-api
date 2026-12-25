@@ -64,7 +64,7 @@ async function api(path, options = {}) {
 function codeExamples(baseUrl, apiKey) {
   const base = baseUrl || location.origin;
   const key = apiKey || 'YOUR_API_KEY';
-  const tip = '# 提示：把 API_BASE_URL / API_KEY 配到环境变量，TEXT 或命令行参数换成任意分享链接';
+  const tip = '# 提示：把 API_BASE_URL / API_KEY 配到环境变量，TEXT 或命令行参数换成任意分享链接\n# 直链防盗链：按响应 data.downloadHeaders 在客户端下载；本地观看可运行 examples/nodejs/local-player-proxy.mjs';
   return {
     curl: `${tip}
 BASE="\${API_BASE_URL:-${base}}"
@@ -301,6 +301,39 @@ async function loadExtras() {
 
 /* ───────────── 前台体验页（截图同款解析面板） ───────────── */
 
+/** 前端在线播放器：浏览器直连 CDN，流量不经过本站服务器 */
+function playerHtml(d) {
+  if (!d || !d.videoUrl) return '';
+  const text = String(state.parseInput || '');
+  const bv = d.platform === 'blbl' ? (/(BV[0-9A-Za-z]{10})/.exec(text)?.[1] || /(BV[0-9A-Za-z]{10})/.exec(d.title || '')?.[1] || '') : '';
+  if (bv) {
+    const src = `https://player.bilibili.com/player.html?bvid=${bv}&page=1&high_quality=1&danmaku=0&autoplay=0`;
+    return `<div class="player-shell">
+      <div class="player-bar"><div><strong>在线观看</strong><span class="player-hint">B 站官方嵌入播放器 · 浏览器直连 B 站，不经过本站服务器</span></div>
+        <div class="player-actions"><button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(d.videoUrl)}">复制直链</button>
+        <a class="btn btn-soft btn-sm" href="${esc(d.videoUrl)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">打开直链</a></div></div>
+      <div class="player-frame"><iframe src="${esc(src)}" title="Bilibili Player" loading="lazy" allowfullscreen referrerpolicy="no-referrer" allow="autoplay; fullscreen; picture-in-picture"></iframe></div>
+      <p class="player-note">CDN 直链带 Referer 校验，页面内无法直接下载；需要离线保存文件请接入客户端按 API 返回的 downloadHeaders 下载。</p>
+    </div>`;
+  }
+  return `<div class="player-shell">
+    <div class="player-bar"><div><strong>在线观看</strong><span class="player-hint">浏览器直连 CDN 播放，不经过本站服务器</span></div>
+      <div class="player-actions"><button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(d.videoUrl)}">复制地址</button>
+      <a class="btn btn-soft btn-sm" href="${esc(d.videoUrl)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">新窗口打开</a>
+      <a class="btn btn-soft btn-sm" href="${esc(d.videoUrl)}" download referrerpolicy="no-referrer">下载视频</a></div></div>
+    <div class="player-frame"><video id="pfPlayer" class="video-player" controls playsinline preload="metadata" referrerpolicy="no-referrer" src="${esc(d.videoUrl)}"></video></div>
+    <p class="player-note" id="playerNote" hidden>当前平台 CDN 限制了跨源直接播放（常见于防盗链），可点击「新窗口打开」或「下载视频」，也可以复制地址到本地播放器打开。</p>
+  </div>`;
+}
+
+function wirePlayer() {
+  const v = $('#pfPlayer');
+  if (!v) return;
+  const showNote = () => { const n = $('#playerNote'); if (n) n.hidden = false; };
+  v.addEventListener('error', showNote, { once: true });
+  if (v.error) showNote();
+}
+
 function renderParseResult(r) {
   if (!r) return '';
   if (!r.ok) {
@@ -328,7 +361,8 @@ function renderParseResult(r) {
       </div>
     </div>
     <table class="kv-table">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>
-    ${d.videoUrl ? `<div class="btn-row"><a class="btn btn-primary btn-sm" href="${esc(d.videoUrl)}" target="_blank" rel="noopener">打开视频直链</a>
+    ${playerHtml(d)}
+    ${d.videoUrl ? `<div class="btn-row"><a class="btn btn-primary btn-sm" href="${esc(d.videoUrl)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">打开视频直链</a>
       <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(d.videoUrl)}">复制视频地址</button></div>` : ''}
     ${d.audioUrl ? `<div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(d.audioUrl)}">复制音频地址</button></div>` : ''}
     ${Array.isArray(d.images) && d.images.length ? `<div class="gallery">${d.images.slice(0, 24).map((img) => {
@@ -771,9 +805,12 @@ function renderDocs() {
           ['tags', 'string[]', '标签列表'],
           ['duration', 'number|null', '时长（秒）'],
           ['publishTime', 'string', '发布时间'],
+          ['downloadHeaders', 'object', '下载直链所需请求头（Referer / UA 提示）'],
+          ['subtitles', 'array', '平台字幕或歌词（部分平台）'],
+          ['liveItems', 'array', '实况图（封面 + 动态片段）'],
         ].map(([k, t, d]) => `<tr><td class="mono">${k}</td><td class="mono">${t}</td><td>${d}</td></tr>`).join('')}
       </tbody></table></div>
-      <p class="card-sub" style="margin:12px 0 0">外层统一信封：<span class="mono">{ ok, code, message, requestId, data, meta }</span>，meta 含 api / version / elapsedMs / rateLimit。</p>
+      <p class="card-sub" style="margin:12px 0 0">外层统一信封：<span class="mono">{ code, message, requestId, data, meta }</span>，meta 含 api / version / elapsedMs / rateLimit。</p>
     </div>
     <div class="card"><h3 class="card-title">错误码</h3>
       <div class="table-wrap"><table class="data"><thead><tr><th>HTTP</th><th>code</th><th>说明</th></tr></thead><tbody>
@@ -795,7 +832,7 @@ function renderDocs() {
       <pre class="code"><code>${esc(codes[state.exampleLang] || codes.nodejs)}</code></pre>
       <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="copy-code">复制代码</button>
       <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(baseUrl + '/api/v1/media/parse')}">复制接口地址</button></div>
-      <div class="warn-box" style="margin-top:14px">仓库内还附带可直接运行的完整文件：<span class="mono">examples/nodejs/parse.mjs</span>、<span class="mono">examples/nodejs/parse.ts</span>、<span class="mono">examples/php/parse.php</span>。</div>
+      <div class="warn-box" style="margin-top:14px">仓库内还附带可直接运行的完整文件：<span class="mono">examples/nodejs/parse.mjs</span>、<span class="mono">examples/nodejs/parse.ts</span>、<span class="mono">examples/php/parse.php</span>；本地在线观看用 <span class="mono">examples/nodejs/local-player-proxy.mjs</span>。<br>注意：部分平台 CDN 有防盗链校验（如 B 站校验 Referer、抖音拒绝站外 Referer），浏览器直接打开裸链可能 403；请按返回的 <span class="mono">downloadHeaders</span> 在客户端下载，或用本地播放代理（流量不经过本站服务器）。</div>
     </div>`;
   } else if (state.docsTab === 'try') {
     content = `<div class="card"><h3 class="card-title">在线调试</h3>
@@ -913,6 +950,7 @@ function renderView() {
     else if (state.route === 'docs') renderDocs();
     else renderHome();
     applyI18n(app, getLang());
+    wirePlayer();
   } catch (e) {
     console.error('[渲染异常]', e);
     app.innerHTML = `<div class="card"><div class="empty">界面渲染异常：${esc(e?.message || e)}</div></div>`;

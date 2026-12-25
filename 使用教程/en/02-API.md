@@ -39,3 +39,10 @@ You can also change the example base URL live in the site's "User Center → Exa
 
 ## Direct links, zero bandwidth proxy
 The server returns direct downloadable CDN URLs plus `downloadHeaders` hints. It never reads or streams media bytes; downloads go straight from the client to the CDN.
+
+**Why do bare CDN links return 403 in a browser?** Some platforms enforce hotlink checks (Bilibili requires `Referer: https://www.bilibili.com/`; Douyin rejects foreign Referers). Browsers cannot set a custom Referer, so bare links opened from the page get 403. The built-in player embeds Bilibili's official player and uses `referrerpolicy="no-referrer"` for other platforms.
+
+To watch/download locally with proper headers without using server bandwidth, run the bundled local-only proxy:/n```bash
+node examples/nodejs/local-player-proxy.mjs
+# open http://127.0.0.1:8788/?url=<encoded-cdn-url>&platform=blbl
+```

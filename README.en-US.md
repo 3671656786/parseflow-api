@@ -15,6 +15,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 - 🧩 **Share-text input**: pass an entire share message containing a URL; the link is extracted automatically
 - 🛡️ **Complete SaaS ops**: landing demo page, user center, admin console, registration/login, API keys, credit billing, 3-tier QPS rate limiting, call logs
 - 📚 **Built-in API docs**: full reference, runnable Node.js / TypeScript / PHP / cURL examples, live playground
+- ▶️ **In-page playback**: results play directly from the CDN in the browser (no server relay); Bilibili uses the official embed player, other platforms stream directly; for 403 hotlink-protected CDN links use `examples/nodejs/local-player-proxy.mjs` as a local-only proxy
 - 🤖 **kakake plugin adapter**: `integrations/kakake-plugin/kakake-plugin-parseflow` drops straight into kakake's `plugins/`
 - ⬆️ **One-click scripts**: `install.*` and `onekey.*` for Windows and Linux; Linux system command `apikzt`
 - 🌏 **Cross-platform & reverse proxy**: Ubuntu 22.04 systemd / Docker Compose; trusted Nginx real-IP detection

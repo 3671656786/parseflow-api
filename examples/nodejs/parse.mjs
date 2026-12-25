@@ -27,6 +27,8 @@ async function main() {
   console.log('视频：', d.videoUrl || '（无）');
   console.log('图集：', d.images?.length || 0, '张');
   console.log('耗时：', json.meta?.elapsedMs, 'ms');
+  console.log('下载请求头（供客户端直连 CDN 时使用）：', JSON.stringify(d.downloadHeaders || {}));
+  console.log('提示：浏览器直接打开部分平台直链会因防盗链返回 403，可在本地运行 local-player-proxy.mjs 播放，或按 downloadHeaders 用脚本下载。');
 }
 
 main().catch((e) => { console.error(e); process.exitCode = 1; });

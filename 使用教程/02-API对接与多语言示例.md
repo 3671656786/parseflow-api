@@ -59,3 +59,11 @@ curl -X POST "$API_BASE_URL/api/v1/media/parse" \
 - `POST /api/v1/media/inspect` `{ "url": "https://...", "platform": "blbl" }` → HEAD 探测直链状态与所需下载请求头
 
 **下载流量说明**：服务器只返回可直接下载的 CDN 直链与 `downloadHeaders`（Referer/UA 提示），不读取、不代理文件本体，下载流量由客户端直连 CDN，不消耗服务器带宽。
+
+**为什么浏览器直接打开直链会 403？** 部分平台 CDN 有防盗链校验（如 B 站要求 `Referer: https://www.bilibili.com/`，抖音要求不带站外 Referer）。浏览器 JS/`<video>` 无法自定义 Referer，所以裸链在浏览器直接打开会 403；站内播放器已对 B 站使用官方嵌入播放器，其它平台使用 `referrerpolicy="no-referrer"` 直连。
+
+如需在本地浏览器观看/下载任意平台：运行客户端自带的本机代理（流量只经过你本机，不经过 ParseFlow 服务器）：
+```bash
+node examples/nodejs/local-player-proxy.mjs
+# 打开 http://127.0.0.1:8788/?url=<URL编码的直链>&platform=blbl
+```

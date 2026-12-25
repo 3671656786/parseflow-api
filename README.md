@@ -17,6 +17,7 @@
 - 🧩 **支持含链接文本**：`text` 参数直接吃整段中文分享文案，自动提取链接
 - 🛡️ **完整运营 SaaS**：前台体验页、用户中心、管理后台、注册登录、API Key、积分扣费、三级 QPS 限流、调用日志
 - 📚 **API 文档与示例**：网站内置完整文档与在线调试，附带 Node.js / TypeScript / PHP / cURL 可运行示例
+- ▶️ **前端在线观看**：解析结果页直接播放（浏览器直连 CDN，流量不经过本站服务器）；B 站用官方嵌入播放器，其它平台直连；防盗链 403 直链可用 `examples/nodejs/local-player-proxy.mjs` 本机代理观看/下载
 - 🤖 **咔咔珂插件适配**：`integrations/kakake-plugin/kakake-plugin-parseflow` 可直接装入 kakake 的 `plugins/`
 - ⬆️ **一键脚本**：Windows / Linux 双端 `install.*` 与 `onekey.*`，Linux 注册系统命令 `apikzt`
 - 🌏 **跨系统与反代**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真实 IP 识别（防伪造）

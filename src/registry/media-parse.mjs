@@ -58,6 +58,27 @@ function normalizeBuiltin(r) {
   };
 }
 
+/** 把 aweme 播放中转地址解析为可直接下载的 CDN 直链（不携带 Referer） */
+async function resolvePlayRedirect(url) {
+  if (!url || !/aweme\.snssdk\.com\/aweme\/v1\/play\//i.test(url)) return url;
+  let current = url;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const res = await fetch(current, {
+        method: 'GET', redirect: 'manual',
+        headers: { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1' },
+        signal: AbortSignal.timeout(6000),
+      });
+      const loc = res.headers.get('location');
+      if (!loc) break;
+      const next = new URL(loc, current).toString();
+      current = next;
+      if (!/aweme\.snssdk\.com\/aweme\/v1\/play\//i.test(current)) return current;
+    } catch { break; }
+  }
+  return current || url;
+}
+
 export const mediaParseApi = {
   id: 'media.parse',
   path: '/api/v1/media/parse',
@@ -143,7 +164,15 @@ export const mediaParseApi = {
       if (builtin) {
         const r = await parseMedia(text);
         if (r.ok) {
-          const data = { ...normalizeBuiltin(r), downloadHeaders: DOWNLOAD_HEADERS[builtin] || { 'User-Agent': 'Mozilla/5.0' }, cached: false };
+          const nb = normalizeBuiltin(r);
+          if (nb.videoUrl) {
+            const direct = await resolvePlayRedirect(nb.videoUrl);
+            if (direct && direct !== nb.videoUrl) {
+              nb.videoList = [...new Set([direct, ...(nb.videoList || []).map((u) => (u === nb.videoUrl ? direct : u))])];
+              nb.videoUrl = direct;
+            }
+          }
+          const data = { ...nb, downloadHeaders: DOWNLOAD_HEADERS[builtin] || { 'User-Agent': 'Mozilla/5.0' }, cached: false };
           cacheSet(ck, data);
           return { status: 200, code: 0, message: 'ok', data };
         }
@@ -175,6 +204,7 @@ export const mediaParseApi = {
     return {
       nodejs: `// Node.js 18+（内置 fetch，零依赖）
 // 运行：API_BASE_URL=https://your-domain API_KEY=apk_xxx node parse.mjs "粘贴任意链接或含链接文本"
+// 下载/播放提示：按 data.downloadHeaders 客户端下载；本地观看用 examples/nodejs/local-player-proxy.mjs
 const BASE = process.env.API_BASE_URL || '${baseUrl}';
 const API_KEY = process.env.API_KEY || '${key}';
 const TEXT = process.argv[2] || '粘贴 B站 / 抖音 / 小红书 / 快手 / TikTok / X / Telegram 分享链接';

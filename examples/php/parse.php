@@ -45,3 +45,5 @@ echo '封面：', $data['cover'] ?? '', PHP_EOL;
 echo '视频：', $data['videoUrl'] ?? '（无）', PHP_EOL;
 echo '图集：', count($data['images'] ?? []), ' 张', PHP_EOL;
 echo '耗时：', $json['meta']['elapsedMs'] ?? 0, ' ms', PHP_EOL;
+echo '下载请求头：', json_encode($data['downloadHeaders'] ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), PHP_EOL;
+echo '提示：部分平台 CDN 有防盗链，浏览器直开可能 403；可用 examples/nodejs/local-player-proxy.mjs 本地播放。', PHP_EOL;
