@@ -216,7 +216,8 @@ try {
   const newLog = path.join(LOG_DIR, 'parseflow.log');
   if (fs.existsSync(legacyLog) && !fs.existsSync(newLog)) fs.renameSync(legacyLog, newLog);
 } catch { /* ignore */ }
-const { generated, password, username } = ensureAdmin();
+const { generated, password, username, synced } = ensureAdmin();
+if (synced) console.log(`[INFO] 已按 .env 同步管理员账号：${username}`);
 loadTasks();
 // 未启用 Redis 时：验证码存本地数据库表，定期清理过期行（每 10 分钟）
 startOtpCleanup(10 * 60_000);

@@ -212,14 +212,30 @@ export function decryptSecret(payload) {
 
 export function ensureAdmin() {
   const d = db();
+  const envUser = (process.env.API_PLATFORM_ADMIN_USERNAME || '').trim();
+  const envPass = (process.env.API_PLATFORM_ADMIN_PASSWORD || '').trim();
   const admin = d.users.find((u) => u.role === 'admin');
-  if (admin) return { admin, generated: false, username: admin.username };
+  if (admin) {
+    let synced = false;
+    if (envUser && envUser !== admin.username && !d.users.some((u) => u.id !== admin.id && u.username === envUser)) {
+      admin.username = envUser;
+      synced = true;
+    }
+    if (envPass && !verifySecret(envPass, admin.passwordSalt, admin.passwordHash)) {
+      const { salt, hash } = hashSecret(envPass);
+      admin.passwordSalt = salt;
+      admin.passwordHash = hash;
+      synced = true;
+    }
+    if (synced) saveDb();
+    return { admin, generated: false, username: admin.username, synced };
+  }
 
-  const password = (process.env.API_PLATFORM_ADMIN_PASSWORD || '').trim() || randomBytes(9).toString('base64url');
+  const password = envPass || randomBytes(9).toString('base64url');
   const { salt, hash } = hashSecret(password);
   const user = {
     id: randomBytes(8).toString('hex'),
-    username: config.adminUsername,
+    username: envUser || config.adminUsername,
     passwordSalt: salt,
     passwordHash: hash,
     role: 'admin',

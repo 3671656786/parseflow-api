@@ -41,6 +41,32 @@ test('管理员用户名与密码可通过 .env 配置', () => {
   }
 });
 
+test('已有管理员账号时，.env 显式配置会同步用户名与密码', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-admin-sync-'));
+  try {
+    const first = isolated(`
+      import { ensureAdmin } from ${JSON.stringify(STORE)};
+      console.log(ensureAdmin().username);
+    `, tmp, { API_PLATFORM_ADMIN_USERNAME: 'old_admin', API_PLATFORM_ADMIN_PASSWORD: 'old-pass' });
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(first.stdout.trim().split('\n').pop(), 'old_admin');
+
+    const second = isolated(`
+      import { ensureAdmin, getUserByName, verifySecret } from ${JSON.stringify(STORE)};
+      const r = ensureAdmin();
+      const u = getUserByName('fengqirui');
+      console.log(JSON.stringify({ synced: r.synced, username: r.username, ok: verifySecret('@Fqr20120612', u?.passwordSalt, u?.passwordHash) }));
+    `, tmp, { API_PLATFORM_ADMIN_USERNAME: 'fengqirui', API_PLATFORM_ADMIN_PASSWORD: '@Fqr20120612' });
+    assert.equal(second.status, 0, second.stderr);
+    const d = JSON.parse(second.stdout.trim().split('\n').pop());
+    assert.equal(d.synced, true);
+    assert.equal(d.username, 'fengqirui');
+    assert.equal(d.ok, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('服务端加密密钥首次部署随机生成并持久化，重启不变化', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-secret-'));
   try {
