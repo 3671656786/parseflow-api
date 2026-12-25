@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS = {
   defaultQps: 30,
   globalQps: 600,
   creditCostPerCall: 1,
+  apiCosts: { 'media.parse': 1, 'media.batch': 2, 'media.inspect': 1 },
   strictCredits: true,
   ipBlacklist: [],
   autoBanThreshold: 10,
@@ -448,9 +449,28 @@ export function updateSettings(patch) {
   const d = db();
   const next = { ...DEFAULT_SETTINGS, ...(d.settings || {}) };
   for (const [k, v] of Object.entries(patch || {})) {
-    if (k in DEFAULT_SETTINGS) next[k] = v;
+    if (!(k in DEFAULT_SETTINGS)) continue;
+    if (k === 'apiCosts') {
+      const clean = {};
+      for (const [id, cost] of Object.entries(v && typeof v === 'object' ? v : {})) {
+        const n = Number(cost);
+        if (id && Number.isFinite(n) && n >= 0) clean[String(id).slice(0, 80)] = Math.floor(n);
+      }
+      next.apiCosts = { ...(next.apiCosts || {}), ...clean };
+      continue;
+    }
+    next[k] = v;
   }
   d.settings = next;
   saveDb();
   return next;
+}
+
+/** 按 API 取单次消耗积分；未单独配置时回退全局 creditCostPerCall */
+export function apiCost(settings, apiId) {
+  const map = settings?.apiCosts || {};
+  if (apiId && map[apiId] !== undefined && Number.isFinite(Number(map[apiId]))) {
+    return Math.max(0, Math.floor(Number(map[apiId])));
+  }
+  return Math.max(0, Math.floor(Number(settings?.creditCostPerCall) || 0));
 }

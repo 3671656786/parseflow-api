@@ -495,6 +495,16 @@ const EN_PHRASES = [
   ['登录密码', 'Login password'],
   ['仅支持本人输入登录密码后查看，操作会记入安全审计。', 'Only the account owner can reveal it after password verification; the action is audited.'],
   ['请勿在公开渠道分享此密钥；如怀疑泄露请立即禁用并重建。', 'Never share this key publicly; disable and rotate it immediately if compromised.'],
+  ['例如 2', 'e.g. 2'],
+  ['开放接口', 'Open API'],
+  ['默认单次扣费（回退值）', 'Default cost per call (fallback)'],
+  ['请输入不小于 0 的整数', 'Enter an integer >= 0'],
+  ['已批量填充，请点击保存设置使其生效', 'Batch filled — click Save to apply'],
+  ['接口计费（积分 / 次）', 'Per-API Pricing (credits / call)'],
+  ['批量设置所有接口为', 'Batch set all APIs to'],
+  ['批量填充', 'Fill all'],
+  ['单次积分', 'Credits / call'],
+  ['分组', 'Group'],
 ];
 
 const TW_PHRASE_RE = new RegExp(TW_PHRASES.map(([k]) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length).join('|'), 'g');

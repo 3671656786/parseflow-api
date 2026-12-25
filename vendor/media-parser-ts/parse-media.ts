@@ -221,7 +221,9 @@ export function detectPlatform(text: string): MediaPlatform | null {
   }
   if (
     /https?:\/\/v\.kuaishou\.com\/[\w-]+/i.test(s)
-    || /https?:\/\/(?:www\.)?kuaishou\.com\//i.test(s)
+    || /https?:\/\/(?:www\.|m\.|v\.)?kuaishou\.com\//i.test(s)
+    || /https?:\/\/(?:[\w-]+\.)*chenzhongtech\.com\//i.test(s)
+    || /https?:\/\/(?:www\.)?gifshow\.com\//i.test(s)
   ) {
     return 'ks';
   }

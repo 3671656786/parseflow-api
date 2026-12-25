@@ -11,7 +11,7 @@
 
 ## 特性
 
-- 🔗 **多平台解析**：內建 8 平台（嗶哩嗶哩 / 抖音 / 今日頭條 / 小紅書 / 快手 / TikTok / X / Telegram）＋ 本地擴充 45 平台（參考 `ucmao/media-parser` MIT 規則以 TS/JS 實作）
+- 🔗 **多平台解析**：內建 8 平台（嗶哩嗶哩 / 抖音 / 今日頭條 / 小紅書 / 快手 / TikTok / X / Telegram）＋ 本地擴充 42 平台（**依官方 `ucmao/media-parser` Python 版逐平台移植為 TS/JS**：185 網域官方辨識目錄、短鏈解析、官方欄位語意）
 - 🧩 **支援含連結文字**：`text` 參數可直接傳入整段中文分享文案，自動擷取連結
 - 🛡️ **完整營運 SaaS**：前台體驗頁、使用者中心、管理後台、註冊登入、API Key、積分扣費、三級 QPS 限流、呼叫日誌
 - 📚 **API 文件與範例**：網站內建完整文件與線上除錯，附 Node.js / TypeScript / PHP / cURL 可執行範例
@@ -195,7 +195,7 @@ Docker Compose：
 API_PLATFORM_ADMIN_PASSWORD='你的初始密碼' docker compose up -d --build
 ```
 
-Nginx 反向代理參考 `deploy/nginx-parseflow.conf`，並設定可信代理來源：
+Nginx 反向代理參考 `deploy/nginx-parseflow.conf`（預設範例網域 `api.xiaoxiaoqi.xyz`，依實際網域與憑證調整），並設定可信代理來源：
 
 ```env
 API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
@@ -231,13 +231,15 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 
 ## 擴充新 API（預留擴充點）
 
-平台為後續新增介面預留宣告式登錄表，範本見 `src/registry/api-template.mjs`：
+平台為後續新增介面（如天氣查詢、隨機一言等）預留**模組自動探索**機制，範本見 `src/registry/apis/_template.mjs` 與 `src/registry/api-template.mjs`：
 
-1. 複製範本至 `src/registry/<名稱>.mjs`，實作 `id / path / methods / params / handler / examples`；
-2. 在 `src/registry/index.mjs` 的 `APIS` 陣列追加匯出物件；
+1. 複製範本為 `src/registry/apis/<名稱>.mjs`，匯出 `api` 物件（實作 `id / path / methods / params / handler / examples`）；檔名不以 `_` 開頭即自動載入；
+2. 也可在 `src/registry/index.mjs` 的 `CORE_APIS` 手動註冊；
 3. **無需修改核心程式碼**：鑑權、三級 QPS 限流、積分扣費、呼叫日誌、Key 權限、Webhook、快取、控制台文件、線上除錯、`/openapi.json`、`/postman.json` 與 SDK 產生器全部自動生效。
 
 `handler({ params, req, key, user })` 回傳 `{ status, code, message, data? }`，HTTP 狀態碼遵循 `/status-codes.json`；`code: 0` 表示成功。
+
+**按介面積分**：管理後台「全域設定 → 介面計費」可為每個介面單獨設定每次成功呼叫扣除的積分，支援一鍵批量填寫全部介面後儲存；未單獨設定的介面回退全域 `creditCostPerCall`。
 
 ## 站內教程與安全設定
 

@@ -1,8 +1,8 @@
 /** 开放接口分发：/api/v1/* —— 总开关 → 鉴权 → 三级限流 → 积分 → 注册表路由 → 统一信封 → 日志 */
 import { config } from '../config.mjs';
 import { extractBearer } from '../auth.mjs';
-import { findKeyBySecret, getUserById, touchKey, appendLog, chargeCredits, getSettings } from '../store.mjs';
-import { ledger } from '../billing.mjs';
+import { findKeyBySecret, getUserById, touchKey, appendLog, chargeCredits, getSettings, apiCost } from '../store.mjs';
+import { recordLedgerEntry } from '../billing.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
 import { corsHeaders, sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp } from '../http.mjs';
 import { getApiByPath } from '../registry/index.mjs';
@@ -111,19 +111,19 @@ export async function handleOpenApi(req, res, url) {
     }
   }
 
-  // 3) 积分预检（管理员账号不计积分）
-  const cost = user.role === 'admin' ? 0 : Math.max(0, Number(settings.creditCostPerCall) || 0);
-  if (cost > 0 && settings.strictCredits && user.credits < cost) {
-    return finish(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: user.credits, cost } }), rateHeaders);
-  }
-
-  // 4) 注册表路由
+  // 3) 注册表路由（先定位接口，再按其单次积分计费）
   const api = getApiByPath(url.pathname);
   if (!api) {
     return finish(404, errEnvelope({ code: 40401, message: `接口不存在：${url.pathname}`, rid }), rateHeaders);
   }
   if (!api.methods.includes(method)) {
     return finish(405, errEnvelope({ code: 40501, message: `方法不允许：${api.path} 仅支持 ${api.methods.join(' / ')}`, rid }), rateHeaders);
+  }
+
+  // 4) 积分预检（管理员账号不计积分；按接口单独积分，未配置回退全局）
+  const cost = user.role === 'admin' ? 0 : apiCost(settings, api.id);
+  if (cost > 0 && settings.strictCredits && user.credits < cost) {
+    return finish(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: user.credits, cost } }), rateHeaders);
   }
 
   // 5) 参数收集
@@ -153,7 +153,7 @@ export async function handleOpenApi(req, res, url) {
       if (!charge.ok) {
         return finish(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid }), rateHeaders);
       }
-      ledger(user.id, -cost, `API 调用：${api.id}`, key.name);
+      recordLedgerEntry(user.id, -cost, `API 调用：${api.id}`, key.name);
       finish._creditsCost = cost;
     }
     finish._platform = result.data?.platform || '';

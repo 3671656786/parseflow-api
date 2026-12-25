@@ -11,7 +11,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 
 ## Features
 
-- 🔗 **Multi-platform parsing**: 8 built-in platforms (Bilibili / Douyin / Toutiao / Xiaohongshu / Kuaishou / TikTok / X / Telegram) + 45 local extended platforms (TS/JS implementations referencing the MIT rules of `ucmao/media-parser`)
+- 🔗 **Multi-platform parsing**: 8 built-in platforms + 42 local extended platforms ported per-parser from the official Python `ucmao/media-parser` (185-domain official detection catalog, short-link resolution, official field semantics)
 - 🧩 **Share-text input**: pass an entire share message containing a URL; the link is extracted automatically
 - 🛡️ **Complete SaaS ops**: landing demo page, user center, admin console, registration/login, API keys, credit billing, 3-tier QPS rate limiting, call logs
 - 📚 **Built-in API docs**: full reference, runnable Node.js / TypeScript / PHP / cURL examples, live playground
@@ -228,6 +228,10 @@ Modeled after `notes/utils/asset-version.js` to minimize repeat traffic on unsta
 
 Hashes are cached in-memory by `mtime + size`; relative `import` specifiers inside JS modules are versioned too. Nginx passes through `ETag` / `Cache-Control` by default.
 
+## Per-API Credit Pricing
+
+Admins can set the credit cost per call for each API under **Global Settings → Per-API Pricing**, with batch fill across all APIs before saving. APIs without a dedicated entry fall back to `creditCostPerCall`.
+
 ## Adding a New API (Extension Point)
 
 The platform uses a declarative registry; start from `src/registry/api-template.mjs`:
@@ -237,6 +241,8 @@ The platform uses a declarative registry; start from `src/registry/api-template.
 3. **No core changes required**: auth, 3-tier QPS limiting, credit billing, call logs, key permissions, webhooks, caching, console docs, live playground, `/openapi.json`, `/postman.json`, and SDK generation all activate automatically.
 
 `handler({ params, req, key, user })` returns `{ status, code, message, data? }` with HTTP status codes from `/status-codes.json`; `code: 0` means success.
+
+**Drop-in modules**: create `src/registry/apis/<name>.mjs` exporting `api` (see `src/registry/apis/_template.mjs` with weather / quote examples); files not starting with `_` are auto-discovered at startup.
 
 ## In-app Tutorials & Security
 

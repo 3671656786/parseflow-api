@@ -94,6 +94,23 @@ test('密钥掩码精简且支持密码校验后找回', async () => {
   assert.equal((await good.json()).data.secret, secret);
 });
 
+test('管理员可按接口设置积分并批量生效', async () => {
+  const login = await fetch(`${BASE}/api/auth/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'test123456' }),
+  }).then((r) => r.json());
+  const auth = { 'Content-Type': 'application/json', Authorization: `Bearer ${login.data.token}` };
+  const save = await fetch(`${BASE}/admin/api/settings`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ apiCosts: { 'media.parse': 3, 'media.batch': 6, 'media.inspect': 2 } }),
+  });
+  assert.equal(save.status, 200);
+  const state = await fetch(`${BASE}/admin/api/state`, { headers: auth }).then((r) => r.json());
+  assert.equal(state.data.settings.apiCosts['media.parse'], 3);
+  assert.equal(state.data.settings.apiCosts['media.batch'], 6);
+  assert.equal(state.data.settings.apiCosts['media.inspect'], 2);
+});
+
 test('控制台响应式断点齐全', () => {
   const css = fs.readFileSync(path.join(ROOT, 'web', 'styles.css'), 'utf8');
   for (const bp of ['860px', '600px', '1180px', '960px']) {

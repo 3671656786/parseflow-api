@@ -40,7 +40,11 @@ curl -X POST "$API_BASE_URL/api/v1/media/parse" \
   -d '{"text":"粘贴任意链接或含链接文本"}'
 ```
 
-在网站「用户中心 → 调用示例」里可直接修改示例 API 地址，实时重新生成各语言代码。如需新增接口，按 `src/registry/api-template.mjs` 注册即可。
+在网站「用户中心 → 调用示例」里可直接修改示例 API 地址，实时重新生成各语言代码。
+
+**按接口积分**：管理员可在「管理后台 → 全局设置 → 接口计费」为每个接口单独设置单次消耗积分，并支持一键批量设置全部接口。
+
+**新增接口**：把模块放到 `src/registry/apis/<名称>.mjs`（参考 `_template.mjs` 的天气/一言示例），重启自动出现在文档/OpenAPI/SDK 与计费列表中。
 
 ## 示例
 - Node.js：`examples/nodejs/parse.mjs`

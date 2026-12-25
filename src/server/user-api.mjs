@@ -1,7 +1,7 @@
 /** 用户中心：/api/user/* —— 个人 Key、积分、日志、体验页解析 */
 import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp, baseUrlOf } from '../http.mjs';
 import { currentSessionUser } from '../auth.mjs';
-import { listKeys, publicKeyView, createKey, getKeyById, revealKey, updateKey, deleteKey, listLogs, clearLogs, getSettings, chargeCredits } from '../store.mjs';
+import { listKeys, publicKeyView, createKey, getKeyById, revealKey, updateKey, deleteKey, listLogs, clearLogs, getSettings, chargeCredits, apiCost } from '../store.mjs';
 import { audit } from '../audit.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
 import { publicApiList, getApiByPath } from '../registry/index.mjs';
@@ -106,8 +106,9 @@ export async function handleUserApi(req, res, url) {
     } catch (e) {
       return send(500, errEnvelope({ code: 50000, message: e.message || '解析异常', rid }));
     }
-    if (result.status === 200 && settings.creditCostPerCall > 0) {
-      const charge = chargeCredits(user.id, settings.creditCostPerCall);
+    const demoCost = apiCost(settings, 'media.parse');
+    if (result.status === 200 && demoCost > 0) {
+      const charge = chargeCredits(user.id, demoCost);
       if (!charge.ok) {
         // 理论上调用前余额已够，但并发下可能不足：仍返回结果，避免误扣后报错
       }

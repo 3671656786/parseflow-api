@@ -3744,7 +3744,7 @@ function detectPlatform(text) {
   if (/https?:\/\/(?:(?:xhslink|xhsurl)\.(?:com|cn)|xhs\.com)\/[^\s\]]+/i.test(s) || /https?:\/\/(?:www\.)?(?:xiaohongshu|rednote)\.com\/[^\s\]]+/i.test(s) || /https?:\/\/(?:(?:xhslink|xhsurl)\.(?:com|cn)|xhs\.com)\//i.test(s)) {
     return "xhs";
   }
-  if (/https?:\/\/v\.kuaishou\.com\/[\w-]+/i.test(s) || /https?:\/\/(?:www\.)?kuaishou\.com\//i.test(s)) {
+  if (/https?:\/\/v\.kuaishou\.com\/[\w-]+/i.test(s) || /https?:\/\/(?:www\.|m\.|v\.)?kuaishou\.com\//i.test(s) || /https?:\/\/(?:[\w-]+\.)*chenzhongtech\.com\//i.test(s) || /https?:\/\/(?:www\.)?gifshow\.com\//i.test(s)) {
     return "ks";
   }
   if (/https?:\/\/(?:www\.|m\.)?tiktok\.com\//i.test(s) || /https?:\/\/(?:vm|vt|t)\.tiktok\.com\/[\w-]+/i.test(s)) {

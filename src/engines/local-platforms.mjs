@@ -3,6 +3,8 @@
  * 全程在本机进程内抓取与提取，不调用任何外部解析服务或上游 API。
  */
 import { UCMao_PLATFORMS, detectUCMaoPlatform } from '../registry/ucmao-catalog.mjs';
+import { getPlatform, extractUrl, extractVideoAddress, isShortLink, getDomain } from './official/catalog.mjs';
+import { hasOfficialParser, parseOfficialPlatform } from './official/index.mjs';
 
 const UA_PC = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 const UA_M = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
@@ -651,26 +653,118 @@ const BUILTIN_CN = new Set(['哔哩哔哩', '抖音', '今日头条', '小红书
 
 export const LOCAL_EXT_PLATFORMS = UCMao_PLATFORMS
   .filter((p) => !BUILTIN_CN.has(p.name))
-  .map((p) => ({ ...p, handler: Boolean(HANDLERS[p.name]) }));
+  .map((p) => ({ ...p, handler: Boolean(HANDLERS[p.name] || hasOfficialParser(p.name)) }));
 
+/** 平台识别：优先官方 185 域名目录（含特殊路径/后缀规则），兜底社区样本目录 */
 export function detectExtPlatform(text) {
-  const name = detectUCMaoPlatform(text);
+  const url = extractUrl(text) || firstUrl(text);
+  if (!url) return null;
+  const officialName = getPlatform(url);
+  const name = officialName || detectUCMaoPlatform(text);
   if (!name || BUILTIN_CN.has(name)) return null;
   return name;
 }
 
-/** 本地解析扩展平台：成功返回归一化对象，失败抛带中文说明的错误 */
+/** 跟随短链重定向拿到真实落地页（仅支持平台域名） */
+async function resolveShortUrl(url) {
+  if (!isShortLink(url)) return url;
+  let current = url;
+  for (let i = 0; i < 5; i++) {
+    try {
+      const res = await fetch(current, {
+        method: 'GET', redirect: 'manual',
+        headers: { 'User-Agent': UA_M, Accept: 'text/html,*/*' },
+        signal: AbortSignal.timeout(8000),
+      });
+      const loc = res.headers.get('location');
+      if (!loc) break;
+      const next = new URL(loc, current).toString();
+      if (/\/(login|404|captcha|verify|error|visitor)/.test(next)) break;
+      current = next;
+      if (getPlatform(current) && !isShortLink(current)) break;
+    } catch { break; }
+  }
+  return current;
+}
+
+/** 官方解析结果 → ParseFlow 统一响应字段（兼容旧版 UI 及官方字段语义） */
+function normalizeOfficialResult(platformName, r) {
+  const images = [];
+  const liveItems = [];
+  for (const item of r.images || r.image_list || []) {
+    if (typeof item === 'string' && item) images.push(cleanUrl(item));
+    else if (item && typeof item === 'object') {
+      const u = cleanUrl(item.url || item.image_url || '');
+      if (u) images.push(u);
+      if (item.live_photo_url) liveItems.push({ image: u, video: cleanUrl(item.live_photo_url) });
+    }
+  }
+  let videoList = [...new Set((r.videoList || r.video_list || []).filter(Boolean).map(cleanUrl).filter(Boolean))];
+  let videoUrl = r.videoUrl || r.video_url ? cleanUrl(r.videoUrl || r.video_url) : null;
+  if (!videoUrl && videoList.length) videoUrl = videoList[0];
+  if (videoUrl && !videoList.includes(videoUrl)) videoList.unshift(videoUrl);
+  const authorObj = r.author && typeof r.author === 'object' ? r.author : null;
+  const subtitles = Array.isArray(r.subtitles) ? r.subtitles : [];
+  return {
+    source: 'official-port',
+    platform: r.platform || platformName,
+    platformName,
+    type: videoUrl ? 'video' : (images.length ? 'image' : (r.audioUrl || r.audio_url ? 'audio' : 'unknown')),
+    title: r.title || '',
+    description: r.desc || r.description || '',
+    author: authorObj ? (authorObj.nickname || authorObj.name || '') : (r.author || ''),
+    authorId: r.authorId || (authorObj ? String(authorObj.author_id || authorObj.authorId || '') : ''),
+    avatar: r.avatar || (authorObj ? authorObj.avatar || '' : ''),
+    publishTime: r.publishTime || '',
+    cover: cleanUrl(r.cover || r.cover_url || images[0] || ''),
+    videoUrl,
+    videoList,
+    audioUrl: cleanUrl(r.audioUrl || r.audio_url || ''),
+    images,
+    liveItems,
+    subtitles,
+    isPreview: r.isPreview || r.is_preview || false,
+    fullDuration: r.fullDuration || r.full_duration || null,
+    videoId: r.videoId || r.video_id || '',
+    tags: [],
+    stats: {},
+  };
+}
+
+/** 本地解析扩展平台：优先官方迁移解析器，其次旧版轻量处理器 */
 export async function parseExtPlatform(platformName, text) {
-  const handler = HANDLERS[platformName];
-  if (!handler) throw new Error(`平台「${platformName}」暂未实现本地解析器`);
-  const url = firstUrl(text);
+  const url = extractUrl(text) || firstUrl(text);
   if (!url) throw new Error(`未能从文本中提取 ${platformName} 链接`);
-  const result = await handler(url);
-  if (!result.videoUrl && !result.images?.length && !result.audioUrl) {
+  const resolved = await resolveShortUrl(url);
+  const finalUrl = extractVideoAddress(resolved) || resolved;
+
+  let result = null;
+  let officialErr = null;
+  if (hasOfficialParser(platformName)) {
+    try {
+      result = normalizeOfficialResult(platformName, await parseOfficialPlatform(platformName, resolved));
+    } catch (e) {
+      officialErr = e;
+      if (!HANDLERS[platformName]) throw e;
+    }
+  }
+  if (!result || (!result.videoUrl && !result.images.length && !result.audioUrl)) {
+    if (!hasOfficialParser(platformName) || result) {
+      const handler = HANDLERS[platformName];
+      if (!handler) throw new Error(`平台「${platformName}」暂未实现本地解析器`);
+      const legacy = await handler(finalUrl);
+      if (result) {
+        // 官方解析失败细节与旧结果合并，避免丢失字段
+        if (legacy.videoUrl || legacy.images?.length || legacy.audioUrl) result = normalizeOfficialResult(platformName, legacy);
+      } else {
+        result = normalizeOfficialResult(platformName, legacy);
+      }
+    }
+  }
+  if (!result || (!result.videoUrl && !result.images.length && !result.audioUrl)) {
+    if (officialErr?.message) throw new Error(officialErr.message);
     throw new Error(`已连接 ${platformName}，但未取到可下载媒体（平台可能改版或需要登录 Cookie）`);
   }
   result.platformName = platformName;
-  result.platform = result.platform || platformName;
-  if (result.type === 'video' && result.images?.length && !result.videoUrl) result.type = 'image';
   return result;
 }

@@ -434,7 +434,8 @@ function renderUserOverview(s) {
   const rate = an.successRate ?? (total ? Math.round((s.stats.successCalls / Math.max(1, total)) * 1000) / 10 : 0);
   const avg = an.avgElapsedMs ?? 0;
   const quota = Math.max(0, Number(s.user.credits) || 0);
-  const quotaMax = Math.max(100, quota, Number(s.settings.creditCostPerCall || 1) * 100);
+  const parseCost = Math.max(0, Number(s.settings.apiCosts?.['media.parse'] ?? s.settings.creditCostPerCall ?? 1));
+  const quotaMax = Math.max(100, quota, Math.max(1, parseCost) * 100);
   const pct = Math.min(100, Math.round((quota / quotaMax) * 100));
   const health = state.health;
   const base = s.baseUrl || location.origin;
@@ -448,7 +449,7 @@ function renderUserOverview(s) {
       <div class="q-title"><span>剩余额度</span><span class="tag ok">正常</span></div>
       <div class="q-num">${fmtNum(quota)} <small style="font-size:12px;font-weight:500">积分</small></div>
       <div class="q-bar"><span style="width:${pct}%"></span></div>
-      <div class="q-foot">可用 ${fmtNum(Math.floor(quota / Math.max(1, s.settings.creditCostPerCall || 1)))} 次解析</div>
+      <div class="q-foot">可用 ${fmtNum(Math.floor(quota / Math.max(1, parseCost)))} 次解析</div>
       <button type="button" class="btn btn-primary btn-sm" data-action="utab" data-value="billing">兑换 / 套餐 →</button>
     </div>
   </div>
@@ -479,7 +480,7 @@ function renderUserOverview(s) {
   <div class="card ov-faq"><h3 class="card-title">常见问题</h3><p class="card-sub">接入前常见疑问</p>
     <details><summary>如何获取 API Key？</summary><p>进入「API 密钥」创建并立即复制保存，密钥仅完整显示一次；调用时在 Authorization 头传 Bearer &lt;KEY&gt;，或使用 X-API-Key 头。</p></details>
     <details><summary>支持哪些输入格式？</summary><p>支持纯链接与含链接文本（中文分享文案），自动提取 URL；支持内置 8 平台及本地扩展 45 平台。</p></details>
-    <details><summary>积分如何扣除？</summary><p>每次成功解析扣 ${s.settings.creditCostPerCall} 积分，失败不扣费；可在「套餐与积分」查看流水与兑换码。</p></details>
+    <details><summary>积分如何扣除？</summary><p>每次成功解析扣 ${parseCost} 积分，失败不扣费；不同接口可在管理后台单独设置，详见「套餐与积分」。</p></details>
     <details><summary>下载会消耗服务器带宽吗？</summary><p>不会。服务端只返回可直接下载的 CDN 直链与防盗链请求头提示，文件本体由客户端直连 CDN。</p></details>
   </div>`;
 }
@@ -550,7 +551,7 @@ function renderUserCenter() {
     </div>`;
   } else if (state.userTab === 'billing') {
     const b = state.userExtras.billing || {};
-    content = `<div class="card"><h3 class="card-title">套餐与积分</h3><p class="card-sub">当前余额 ${fmtNum(s.user.credits)} 积分 · 每次成功解析扣 ${s.settings.creditCostPerCall} 积分</p>
+    content = `<div class="card"><h3 class="card-title">套餐与积分</h3><p class="card-sub">当前余额 ${fmtNum(s.user.credits)} 积分 · 单次解析扣 ${Number(s.settings.apiCosts?.['media.parse'] ?? s.settings.creditCostPerCall ?? 0)} 积分</p>
       <div class="grid-stats">${(b.plans || []).filter((p) => p.enabled).map((p) => `<div class="stat-card"><small>${esc(p.name)}</small><strong>${fmtNum(p.credits)} 积分</strong><small>¥${p.price}${p.validityDays ? ' · ' + p.validityDays + ' 天' : ''}</small></div>`).join('')}</div>
       <div class="form-grid" style="margin-top:16px"><div class="field"><label>邀请码 / 兑换码</label><input class="input" id="redeemCode" placeholder="输入兑换码" /></div></div>
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="redeem">兑换积分</button></div>
@@ -675,7 +676,22 @@ function renderAdmin() {
     </div>`;
   } else if (state.adminTab === 'settings') {
     const st = s.settings;
-    content = `<div class="card"><h3 class="card-title">运营开关</h3>
+    const costs = st.apiCosts || {};
+    content = `<div class="card"><h3 class="card-title">接口计费（积分 / 次）</h3>
+      <p class="card-sub">可为每个解析/扩展接口单独设置每次成功调用消耗的积分，未单独设置时回退全局值（当前 ${Number(st.creditCostPerCall ?? 0)}）。</p>
+      <div class="form-grid" style="margin-bottom:12px">
+        <div class="field"><label>批量设置所有接口为</label>
+          <div style="display:flex;gap:8px"><input class="input" id="batchApiCost" type="number" min="0" placeholder="例如 2" />
+          <button type="button" class="btn btn-soft btn-sm" data-action="apply-batch-cost" style="white-space:nowrap">批量填充</button></div></div>
+      </div>
+      <div class="table-wrap"><table class="data"><thead><tr><th>接口</th><th>路径</th><th>分组</th><th>单次积分</th></tr></thead><tbody>
+      ${(s.apis || []).map((a) => `<tr><td>${esc(a.title)}<br><span class="muted mono" style="font-size:11px">${esc(a.id)}</span></td>
+        <td class="mono">${esc(a.path)}</td><td>${esc(a.category || '开放接口')}</td>
+        <td><input class="input" style="width:100px;padding:4px 8px" type="number" min="0" data-api-cost="${esc(a.id)}" value="${Number(costs[a.id] ?? st.creditCostPerCall ?? 0)}" /></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="save-settings">保存设置</button></div>
+    </div>
+    <div class="card"><h3 class="card-title">运营开关</h3>
       ${[
         ['apiEnabled', 'API 服务总开关', '关闭后所有 /api/v1/* 请求立即返回 503'],
         ['homepageEnabled', '前台体验页', '是否允许访问首页'],
@@ -685,7 +701,7 @@ function renderAdmin() {
       ].map(([k, label, desc]) => `<div class="switch-row"><div><strong>${label}</strong><small>${desc}</small></div>
         <input type="checkbox" data-setting="${k}" ${st[k] ? 'checked' : ''} /></div>`).join('')}
       <div class="form-grid" style="margin-top:16px">
-        ${[['defaultCredits', '新用户赠送积分'], ['defaultQps', '新用户 QPS（次/分）'], ['globalQps', '平台全局 QPS（次/分）'], ['creditCostPerCall', '每次成功解析扣费'], ['dailyRegisterLimit', '每日注册上限']]
+        ${[['defaultCredits', '新用户赠送积分'], ['defaultQps', '新用户 QPS（次/分）'], ['globalQps', '平台全局 QPS（次/分）'], ['creditCostPerCall', '默认单次扣费（回退值）'], ['dailyRegisterLimit', '每日注册上限']]
           .map(([k, label]) => `<div class="field"><label>${label}</label><input class="input" type="number" min="0" data-setting="${k}" value="${Number(st[k] ?? 0)}" /></div>`).join('')}
         <div class="field"><label>IP 黑名单（逗号分隔）</label><input class="input" data-setting="ipBlacklist" value="${esc((st.ipBlacklist || []).join(', '))}" /></div>
       </div>
@@ -1151,6 +1167,12 @@ document.addEventListener('click', async (e) => {
     if (!res.ok) return toast(res.message, true);
     toast('已更新'); return refreshState();
   }
+  if (action === 'apply-batch-cost') {
+    const v = Number($('#batchApiCost')?.value);
+    if (!Number.isFinite(v) || v < 0) return toast('请输入不小于 0 的整数', true);
+    document.querySelectorAll('[data-api-cost]').forEach((el) => { el.value = String(Math.floor(v)); });
+    return toast('已批量填充，请点击保存设置使其生效');
+  }
   if (action === 'save-settings') {
     const patch = {};
     document.querySelectorAll('[data-setting]').forEach((el) => {
@@ -1159,6 +1181,13 @@ document.addEventListener('click', async (e) => {
       else if (k === 'ipBlacklist') patch[k] = el.value.split(',').map((s) => s.trim()).filter(Boolean);
       else patch[k] = Number(el.value);
     });
+    const apiCosts = {};
+    document.querySelectorAll('[data-api-cost]').forEach((el) => {
+      const id = el.dataset.apiCost;
+      const n = Number(el.value);
+      if (id && Number.isFinite(n) && n >= 0) apiCosts[id] = Math.floor(n);
+    });
+    if (Object.keys(apiCosts).length) patch.apiCosts = apiCosts;
     const res = await api('/admin/api/settings', { method: 'POST', body: patch });
     if (!res.ok) return toast(res.message, true);
     toast('设置已保存'); return refreshState();

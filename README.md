@@ -13,7 +13,7 @@
 
 - 📐 **「温暖纸张 × 森林青绿」设计系统**：OKLCH 色彩、衬线标题、纸张纹理、明暗主题与手机 / 平板 / 桌面响应式
 - 🌐 **三语一键切换**：简体中文 / 繁體中文 / English，新增界面自动适配
-- 🔗 **多平台解析**：内置 8 平台（B站 / 抖音 / 今日头条 / 小红书 / 快手 / TikTok / X / Telegram）+ 本地扩展 45 平台（参考 `ucmao/media-parser` MIT 规则以 TS/JS 实现）
+- 🔗 **多平台解析**：内置 8 平台（B站 / 抖音 / 今日头条 / 小红书 / 快手 / TikTok / X / Telegram）+ 本地扩展 42 平台（**按官方 `ucmao/media-parser` Python 版逐平台移植为 TS/JS**：185 域名官方识别目录、短链解析、官方字段语义）
 - 🧩 **支持含链接文本**：`text` 参数直接吃整段中文分享文案，自动提取链接
 - 🛡️ **完整运营 SaaS**：前台体验页、用户中心、管理后台、注册登录、API Key、积分扣费、三级 QPS 限流、调用日志
 - 📚 **API 文档与示例**：网站内置完整文档与在线调试，附带 Node.js / TypeScript / PHP / cURL 可运行示例
@@ -57,7 +57,8 @@
 |---|---|
 | `src/main.mjs` | HTTP 入口与静态资源缓存 |
 | `src/engines/media-engine.mjs` | 内置 8 平台解析引擎（esbuild 打包） |
-| `src/engines/local-platforms.mjs` | 本地扩展 45 平台 TS/JS 解析器 |
+| `src/engines/local-platforms.mjs` | 本地扩展平台调度（官方目录识别 + 迁移解析器优先） |
+| `src/engines/official/` | 官方 Python 解析器 TS/JS 迁移（catalog / http / html / parsers/*） |
 | `src/registry/` | 声明式 API 注册表与平台域名目录 |
 | `src/server/` | 开放接口 / 认证 / 用户中心 / 管理后台 |
 | `web/` | 前台体验页 / API 文档 / 用户中心 / 管理后台 |
@@ -202,7 +203,7 @@ Docker Compose：
 API_PLATFORM_ADMIN_PASSWORD='你的初始密码' docker compose up -d --build
 ```
 
-Nginx 反代参考 `deploy/nginx-parseflow.conf`，并设置可信代理来源：
+Nginx 反代参考 `deploy/nginx-parseflow.conf`（默认示例域名 `api.xiaoxiaoqi.xyz`，按实际域名与证书调整），并设置可信代理来源：
 
 ```env
 API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
@@ -220,7 +221,7 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 | `API_PLATFORM_RATE_LIMIT` | `60` | 单 Key 默认 QPS（次/分） |
 | `API_PLATFORM_CORS_ORIGINS` | `*` | 跨域来源，逗号分隔 |
 | `API_PLATFORM_TRUSTED_PROXIES` | 空 | 可信 Nginx 代理 IP/CIDR |
-| `API_PLATFORM_PUBLIC_URL` | 按请求 Host | 文档展示的对外地址 |
+| `API_PLATFORM_PUBLIC_URL` | 按请求 Host | 文档展示的对外地址（线上部署示例 `https://api.xiaoxiaoqi.xyz`） |
 | `API_PLATFORM_DATA_DIR` | `./data` | 数据目录 |
 
 ## 静态资源缓存策略
@@ -238,13 +239,15 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 
 ## 扩展新 API（预留扩展点）
 
-平台为后续新增接口预留了声明式注册表，模板见 `src/registry/api-template.mjs`：
+平台为后续新增接口（如查询天气、随机一言、OCR 等）预留了**模块自动发现**机制，模板见 `src/registry/apis/_template.mjs` 与 `src/registry/api-template.mjs`：
 
-1. 复制模板到 `src/registry/<名称>.mjs`，实现 `id / path / methods / params / handler / examples`；
-2. 在 `src/registry/index.mjs` 的 `APIS` 数组追加导出对象；
+1. 复制模板为 `src/registry/apis/<名称>.mjs`，导出 `api` 对象（实现 `id / path / methods / params / handler / examples`）；文件名不以 `_` 开头即自动加载；
+2. 也可在 `src/registry/index.mjs` 的 `CORE_APIS` 手动注册；
 3. **无需改动核心代码**：鉴权、三级 QPS 限流、积分扣费、调用日志、Key 权限、Webhook、缓存、控制台文档、在线调试、`/openapi.json`、`/postman.json` 与 SDK 生成器全部自动生效。
 
 `handler({ params, req, key, user })` 返回 `{ status, code, message, data? }`，HTTP 状态码遵循 `/status-codes.json`；`code: 0` 表示成功。
+
+**按接口积分**：管理后台「全局设置 → 接口计费」可为每个接口单独设置每次成功调用扣除的积分，支持一键批量填充全部接口后保存；未单独配置的接口回退全局 `creditCostPerCall`。
 
 ## 站内教程与安全配置
 

@@ -27,6 +27,10 @@ curl -X POST "$API_BASE_URL/api/v1/media/parse" \
 
 You can also change the example base URL live in the site's "User Center → Examples" tab.
 
+**Per-API pricing**: admins can set the credit cost per call for each API under *Admin → Settings → Per-API Pricing*, including batch fill for all APIs.
+
+**New APIs**: drop a module at `src/registry/apis/<name>.mjs` (see `_template.mjs` for weather / quote examples); it is auto-discovered and appears in docs, OpenAPI, SDKs, and billing.
+
 ## Examples
 - Node.js: `examples/nodejs/parse.mjs`
 - TypeScript: `examples/nodejs/parse.ts`
