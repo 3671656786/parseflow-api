@@ -34,6 +34,8 @@ const state = {
   tutorialError: '',
   userExtras: {},
   health: null,
+  uptimeBaseSec: 0,
+  uptimeStartedAt: 0,
   checkinCaptcha: null,
   pendingInvite: '',
   lastInvites: [],
@@ -378,6 +380,10 @@ async function refreshState() {
   state.user = auth.ok ? auth.data.user : null;
   const pub = await api('/api/auth/public');
   state.publicSettings = pub.ok ? pub.data : {};
+  if (pub.ok && Number.isFinite(Number(pub.data.uptimeSeconds))) {
+    state.uptimeBaseSec = Number(pub.data.uptimeSeconds);
+    state.uptimeStartedAt = Date.now();
+  }
   if (state.user) {
     const us = await api('/api/user/state');
     if (us.ok) state.userState = us.data;
@@ -607,6 +613,32 @@ function announcementBanner() {
   return `<div class="notice-bar"><strong>公告</strong><span>${esc(text).replace(/\n/g, '<br>')}</span></div>`;
 }
 
+function uptimeCardHtml() {
+  const units = [['upYears', '年'], ['upMonths', '月'], ['upDays', '日'], ['upHours', '时'], ['upMinutes', '分'], ['upSeconds', '秒']];
+  return `<div class="card uptime-card">
+    <div class="section-head" style="margin-bottom:10px"><div><h3 class="card-title">累计运行时间</h3><p class="card-sub">自平台启动以来累计运行，重启不清零</p></div>
+      <span class="chip builtin">永久累计</span></div>
+    <div class="uptime-grid">${units.map(([id, label]) => `<div class="uptime-cell"><strong id="${id}">0</strong><small>${label}</small></div>`).join('')}</div>
+  </div>`;
+}
+
+function tickUptime() {
+  if (!state.uptimeStartedAt) return;
+  const sec = Math.max(0, state.uptimeBaseSec + Math.floor((Date.now() - state.uptimeStartedAt) / 1000));
+  const p = {
+    upYears: Math.floor(sec / 31104000),
+    upMonths: Math.floor((sec % 31104000) / 2592000),
+    upDays: Math.floor((sec % 2592000) / 86400),
+    upHours: Math.floor((sec % 86400) / 3600),
+    upMinutes: Math.floor((sec % 3600) / 60),
+    upSeconds: sec % 60,
+  };
+  for (const [id, v] of Object.entries(p)) {
+    const el = document.getElementById(id);
+    if (el && el.textContent !== String(v)) el.textContent = String(v);
+  }
+}
+
 function renderHome() {
   const apis = state.adminState?.apis || state.userState?.apis || state.publicSettings?.apis || [];
   const platforms = apis[0]?.platforms || [];
@@ -646,6 +678,8 @@ function renderHome() {
       <p class="muted" style="font-size:11px;margin:8px 0 0">包含全部使用教程、多语言代码示例与示例插件，每 IP 每小时限 5 次</p>
     </div>
   </div>
+
+  ${uptimeCardHtml()}
 
   <div id="parseResultSlot">${renderParseResult(state.parseResult)}</div>
 
@@ -1470,7 +1504,7 @@ console.log('本次消耗积分：', json.meta.creditsCost, '| 账号剩余积�
 /* ───────────── 使用教程（从 使用教程/*.md 加载） ───────────── */
 
 function inlineMd(s) {
-  return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  return esc(s).replace(/\\\|/g, '|').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 }
 
 function mdToHtml(md) {
@@ -1485,7 +1519,7 @@ function mdToHtml(md) {
     if (inCode) { html += esc(line) + '\n'; continue; }
     if (/^\|/.test(line)) {
       if (!inTable) { html += '<div class="table-wrap"><table><thead><tr>'; inTable = 'head'; }
-      const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+      const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
       if (inTable === 'head') { html += cells.map((c) => `<th>${inlineMd(c)}</th>`).join('') + '</tr></thead><tbody>'; inTable = 'body'; }
       else if (!/^[\s|:-]+$/.test(line)) html += '<tr>' + cells.map((c) => `<td>${inlineMd(c)}</td>`).join('') + '</tr>';
       continue;
@@ -1633,6 +1667,7 @@ function renderView() {
     else if (state.route === 'prices') renderPrices();
     else renderHome();
     applyI18n(app, getLang());
+    tickUptime();
     wirePlayer();
   } catch (e) {
     console.error('[渲染异常]', e);
@@ -2311,6 +2346,10 @@ setInterval(async () => {
   const pub = await api('/api/auth/public').catch(() => null);
   if (!pub?.ok) return;
   state.publicSettings = pub.data;
+  if (Number.isFinite(Number(pub.data.uptimeSeconds))) {
+    state.uptimeBaseSec = Number(pub.data.uptimeSeconds);
+    state.uptimeStartedAt = Date.now();
+  }
   if (state.route === 'prices') return renderView();
   const el = $('#priceStrip');
   if (el) {
@@ -2320,3 +2359,6 @@ setInterval(async () => {
     if (next) { el.replaceWith(next); applyI18n(next, getLang()); }
   }
 }, 15000);
+
+// 累计运行时间：每秒本地递增（不重绘整页，不影响输入与播放器）
+setInterval(tickUptime, 1000);

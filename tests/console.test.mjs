@@ -156,7 +156,7 @@ test('PM2 配置与运维菜单/脚本接入正常（Linux + Windows）', () => 
 });
 
 test('kakake 插件配置钩子齐全（可直接安装到咔咔珂）', async () => {
-  const mod = await import('../integrations/kakake-plugin/kakake-plugin-parseflow/index.mjs');
+  const mod = await import('../integrations/kakake-plugin/GF-plugin-parseflow/index.mjs');
   assert.ok(Array.isArray(mod.plugin_config_schema));
   assert.equal(typeof mod.plugin_get_config, 'function');
   assert.equal(typeof mod.plugin_set_config, 'function');

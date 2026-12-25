@@ -336,6 +336,11 @@ const EN_PHRASES = [
   ['（无标题）', '(untitled)'],
   ['（无）', '(none)'],
   ['张', 'images'],
+  ['年', 'yr'],
+  ['月', 'mo'],
+  ['日', 'd'],
+  ['时', 'h'],
+  ['分', 'min'],
   ['秒', 's'],
   ['启用', 'Enable'],
   ['禁用', 'Disable'],
@@ -678,6 +683,9 @@ const EN_PHRASES = [
   ["所有下载源暂不可达", "No download source is reachable"],
   ["保存失败", "Save failed"],
   ["下载源已保存", "Download source saved"],
+  ["累计运行时间", "Cumulative Uptime"],
+  ["自平台启动以来累计运行，重启不清零", "Total running time since first launch; never resets on restart"],
+  ["永久累计", "Permanent counter"],
 ];
 
 

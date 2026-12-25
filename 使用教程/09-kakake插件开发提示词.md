@@ -17,11 +17,12 @@
 
 【二、请先阅读的项目上下文】
 项目根目录：E:/API/parseflow-api
-- 现有插件（优先参考，保持兼容）：integrations/kakake-plugin/kakake-plugin-parseflow/
-  - index.mjs（插件入口与全部钩子）
+- 完整可用参考插件（QQ 官方机器人 API v2，GF- 前缀）：integrations/kakake-plugin/GF-plugin-parseflow/
+  - index.mjs（插件入口与全部钩子：plugin_init / plugin_onmessage / plugin_config_schema / parse 等）
   - plugin.json（name / displayName / author / version / entry / description）
   - package.json
-  - 插件文档.md（安装、配置、使用、FAQ）
+  - 插件文档.md（安装、配置表、全部指令、按群作用域、自动解析、视频分片上传、素材复用、FAQ）
+  - 注意：GF-plugin-parseflow 面向 QQ 官方机器人（event.content / group_openid / ctx.actions.call('/v2/...')）；本提示词目标 kakake-plugin-parseflow 面向 OneBot/NapCat（event.message / group_id / send_group_msg），请勿直接混用事件模型，但可复用其配置、指令与交互设计。
 - 咔咔珂适配说明：使用教程/06-咔咔珂插件.md
 - 接口与计费说明：使用教程/02-API对接与多语言示例.md、使用教程/07-批量Webhook与监控.md
 - 服务端入口：src/main.mjs、src/server/open-api.mjs、src/registry/media-parse.mjs

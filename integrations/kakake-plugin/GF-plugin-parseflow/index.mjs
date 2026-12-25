@@ -65,6 +65,7 @@ let runtime = {
   supremeOwner: '',
   showRawLinks: true,
   sendVideo: true,
+  autoSendVideo: true,
   sendCover: false,
   mdMenu: true,
   whitelistOnly: false,
@@ -83,7 +84,7 @@ const seenOrder = [];
 const msgSeqMap = new Map();
 const cooldownMap = new Map();   // key: scope:openid -> last trigger ts
 const mediaCache = new Map();    // url -> { fileInfo, expiresAt }
-let settings = { normalOwners: [], whitelist: [], autoParse: {}, overrides: {} };
+let settings = { normalOwners: [], whitelist: [], autoParse: {}, overrides: {}, groupOverrides: {} };
 
 /* ───────────── 持久化：config.json（控制台） + settings.json（主人指令改的运行时状态） ───────────── */
 
@@ -105,7 +106,7 @@ function readFileConfig() {
 }
 
 function loadSettings() {
-  if (!settingsFile) return { normalOwners: [], whitelist: [], autoParse: {}, overrides: {} };
+  if (!settingsFile) return { normalOwners: [], whitelist: [], autoParse: {}, overrides: {}, groupOverrides: {} };
   try {
     const s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
     return {
@@ -113,8 +114,9 @@ function loadSettings() {
       whitelist: Array.isArray(s.whitelist) ? s.whitelist.map(String) : [],
       autoParse: s.autoParse && typeof s.autoParse === 'object' ? s.autoParse : {},
       overrides: s.overrides && typeof s.overrides === 'object' ? s.overrides : {},
+      groupOverrides: s.groupOverrides && typeof s.groupOverrides === 'object' ? s.groupOverrides : {},
     };
-  } catch { return { normalOwners: [], whitelist: [], autoParse: {}, overrides: {} }; }
+  } catch { return { normalOwners: [], whitelist: [], autoParse: {}, overrides: {}, groupOverrides: {} }; }
 }
 
 function saveSettings() {
@@ -146,6 +148,7 @@ function loadConfig(ctx) {
     supremeOwner: String(f.supremeOwner || '').trim(),
     showRawLinks: ov.showRawLinks !== undefined ? ov.showRawLinks !== false : f.showRawLinks !== false,
     sendVideo: ov.sendVideo !== undefined ? ov.sendVideo !== false : f.sendVideo !== false,
+    autoSendVideo: ov.autoSendVideo !== undefined ? ov.autoSendVideo !== false : f.autoSendVideo !== false,
     sendCover: ov.sendCover !== undefined ? ov.sendCover !== false : f.sendCover === true,
     mdMenu: ov.mdMenu !== undefined ? ov.mdMenu !== false : f.mdMenu !== false,
     whitelistOnly: ov.whitelistOnly !== undefined ? ov.whitelistOnly !== false : f.whitelistOnly === true,
@@ -175,11 +178,38 @@ function saveConfig(config) {
   }
 }
 
-/** 主人指令改设置：写入 settings.overrides 并热加载（覆盖控制台默认值） */
-function applyOverride(key, value) {
-  settings.overrides[key] = value;
+/**
+ * 按作用域写设置：
+ * · 群聊里改（groupOpenid 传入）→ 写 groupOverrides[群openid]，仅本群生效、互不跨群
+ * · 单聊里改（主人）→ 写 overrides，作为全局默认
+ */
+function applyOverride(key, value, groupOpenid) {
+  if (groupOpenid) {
+    settings.groupOverrides = settings.groupOverrides || {};
+    settings.groupOverrides[groupOpenid] = settings.groupOverrides[groupOpenid] || {};
+    settings.groupOverrides[groupOpenid][key] = value;
+  } else {
+    settings.overrides[key] = value;
+  }
   saveSettings();
   loadConfig(null);
+}
+
+/** 清空某群的群级覆盖（恢复全局默认） */
+function resetGroupOverrides(groupOpenid) {
+  if (!groupOpenid) return false;
+  if (!settings.groupOverrides?.[groupOpenid]) return false;
+  delete settings.groupOverrides[groupOpenid];
+  saveSettings();
+  loadConfig(null);
+  return true;
+}
+
+/** 本群生效配置：全局默认 + 本群覆盖合并（各群状态互不跨群） */
+function effConfig(event) {
+  const g = event?.group_openid;
+  const ov = (g && settings.groupOverrides?.[g]) || null;
+  return ov && Object.keys(ov).length ? { ...runtime, ...ov } : runtime;
 }
 
 /** 密钥脱敏显示（任何回复/日志都不泄露完整密钥） */
@@ -227,7 +257,12 @@ export const plugin_config_schema = [
   },
   {
     key: 'sendVideo', type: 'boolean', label: '允许发视频消息',
-    description: '开启后「解析视频」指令会下载视频并分片上传发送；关闭则只回文本',
+    description: '总开关：关闭后「解析视频」指令与自动发视频都只回文字；开启后「解析视频」会下载视频并分片上传发送',
+    default: true,
+  },
+  {
+    key: 'autoSendVideo', type: 'boolean', label: '解析自动发视频',
+    description: '开启后「解析」/自动解析拿到视频直链时，除文字结果外自动下载并分片上传发送视频消息（受「允许发视频消息」与视频上限约束）',
     default: true,
   },
   {
@@ -290,6 +325,7 @@ export function plugin_set_config(ctx, config) {
     trigger: String(config?.trigger ?? DEFAULT_TRIGGER).trim() || DEFAULT_TRIGGER,
     showRawLinks: config?.showRawLinks !== false,
     sendVideo: config?.sendVideo !== false,
+    autoSendVideo: config?.autoSendVideo !== false,
     sendCover: config?.sendCover === true,
     mdMenu: config?.mdMenu !== false,
     quoteReply: config?.quoteReply !== false,
@@ -605,7 +641,7 @@ async function replyText(ctx, event, text, opts = {}) {
   const body = nextReplyFields(event);
   body.msg_type = 0;
   body.content = text;
-  if (runtime.quoteReply && !opts.noQuote && event?.t !== 'INTERACTION_CREATE') {
+  if ((opts.cfg ?? runtime).quoteReply && !opts.noQuote && event?.t !== 'INTERACTION_CREATE') {
     const refIdx = readMsgIdx(event);
     if (refIdx) body.message_reference = { message_id: refIdx };
   }
@@ -872,16 +908,23 @@ async function uploadByUrl(ctx, event, fileType, url) {
   return up.file_info;
 }
 
-/** 「解析视频」：下载视频 → 分片上传 → 发 msg_type=7 视频消息；超限/失败回退 */
-async function sendVideoMessage(ctx, event, data) {
+/** 「解析视频」：下载视频 → 分片上传 → 发 msg_type=7 视频消息；超限/失败回退（cfg = 本群生效配置） */
+async function sendVideoMessage(ctx, event, data, cfg = runtime) {
   const videoUrl = String(data?.videoUrl || '');
   if (!videoUrl) throw new Error('本次解析没拿到视频直链，无法发送视频消息');
-  const limitBytes = runtime.maxVideoSizeMB * 1024 * 1024;
+  // 素材复用：同一链接 file_info 有效期内直接发，跳过下载与分片上传
+  const cached = getCachedMedia(videoUrl);
+  if (cached) {
+    ctx.logger?.info?.('[GF-plugin-parseflow] 素材缓存命中，直接发送视频：', videoUrl);
+    await sendMediaMessage(ctx, event, cached);
+    return '';
+  }
+  const limitBytes = (cfg.maxVideoSizeMB ?? runtime.maxVideoSizeMB) * 1024 * 1024;
 
   ctx.logger?.info?.('[GF-plugin-parseflow] 开始下载视频：', videoUrl);
   const buf = await downloadVideo(videoUrl, data?.downloadHeaders);
   if (buf.length > limitBytes) {
-    return `视频太大（约 ${(buf.length / 1024 / 1024).toFixed(1)} MB，上限 ${runtime.maxVideoSizeMB} MB），改为直接给链接：\n${videoUrl}`;
+    return `视频太大（约 ${(buf.length / 1024 / 1024).toFixed(1)} MB，上限 ${cfg.maxVideoSizeMB} MB），改为直接给链接：\n${videoUrl}`;
   }
   if (buf.length <= 0) throw new Error('视频下载内容为空');
 
@@ -892,10 +935,10 @@ async function sendVideoMessage(ctx, event, data) {
 }
 
 /** 「解析图集」：逐张 URL 直传发图（素材复用：同一链接有效期内不重复上传） */
-async function sendImages(ctx, event, data) {
+async function sendImages(ctx, event, data, cfg = runtime) {
   const images = Array.isArray(data?.images) ? data.images.filter(Boolean) : [];
   if (!images.length) throw new Error('本次解析没拿到图集');
-  const urls = images.slice(0, Math.max(1, runtime.maxImages));
+  const urls = images.slice(0, Math.max(1, cfg.maxImages ?? runtime.maxImages));
   let sent = 0;
   for (const url of urls) {
     try {
@@ -908,13 +951,13 @@ async function sendImages(ctx, event, data) {
   }
   let text = `图集共 ${images.length} 张，已发送 ${sent} 张`;
   if (sent < urls.length) text += `（${urls.length - sent} 张发送失败，多为平台 CDN 防盗链拦截）`;
-  if (sent < images.length && runtime.showRawLinks) text += `\n完整图集直链：\n${images.join('\n')}`;
+  if (sent < images.length && (cfg.showRawLinks ?? runtime.showRawLinks)) text += `\n完整图集直链：\n${images.join('\n')}`;
   return text;
 }
 
 /** 文字解析结果后随发封面（开关 sendCover，素材复用避免重复上传） */
-async function sendCoverIfNeeded(ctx, event, data) {
-  if (!runtime.sendCover || !data?.cover) return;
+async function sendCoverIfNeeded(ctx, event, data, cfg = runtime) {
+  if (!(cfg.sendCover ?? runtime.sendCover) || !data?.cover) return;
   try {
     const fileInfo = await uploadByUrl(ctx, event, 1, String(data.cover));
     await sendMediaMessage(ctx, event, fileInfo);
@@ -941,56 +984,62 @@ function menuText(mainCmd) {
   ].join('\n');
 }
 
-function switchPanel() {
+function switchPanel(cfg = runtime) {
   const on = (v) => (v ? '✅ 开' : '❌ 关');
   const main = String(runtime.trigger).split('|')[0];
   const autoGroups = Object.keys(settings.autoParse || {}).filter((g) => settings.autoParse[g]);
+  const scopeNote = '（群内修改仅本群生效；单聊修改为全局默认）';
   return [
-    '⚙️ ParseFlow 开关面板（主人可用指令修改）',
-    `发送视频消息：${on(runtime.sendVideo)}（${main}开启/关闭 视频）`,
-    `回复包含直链：${on(runtime.showRawLinks)}（${main}开启/关闭 直链）`,
-    `文字解析带封面：${on(runtime.sendCover)}（${main}开启/关闭 封面）`,
-    `Markdown 按钮菜单：${on(runtime.mdMenu)}（${main}开启/关闭 MD）`,
-    `引用回复：${on(runtime.quoteReply)}（${main}开启/关闭 引用）`,
-    `群白名单：${on(runtime.whitelistOnly)}（${main}开启/关闭 白名单）`,
-    `视频上限：${runtime.maxVideoSizeMB} MB（${main}上限 <MB>）`,
-    `图集张数：${runtime.maxImages} 张（${main}图数 <张>）`,
-    `触发冷却：${runtime.cooldownSec} 秒（${main}冷却 <秒>）`,
-    `失败重试：${runtime.retryCount} 次（${main}重试 <次>）`,
-    `API 密钥：${maskKey(runtime.apiKey)}（来源：${apiKeySource() || '无'}）`,
+    '⚙️ ParseFlow 开关面板（群主/管理员/主人可改）' + scopeNote,
+    `发送视频消息：${on(cfg.sendVideo)}（${main}开启/关闭 视频）`,
+    `解析自动发视频：${on(cfg.autoSendVideo)}（${main}开启/关闭 自动发视频）`,
+    `回复包含直链：${on(cfg.showRawLinks)}（${main}开启/关闭 直链）`,
+    `文字解析带封面：${on(cfg.sendCover)}（${main}开启/关闭 封面）`,
+    `Markdown 按钮菜单：${on(cfg.mdMenu)}（${main}开启/关闭 MD）`,
+    `引用回复：${on(cfg.quoteReply)}（${main}开启/关闭 引用）`,
+    `群白名单：${on(cfg.whitelistOnly)}（${main}开启/关闭 白名单）`,
+    `视频上限：${cfg.maxVideoSizeMB} MB（${main}上限 <MB>）`,
+    `图集张数：${cfg.maxImages} 张（${main}图数 <张>）`,
+    `触发冷却：${cfg.cooldownSec} 秒（${main}冷却 <秒>）`,
+    `失败重试：${cfg.retryCount} 次（${main}重试 <次>）`,
+    `API 密钥：${maskKey(runtime.apiKey)}（来源：${apiKeySource() || '无'}，全局）`,
     `自动解析已开启的群：${autoGroups.length ? autoGroups.length + ' 个' : '无'}`,
   ].join('\n');
 }
 
-/** 开关面板（MD 蓝字版）：每项开关带「点此切换」蓝字，点按钮也可 */
-function switchPanelMd(event) {
+/** 开关面板（MD 蓝字版，显示本群生效值）：每项开关带「点此切换」蓝字，点按钮也可 */
+function switchPanelMd(event, cfg = runtime) {
   const main = String(runtime.trigger).split('|')[0];
   const tg = (label, on, offCmd, onCmd) => on
     ? `${label}：✅ 开  ${blueLinks([['点此关闭', offCmd]])}`
     : `${label}：❌ 关  ${blueLinks([['点此开启', onCmd]])}`;
   const autoGroups = Object.keys(settings.autoParse || {}).filter((g) => settings.autoParse[g]);
+  const inGroup = !!(event && event.group_openid);
+  const scopeTitle = inGroup ? '以下为**本群**生效值（各群独立、互不影响；单聊修改为全局默认）' : '以下为全局默认值（单聊修改）';
   const md = [
     mdTitle('ParseFlow 开关面板'),
+    mdGray([scopeTitle, `可改权限：群主 / 管理员 / 主人  ${blueLinks([['♻️ 恢复本群默认', `${main}重置`]])}`]),
     mdSection('功能开关（点蓝字切换）'),
     mdGray([
-      tg('发送视频消息', runtime.sendVideo, `${main}关闭 视频`, `${main}开启 视频`),
-      tg('回复包含直链', runtime.showRawLinks, `${main}关闭 直链`, `${main}开启 直链`),
-      tg('文字解析带封面', runtime.sendCover, `${main}关闭 封面`, `${main}开启 封面`),
-      tg('Markdown 按钮菜单', runtime.mdMenu, `${main}关闭 MD`, `${main}开启 MD`),
-      tg('引用回复', runtime.quoteReply, `${main}关闭 引用`, `${main}开启 引用`),
-      tg('群白名单', runtime.whitelistOnly, `${main}关闭 白名单`, `${main}开启 白名单`),
+      tg('发送视频消息', cfg.sendVideo, `${main}关闭 视频`, `${main}开启 视频`),
+      tg('解析自动发视频', cfg.autoSendVideo, `${main}关闭 自动发视频`, `${main}开启 自动发视频`),
+      tg('回复包含直链', cfg.showRawLinks, `${main}关闭 直链`, `${main}开启 直链`),
+      tg('文字解析带封面', cfg.sendCover, `${main}关闭 封面`, `${main}开启 封面`),
+      tg('Markdown 按钮菜单', cfg.mdMenu, `${main}关闭 MD`, `${main}开启 MD`),
+      tg('引用回复', cfg.quoteReply, `${main}关闭 引用`, `${main}开启 引用`),
+      tg('群白名单', cfg.whitelistOnly, `${main}关闭 白名单`, `${main}开启 白名单`),
       tg('自动解析（本群）', !!(event && event.group_openid && autoParseOn(event.group_openid)), `${main}关闭自动解析`, `${main}开启自动解析`),
     ]),
     mdSection('数值（点蓝字填入指令，补参数发送）'),
     mdGray([
-      `视频上限：**${runtime.maxVideoSizeMB} MB**  ${blueLinks([['改上限', `${main}上限 `]])}`,
-      `图集张数：**${runtime.maxImages} 张**  ${blueLinks([['改张数', `${main}图数 `]])}`,
-      `触发冷却：**${runtime.cooldownSec} 秒**  ${blueLinks([['改冷却', `${main}冷却 `]])}`,
-      `失败重试：**${runtime.retryCount} 次**  ${blueLinks([['改重试', `${main}重试 `]])}`,
+      `视频上限：**${cfg.maxVideoSizeMB} MB**  ${blueLinks([['改上限', `${main}上限 `]])}`,
+      `图集张数：**${cfg.maxImages} 张**  ${blueLinks([['改张数', `${main}图数 `]])}`,
+      `触发冷却：**${cfg.cooldownSec} 秒**  ${blueLinks([['改冷却', `${main}冷却 `]])}`,
+      `失败重试：**${cfg.retryCount} 次**  ${blueLinks([['改重试', `${main}重试 `]])}`,
     ]),
     mdSection('其它'),
     mdGray([
-      `API 密钥：${maskKey(runtime.apiKey)}（来源：${apiKeySource() || '无'}）  ${blueLinks([['重设密钥', `${main}密钥 `]])}`,
+      `API 密钥：${maskKey(runtime.apiKey)}（来源：${apiKeySource() || '无'}，全局）  ${blueLinks([['重设密钥', `${main}密钥 `]])}`,
       `自动解析已开启的群：**${autoGroups.length}** 个`,
       `列表：${blueLinks([['👑 主人列表', `${main}主人列表`], ['📋 群白名单', `${main}白名单`]])}`,
     ]),
@@ -1006,13 +1055,13 @@ function switchPanelMd(event) {
   };
 }
 
-function formatResult(d) {
+function formatResult(d, cfg = runtime) {
   const lines = [
     `【${d.platformName || d.platform || '解析成功'}】${d.title || '（无标题）'}`,
   ];
   if (d.author) lines.push(`作者：${d.author}`);
   if (d.description) lines.push(`简介：${String(d.description).slice(0, 120)}`);
-  if (runtime.showRawLinks !== false) {
+  if (cfg.showRawLinks !== false) {
     if (d.videoUrl) lines.push(`视频：${d.videoUrl}`);
     else if (d.audioUrl) lines.push(`音频：${d.audioUrl}`);
     if (d.images?.length) lines.push(`图集：${d.images.length} 张${d.images[0] ? ' · ' + d.images[0] : ''}`);
@@ -1022,12 +1071,12 @@ function formatResult(d) {
 }
 
 /** 解析结果面板（MD 蓝字 + 按钮键盘）：蓝字可一键「重新解析 / 解析视频 / 解析图集」 */
-function formatResultPanel(d, input) {
+function formatResultPanel(d, input, cfg = runtime) {
   const main = String(runtime.trigger).split('|')[0];
   const gray = [];
   if (d.author) gray.push(`**作者**：${escMd(d.author)}`);
   if (d.description) gray.push(`简介：${escMd(String(d.description).slice(0, 120))}`);
-  if (runtime.showRawLinks !== false) {
+  if (cfg.showRawLinks !== false) {
     if (d.videoUrl) gray.push(`视频直链：${d.videoUrl}`);
     else if (d.audioUrl) gray.push(`音频直链：${d.audioUrl}`);
     if (d.images?.length) gray.push(`图集：${d.images.length} 张`);
@@ -1127,16 +1176,16 @@ async function handleOpenidQuery(ctx, event, raw) {
 function triggerRegex() {
   const parts = String(runtime.trigger || DEFAULT_TRIGGER).split('|').map((s) => s.trim()).filter(Boolean);
   const escaped = parts.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const SUBS = ['主人列表', '删主人', '主人', '开启', '关闭', '状态', '帮助', '菜单', '视频', '图集', '刷新', '白名单', '密钥', '冷却', '上限', '图数', '重试', '开关', '清缓存'].join('|');
+  const SUBS = ['主人列表', '删主人', '主人', '开启', '关闭', '状态', '帮助', '菜单', '视频', '图集', '刷新', '白名单', '密钥', '冷却', '上限', '图数', '重置', '重试', '开关', '清缓存'].join('|');
   return new RegExp(`^(?:${escaped.join('|')})(${SUBS})?\\s*([\\s\\S]*)$`, 'i');
 }
 
-function checkCooldown(event) {
-  if (!runtime.cooldownSec) return '';
+function checkCooldown(event, cfg = runtime) {
+  if (!cfg.cooldownSec) return '';
   const key = (event.group_openid ? 'g:' + event.group_openid : 'u:' + senderId(event));
   const now = Date.now();
   const last = cooldownMap.get(key) || 0;
-  const wait = Math.ceil((last + runtime.cooldownSec * 1000 - now) / 1000);
+  const wait = Math.ceil((last + cfg.cooldownSec * 1000 - now) / 1000);
   if (wait > 0) return `解析太频繁啦，请 ${wait} 秒后再试`;
   cooldownMap.set(key, now);
   if (cooldownMap.size > 1000) cooldownMap.delete(cooldownMap.keys().next().value);
@@ -1144,17 +1193,17 @@ function checkCooldown(event) {
 }
 
 /** 白名单闸门：开启后非白名单群静默忽略（主人指令仍放行） */
-function whitelistBlocked(event) {
-  if (!runtime.whitelistOnly) return false;
+function whitelistBlocked(event, cfg = runtime) {
+  if (!cfg.whitelistOnly) return false;
   if (event.t === 'C2C_MESSAGE_CREATE') return false; // 单聊不限制
   const g = String(event.group_openid || '');
   return !settings.whitelist.includes(g);
 }
 
 /** 消息指令专用的「解析并记统计 + 自动重试」 */
-async function parseWithStats(input, skipCache) {
+async function parseWithStats(input, skipCache, cfg = runtime) {
   try {
-    const data = await parse(input, { skipCache, retry: runtime.retryCount });
+    const data = await parse(input, { skipCache, retry: cfg.retryCount });
     recordStats(data, true);
     return data;
   } catch (e) {
@@ -1167,6 +1216,7 @@ async function parseWithStats(input, skipCache) {
 
 const SWITCH_MAP = {
   '视频': 'sendVideo', '视频消息': 'sendVideo',
+  '自动发视频': 'autoSendVideo', '自动发送视频': 'autoSendVideo',
   '直链': 'showRawLinks', '链接': 'showRawLinks',
   '封面': 'sendCover',
   'md': 'mdMenu', 'markdown': 'mdMenu',
@@ -1174,9 +1224,9 @@ const SWITCH_MAP = {
   '引用': 'quoteReply', '引用回复': 'quoteReply',
 };
 
-const MANAGE_SUBS = ['主人', '删主人', '主人列表', '开关', '开启', '关闭', '冷却', '上限', '图数', '重试', '白名单', '密钥', '清缓存'];
+const MANAGE_SUBS = ['主人', '删主人', '主人列表', '开关', '开启', '关闭', '冷却', '上限', '图数', '重试', '白名单', '密钥', '清缓存', '重置'];
 
-async function handleManage(ctx, event, sub, input) {
+async function handleManage(ctx, event, sub, input, cfg = runtime) {
   const arg = String(input || '').trim();
   const main = String(runtime.trigger).split('|')[0];
 
@@ -1261,26 +1311,24 @@ async function handleManage(ctx, event, sub, input) {
 
   // —— 开关查看 ——
   if (sub === '开关') {
-    if (runtime.mdMenu) { const p = switchPanelMd(event); await replyMarkdown(ctx, event, p.md, p.rows); }
-    else await replyText(ctx, event, switchPanel());
+    if (cfg.mdMenu) { const p = switchPanelMd(event, cfg); await replyMarkdown(ctx, event, p.md, p.rows); }
+    else await replyText(ctx, event, switchPanel(cfg));
     return;
   }
 
-  // —— 以下都要求主人（自动解析额外允许群管理员，仿星甲） ——
-  if (!isOwner(event)) {
-    if ((sub === '开启' || sub === '关闭') && arg === '自动解析' && isGroupAdmin(event)) {
-      // 群管理员可开关本群自动解析，仿星甲
-    } else {
-      await replyText(ctx, event, '只有主人可以执行该指令');
-      return;
-    }
+  // —— 以下开关/数值/白名单/自动解析：群内 群主/管理员/主人 可控（仅本群生效）；单聊仅主人（全局默认） ——
+  const inGroup = !!(event.group_openid);
+  if (!isOwner(event) && !(inGroup && isGroupAdmin(event))) {
+    await replyText(ctx, event, '只有群主 / 管理员 / 主人可以修改开关');
+    return;
   }
+  const scope = inGroup ? String(event.group_openid) : ''; // 空串 = 全局默认（单聊）
 
   // —— 开 / 关 ——
   if (sub === '开启' || sub === '关闭') {
     const on = sub === '开启';
     if (arg === '自动解析') {
-      if (event.t === 'C2C_MESSAGE_CREATE') { await replyText(ctx, event, '自动解析只能在群里开关'); return; }
+      if (!inGroup) { await replyText(ctx, event, '自动解析只能在群里开关'); return; }
       setAutoParse(String(event.group_openid), on);
       const ok = await replyPanel(ctx, event, [
         mdTitle(`⚙️ 自动解析已${on ? '开启' : '关闭'}`),
@@ -1299,27 +1347,46 @@ async function handleManage(ctx, event, sub, input) {
       return;
     }
     const key = SWITCH_MAP[arg.toLowerCase()] || SWITCH_MAP[arg];
-    if (!key) { await replyText(ctx, event, `可开关的项：视频、直链、封面、MD、白名单、引用、自动解析\n查看当前状态：${main}开关`); return; }
-    applyOverride(key, on);
-    const panel = switchPanelMd(event);
+    if (!key) { await replyText(ctx, event, `可开关的项：视频、自动发视频、直链、封面、MD、白名单、引用、自动解析\n查看当前状态：${main}开关`); return; }
+    applyOverride(key, on, scope);
+    loadConfig(lastCtx); // 立即重载全局默认（本群覆盖由 effConfig 在处理事件时合并）
+    const panel = switchPanelMd(event, effConfig(event));
+    const scopeNote = inGroup ? '（仅本群生效，其它群不受影响）' : '（单聊修改：作为全局默认）';
     const ok = await replyPanel(ctx, event, [
-      mdTitle(`✅ 已${on ? '开启' : '关闭'}「${escMd(arg)}」`),
+      mdTitle(`✅ 已${on ? '开启' : '关闭'}「${escMd(arg)}」${scopeNote}`),
       '',
       panel.md.replace(/^## [^\n]+\n/, ''),
     ].join('\n'), panel.rows);
-    if (!ok) await replyText(ctx, event, `已${on ? '开启' : '关闭'}「${arg}」`);
+    if (!ok) await replyText(ctx, event, `已${on ? '开启' : '关闭'}「${arg}」${scopeNote}`);
     return;
   }
 
-  // —— 数值设置 ——
+  // —— 数值设置（群内仅本群生效；单聊为全局默认） ——
   if (sub === '冷却' || sub === '上限' || sub === '图数' || sub === '重试') {
     const n = Math.floor(Number(arg));
     if (!Number.isFinite(n) || n < 0) { await replyText(ctx, event, `用法：${main}${sub} <数字>`); return; }
-    if (sub === '冷却') applyOverride('cooldownSec', n);
-    if (sub === '上限') applyOverride('maxVideoSizeMB', Math.min(Math.max(n, 1), VIDEO_HARD_LIMIT_MB));
-    if (sub === '图数') applyOverride('maxImages', Math.min(Math.max(n, 1), 10));
-    if (sub === '重试') applyOverride('retryCount', Math.min(n, 5));
-    await replyText(ctx, event, '已设置');
+    if (sub === '冷却') applyOverride('cooldownSec', n, scope);
+    if (sub === '上限') applyOverride('maxVideoSizeMB', Math.min(Math.max(n, 1), VIDEO_HARD_LIMIT_MB), scope);
+    if (sub === '图数') applyOverride('maxImages', Math.min(Math.max(n, 1), 10), scope);
+    if (sub === '重试') applyOverride('retryCount', Math.min(n, 5), scope);
+    loadConfig(lastCtx);
+    const scopeNote = inGroup ? '（仅本群生效）' : '（全局默认）';
+    await replyText(ctx, event, `已设置${scopeNote}`);
+    return;
+  }
+
+  // —— 重置本群：清空本群所有群级覆盖，恢复全局默认 ——
+  if (sub === '重置') {
+    if (!inGroup) { await replyText(ctx, event, '重置请在群聊里操作（恢复本群默认）'); return; }
+    const had = resetGroupOverrides(String(event.group_openid));
+    const panel = switchPanelMd(event, effConfig(event));
+    const ok = await replyPanel(ctx, event, [
+      mdTitle('♻️ 已恢复本群默认'),
+      mdGray([had ? '本群此前修改过的开关/数值已全部恢复为全局默认。' : '本群没有修改过任何开关，无需恢复。', `当前状态见下方面板。`]),
+      '',
+      panel.md.replace(/^## [^\n]+\n/, ''),
+    ].join('\n'), panel.rows);
+    if (!ok) await replyText(ctx, event, had ? '已恢复本群默认设置' : '本群没有修改过任何开关');
     return;
   }
 
@@ -1337,16 +1404,16 @@ async function handleManage(ctx, event, sub, input) {
       await replyText(ctx, event, `已把本群移出白名单（剩余 ${settings.whitelist.length} 个群）`);
     } else {
       const ok = await replyPanel(ctx, event, [
-        mdTitle(`📋 群白名单${runtime.whitelistOnly ? '（已启用）' : '（未启用）'}`),
+        mdTitle(`📋 群白名单${cfg.whitelistOnly ? '（已启用）' : '（未启用）'}`),
         mdGray([
           settings.whitelist.length ? settings.whitelist.join('\n') : '空',
-          `操作：${blueLinks([['➕ 添加本群', `${main}白名单 添加`], ['➖ 移除本群', `${main}白名单 移除`], [runtime.whitelistOnly ? '关闭白名单' : '启用白名单', `${main}${runtime.whitelistOnly ? '关闭' : '开启'} 白名单`]])}`,
+          `操作：${blueLinks([['➕ 添加本群', `${main}白名单 添加`], ['➖ 移除本群', `${main}白名单 移除`], [cfg.whitelistOnly ? '关闭白名单' : '启用白名单', `${main}${cfg.whitelistOnly ? '关闭' : '开启'} 白名单`]])}`,
         ]),
         '',
         mdFooter(),
       ].join('\n'), [[kbBtn('pf_w_add', '添加本群', `${main}白名单 添加`, 1), kbBtn('pf_w_del', '移除本群', `${main}白名单 移除`, 1)]]);
       if (!ok) await replyText(ctx, event, [
-        '📋 群白名单' + (runtime.whitelistOnly ? '（已启用）' : '（未启用，用 ' + main + '开启 白名单 启用）'),
+        '📋 群白名单' + (cfg.whitelistOnly ? '（已启用）' : '（未启用，用 ' + main + '开启 白名单 启用）'),
         settings.whitelist.length ? settings.whitelist.join('\n') : '空',
         '',
         `添加本群：${main}白名单 添加`,
@@ -1367,7 +1434,7 @@ async function handleManage(ctx, event, sub, input) {
 
 /* ── 解析动作 ── */
 
-async function doParseAction(ctx, event, sub, input) {
+async function doParseAction(ctx, event, sub, input, cfg = runtime) {
   const main = String(runtime.trigger).split('|')[0];
   if (!input) {
     const tip = sub === '视频' ? `用法：${main}视频 <分享链接或含链接文本>`
@@ -1380,37 +1447,46 @@ async function doParseAction(ctx, event, sub, input) {
     ], [[`📖 ${main}帮助`, `${main}帮助`], [`📊 ${main}状态`, `${main}状态`]], [[kbBtn('pf_u_help', '解析帮助', `${main}帮助`, 1), kbBtn('pf_u_menu', '解析菜单', `${main}菜单`, 1)]]);
     return;
   }
-  const cd = checkCooldown(event);
+  const cd = checkCooldown(event, cfg);
   if (cd) { await replyNotice(ctx, event, '解析太频繁', [cd], [[`📖 ${main}帮助`, `${main}帮助`]]); return; }
 
-  const data = await parseWithStats(input, sub === '刷新');
+  const data = await parseWithStats(input, sub === '刷新', cfg);
 
   if (sub === '视频') {
-    if (!runtime.sendVideo) {
-      await replyNotice(ctx, event, '「解析视频」功能已关闭', formatResult(data).split('\n'), [[`📊 ${main}状态`, `${main}状态`]]);
+    if (!cfg.sendVideo) {
+      await replyNotice(ctx, event, '「解析视频」功能已关闭', formatResult(data, cfg).split('\n'), [[`📊 ${main}状态`, `${main}状态`]]);
       return;
     }
     await replyNotice(ctx, event, '🎬 正在解析视频', [
       '已拿到视频直链，正在下载并分片上传，请稍候…',
       '大视频上传需要一些时间，完成后自动发出视频消息。',
     ], [[`📖 ${main}帮助`, `${main}帮助`], [`📊 ${main}状态`, `${main}状态`]]);
-    const fallback = await sendVideoMessage(ctx, event, data);
+    const fallback = await sendVideoMessage(ctx, event, data, cfg);
     if (fallback) await replyNotice(ctx, event, '视频过大，改为直链', fallback.split('\n'), [[`📊 ${main}状态`, `${main}状态`]]);
     return;
   }
   if (sub === '图集') {
-    const text2 = await sendImages(ctx, event, data);
+    const text2 = await sendImages(ctx, event, data, cfg);
     await replyNotice(ctx, event, '🖼 图集发送结果', text2.split('\n'), [[`📖 ${main}帮助`, `${main}帮助`]]);
     return;
   }
-  // 默认：解析结果面板（MD 蓝字一键重解/发视频/发图集）+ 可选封面
-  if (runtime.mdMenu) {
-    const p = formatResultPanel(data, input);
+  // 默认：解析结果面板（MD 蓝字一键重解/发视频/发图集）+ 可选封面 + 可选自动发视频
+  if (cfg.mdMenu) {
+    const p = formatResultPanel(data, input, cfg);
     await replyMarkdown(ctx, event, p.md, p.rows);
   } else {
-    await replyText(ctx, event, formatResult(data));
+    await replyText(ctx, event, formatResult(data, cfg));
   }
-  await sendCoverIfNeeded(ctx, event, data);
+  await sendCoverIfNeeded(ctx, event, data, cfg);
+  if (cfg.sendVideo && cfg.autoSendVideo && data.videoUrl) {
+    try {
+      const fallback = await sendVideoMessage(ctx, event, data, cfg);
+      if (fallback) await replyNotice(ctx, event, '视频过大，改为直链', fallback.split('\n'), [[`📊 ${main}状态`, `${main}状态`]]);
+    } catch (e) {
+      // 自动发视频失败不打断：文字结果/直链已经在上面给出
+      ctx.logger?.warn?.('[GF-plugin-parseflow] 自动发视频失败（不影响文字结果）：', e?.message || e);
+    }
+  }
 }
 
 /* ── 事件入口 ── */
@@ -1440,34 +1516,36 @@ export async function plugin_onmessage(ctx, event) {
   }
 
   const match = triggerRegex().exec(text);
+  // 本群生效配置（群级覆盖 + 全局默认合并；各群状态互不跨群）
+  const cfg = effConfig(event);
   if (match) {
     const sub = String(match[1] || '').toLowerCase();
     const input = String(match[2] || '').trim();
     try {
       // 管理指令：不需要白名单/冷却/apiKey
       if (MANAGE_SUBS.includes(sub)) {
-        await handleManage(ctx, event, sub, input);
+        await handleManage(ctx, event, sub, input, cfg);
         return;
       }
       if (sub === '帮助') {
-        if (runtime.mdMenu) await replyMarkdownMenu(ctx, event);
+        if (cfg.mdMenu) await replyMarkdownMenu(ctx, event);
         else await replyText(ctx, event, menuText(String(runtime.trigger).split('|')[0]));
         return;
       }
       if (sub === '菜单') {
-        if (runtime.mdMenu) await replyMarkdownMenu(ctx, event);
+        if (cfg.mdMenu) await replyMarkdownMenu(ctx, event);
         else await replyText(ctx, event, menuText(String(runtime.trigger).split('|')[0]));
         return;
       }
       if (sub === '状态') {
-        if (runtime.mdMenu) { const p = formatStatsPanel(); await replyMarkdown(ctx, event, p.md, p.rows); }
+        if (cfg.mdMenu) { const p = formatStatsPanel(); await replyMarkdown(ctx, event, p.md, p.rows); }
         else await replyText(ctx, event, formatStats());
         return;
       }
 
       // 解析动作：受白名单约束
-      if (whitelistBlocked(event)) { ctx.logger?.info?.('[GF-plugin-parseflow] 本群不在白名单，忽略'); return; }
-      await doParseAction(ctx, event, sub, input);
+      if (whitelistBlocked(event, cfg)) { ctx.logger?.info?.('[GF-plugin-parseflow] 本群不在白名单，忽略'); return; }
+      await doParseAction(ctx, event, sub, input, cfg);
     } catch (e) {
       ctx.logger?.warn?.('[GF-plugin-parseflow] 处理失败：', e?.message || e);
       try { await replyText(ctx, event, String(e?.message || e)); }
@@ -1477,21 +1555,28 @@ export async function plugin_onmessage(ctx, event) {
   }
 
   // —— 自动解析（仿星甲）：群里开了开关、消息不是指令、含支持平台链接 → 自动解析 ——
-  if (event.t !== 'C2C_MESSAGE_CREATE' && autoParseOn(event.group_openid) && !whitelistBlocked(event)) {
+  if (event.t !== 'C2C_MESSAGE_CREATE' && autoParseOn(event.group_openid) && !whitelistBlocked(event, cfg)) {
     const url = findUrl(text);
     if (url) {
       try {
-        const cd = checkCooldown(event);
+        const cd = checkCooldown(event, cfg);
         if (cd) return; // 自动解析触发冷却时静默跳过
-        const data = await parseWithStats(url, false);
-        if (runtime.mdMenu) {
-          const p = formatResultPanel(data, url);
+        const data = await parseWithStats(url, false, cfg);
+        if (cfg.mdMenu) {
+          const p = formatResultPanel(data, url, cfg);
           // 面板标题前加「自动解析」标识（formatResultPanel 的 md 首行是 ## 标题）
           await replyMarkdown(ctx, event, p.md.replace(/^## /, '## ⚡ 自动解析 · '), p.rows);
         } else {
-          await replyText(ctx, event, '自动解析：\n' + formatResult(data));
+          await replyText(ctx, event, '自动解析：\n' + formatResult(data, cfg));
         }
-        await sendCoverIfNeeded(ctx, event, data);
+        await sendCoverIfNeeded(ctx, event, data, cfg);
+        if (cfg.sendVideo && cfg.autoSendVideo && data.videoUrl) {
+          try {
+            await sendVideoMessage(ctx, event, data, cfg);
+          } catch (e) {
+            ctx.logger?.warn?.('[GF-plugin-parseflow] 自动发视频失败（静默）：', e?.message || e);
+          }
+        }
       } catch (e) {
         ctx.logger?.warn?.('[GF-plugin-parseflow] 自动解析失败（静默）：', e?.message || e);
       }

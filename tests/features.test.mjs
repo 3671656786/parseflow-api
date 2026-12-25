@@ -74,7 +74,11 @@ test('OpenAPI / Postman / SDK / 状态码 / 教程接口', async () => {
   }
   const tut = await req('/api/tutorials?lang=zh');
   assert.equal(tut.status, 200);
-  assert.ok(tut.json.data.items.length >= 6);
+  assert.ok(tut.json.data.items.length >= 7);
+  const pluginDoc = tut.json.data.items.find((x) => x.name === 'GF-plugin-parseflow-插件文档.md');
+  assert.ok(pluginDoc && pluginDoc.content.includes('分片上传'), '网站应直接展示完整插件文档');
+  const pub = await req('/api/auth/public');
+  assert.ok(Number.isFinite(pub.json.data.uptimeSeconds), '公开设置应下发累计运行时间');
   const tutEn = await req('/api/tutorials?lang=en');
   assert.ok(tutEn.json.data.items.length >= 1);
 });

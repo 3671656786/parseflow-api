@@ -4,7 +4,7 @@ import path from 'node:path';
 import { ROOT } from './config.mjs';
 import { db, saveDb } from './store.mjs';
 import { zipBundle } from './zip.mjs';
-import { API_TUTORIALS, API_TUTORIALS_EN } from './tutorial-catalog.mjs';
+import { API_TUTORIALS, API_TUTORIALS_EN, EXTRA_TUTORIALS } from './tutorial-catalog.mjs';
 
 export const TUTORIAL_ZIP = path.join(ROOT, 'assets', 'parseflow-tutorials.zip');
 export const DOWNLOAD_LIMIT_PER_HOUR = 5;
@@ -14,6 +14,7 @@ export function buildTutorialZip() {
   const tutorialFiles = [
     ...API_TUTORIALS.map((f) => ({ file: path.join(ROOT, '使用教程', f), name: `教程/${f}` })),
     ...API_TUTORIALS_EN.map((f) => ({ file: path.join(ROOT, '使用教程', 'en', f), name: `教程/en/${f}` })),
+    ...EXTRA_TUTORIALS.map((x) => ({ file: path.join(ROOT, x.rel), name: `教程/${x.name}` })),
   ];
   return zipBundle(TUTORIAL_ZIP, {
     files: [
@@ -24,7 +25,7 @@ export function buildTutorialZip() {
     ],
     roots: [
       { dir: path.join(ROOT, 'examples'), prefix: '示例' },
-      { dir: path.join(ROOT, 'integrations', 'kakake-plugin', 'kakake-plugin-parseflow'), prefix: '示例插件/kakake-plugin-parseflow' },
+      { dir: path.join(ROOT, 'integrations', 'kakake-plugin', 'GF-plugin-parseflow'), prefix: '示例插件/GF-plugin-parseflow' },
     ],
   });
 }

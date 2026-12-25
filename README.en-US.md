@@ -16,7 +16,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 - 🛡️ **Complete SaaS ops**: landing demo page, user center, admin console, registration/login, API keys, credit billing, 3-tier QPS rate limiting, call logs
 - 📚 **Built-in API docs**: full reference, runnable Node.js / TypeScript / PHP / cURL examples, live playground
 - ▶️ **In-page playback**: results play directly from the CDN in the browser (no server relay); Bilibili uses the official embed player, other platforms stream directly; for 403 hotlink-protected CDN links use `examples/nodejs/local-player-proxy.mjs` as a local-only proxy
-- 🤖 **kakake plugin adapter**: `integrations/kakake-plugin/kakake-plugin-parseflow` drops straight into kakake's `plugins/`
+- 🤖 **Complete QQ Official Bot plugin**: `integrations/kakake-plugin/GF-plugin-parseflow` drops straight into kakake's `plugins/`; full documentation is displayed on the website Tutorials page
 - ⬆️ **One-click scripts**: `install.*` and `onekey.*` for Windows and Linux; Linux system command `apikzt`
 - 🌏 **Cross-platform & reverse proxy**: Ubuntu 22.04 systemd / Docker Compose; trusted Nginx real-IP detection
 - 🖥️ **Separate console pages**: `/user` and `/admin` as dedicated pages with a sidebar dashboard, KPI cards, analytics, plans/credits, webhooks, scheduled tasks, cache, and 2FA — responsive on desktop, tablet, and mobile
@@ -171,13 +171,13 @@ API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz php examples/php/parse.p
 
 ## kakake Plugin Adapter
 
-Copy `integrations/kakake-plugin/kakake-plugin-parseflow` into kakake's `plugins/` and create `data/kakake-plugin-parseflow/config.json`:
+`integrations/kakake-plugin/GF-plugin-parseflow` is a complete, ready-to-use QQ Official Bot (API v2) plugin with zero third-party dependencies. Copy the **entire folder** into kakake's `plugins/` (folder name must start with `GF-` and match `package.json.name` and `plugin.json.name`), set your API key and `https://api.xiaoxiaoqi.xyz` in the console (the plugin appends `/api/v1/media/parse` automatically), or edit `data/<account>/GF-plugin-parseflow/config.json`:
 
 ```json
-{ "baseUrl": "https://api.xiaoxiaoqi.xyz", "apiKey": "apk_YOUR_KEY" }
+{ "apiKey": "apk_YOUR_KEY", "baseUrl": "https://api.xiaoxiaoqi.xyz" }
 ```
 
-Send `解析 <link or share text>` in chat; other plugins can reuse `ctx.getPluginExports('kakake-plugin-parseflow').parse(text)`.
+Includes `解析帮助` (Markdown button menu), `解析 <link>`, `解析视频` (official chunked upload), `解析图集`, per-group toggles, auto-parse, group whitelist, asset reuse and `我的openid`; other plugins can reuse `ctx.getPluginExports('GF-plugin-parseflow').parse(text)`. The full config table, command list and FAQ are displayed directly on the website Tutorials page and included in the downloadable ZIP.
 
 ## Ubuntu 22.04 & Nginx
 

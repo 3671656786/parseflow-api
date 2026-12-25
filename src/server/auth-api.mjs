@@ -10,6 +10,7 @@ import { smtpConfig, sendMail, makeVerifyCode } from '../mailer.mjs';
 import { audit, recordFailedLogin, clearFailedLogin, generateTotpSecret, totpUri, verifyTotp } from '../audit.mjs';
 import { ledger } from '../billing.mjs';
 import { publicApiList } from '../registry/index.mjs';
+import { getUptimeMs } from '../uptime.mjs';
 
 function setSessionCookie(res, token) {
   res.setHeader('Set-Cookie', `ap_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
@@ -50,6 +51,7 @@ export async function handleAuthApi(req, res, url) {
           : (s.announcement ? [{ id: 'legacy', title: '站点公告', content: s.announcement, createdAt: 0 }] : []),
         smtpConfigured: smtpConfig().enabled,
         apis: publicApiList(),
+        uptimeSeconds: Math.floor(getUptimeMs() / 1000),
       },
       api: 'auth.public', version: '1.0', elapsedMs: 0, rid,
     }));

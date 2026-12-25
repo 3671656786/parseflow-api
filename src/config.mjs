@@ -1,8 +1,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** 无 .env 时自动从 .env.example 生成（不覆盖已有），并写入随机初始管理员密码 */
+export function ensureEnvFile() {
+  const envPath = path.join(ROOT, '.env');
+  if (fs.existsSync(envPath)) return false;
+  const example = path.join(ROOT, '.env.example');
+  const password = randomBytes(12).toString('base64url').replace(/[^A-Za-z0-9]/g, '').slice(0, 16) || 'ParseFlow2026';
+  let text = fs.existsSync(example) ? fs.readFileSync(example, 'utf8') : 'API_PLATFORM_PORT=8790\nAPI_PLATFORM_ADMIN_PASSWORD=\n';
+  text = text.replace(/\r\n?/g, '\n');
+  if (/^[ \t]*API_PLATFORM_ADMIN_PASSWORD[ \t]*=/m.test(text)) {
+    text = text.replace(/^[ \t]*API_PLATFORM_ADMIN_PASSWORD[ \t]*=.*$/m, `API_PLATFORM_ADMIN_PASSWORD=${password}`);
+  } else {
+    text = text.replace(/\s*$/, '\n') + `API_PLATFORM_ADMIN_PASSWORD=${password}\n`;
+  }
+  fs.writeFileSync(envPath, text, 'utf8');
+  console.log(`[INFO] 未检测到 .env，已自动生成（初始管理员：admin / ${password}）`);
+  return true;
+}
+ensureEnvFile();
 
 // 优先使用 dotenv 解析 .env（支持引号/注释/export），未安装依赖时降级到内置轻量解析
 try {

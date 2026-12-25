@@ -26,12 +26,14 @@ export const BACKUP_DIR = path.join(DATA_DIR, 'backup');
 const IS_WIN = process.platform === 'win32';
 
 function run(cmd, args, { cwd = ROOT, timeout = 60000 } = {}) {
-  const r = spawnSync(cmd, args, {
+  const useShell = IS_WIN && cmd === 'npm';
+  // Windows 下 shell=true 时不传 args 数组，避免 Node DEP0190 弃用警告
+  const r = spawnSync(useShell ? [cmd, ...args].join(' ') : cmd, useShell ? [] : args, {
     cwd,
     encoding: 'utf8',
     timeout,
     windowsHide: true,
-    shell: IS_WIN && cmd === 'npm',
+    shell: useShell,
     env: { ...process.env, npm_config_yes: 'true' },
   });
   return {
@@ -143,7 +145,7 @@ export const UPDATE_SOURCE = Object.freeze({
   get: () => {
     try {
       const env = fs.readFileSync(path.join(ROOT, '.env'), 'utf8');
-      const m = /^\s*UPDATE_SOURCE\s*=\s*([\w-]+)/m.exec(env);
+      const m = /^[ \t]*UPDATE_SOURCE[ \t]*=[ \t]*([\w-]+)/m.exec(env);
       if (m && SOURCE_IDS.has(m[1])) return m[1];
     } catch { /* .env 可选 */ }
     return 'auto';
@@ -152,7 +154,8 @@ export const UPDATE_SOURCE = Object.freeze({
     assertAllowedUpdateSource(source);
     const envPath = path.join(ROOT, '.env');
     let text = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : '';
-    if (/^\s*UPDATE_SOURCE\s*=/m.test(text)) text = text.replace(/^\s*UPDATE_SOURCE\s*=.*$/m, `UPDATE_SOURCE=${source}`);
+    text = text.replace(/\r\n?/g, '\n');
+    if (/^[ \t]*UPDATE_SOURCE[ \t]*=/m.test(text)) text = text.replace(/^[ \t]*UPDATE_SOURCE[ \t]*=.*$/m, `UPDATE_SOURCE=${source}`);
     else text = (text ? text.replace(/\s*$/, '\n') : '') + `UPDATE_SOURCE=${source}\n`;
     fs.writeFileSync(envPath, text, 'utf8');
     return source;

@@ -16,7 +16,7 @@
 - 🛡️ **完整營運 SaaS**：前台體驗頁、使用者中心、管理後台、註冊登入、API Key、積分扣費、三級 QPS 限流、呼叫日誌
 - 📚 **API 文件與範例**：網站內建完整文件與線上除錯，附 Node.js / TypeScript / PHP / cURL 可執行範例
 - ▶️ **前端線上觀看**：解析結果頁直接播放（瀏覽器直連 CDN，流量不經過本站伺服器）；B 站用官方嵌入播放器，其他平台直連；防盜鏈 403 直鏈可用 `examples/nodejs/local-player-proxy.mjs` 本機代理觀看／下載
-- 🤖 **咔咔珂外掛適配**：`integrations/kakake-plugin/kakake-plugin-parseflow` 可直接放入 kakake 的 `plugins/`
+- 🤖 **完整 QQ 官方機器人外掛**：`integrations/kakake-plugin/GF-plugin-parseflow` 可直接放入咔咔珂 `plugins/`，完整文件在網站「使用教程」直接展示
 - ⬆️ **一鍵腳本**：Windows / Linux 雙端 `install.*` 與 `onekey.*`，Linux 註冊系統指令 `apikzt`
 - 🌏 **跨系統與反向代理**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真實 IP 辨識（防偽造）
 - 🌐 **多語言介面**：網站一鍵切換簡體中文 / 繁體中文 / English，所有介面同步適配
@@ -172,13 +172,13 @@ API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz php examples/php/parse.p
 
 ## 咔咔珂（kakake）外掛適配
 
-將 `integrations/kakake-plugin/kakake-plugin-parseflow` 整個目錄放入 kakake 的 `plugins/`，並建立 `data/kakake-plugin-parseflow/config.json`：
+`integrations/kakake-plugin/GF-plugin-parseflow` 是完整可直接使用的 QQ 官方機器人（API v2）解析外掛，零第三方依賴。將**整個資料夾**放入 kakake 的 `plugins/`（資料夾名須以 `GF-` 開頭，且與 `package.json.name`、`plugin.json.name` 一致），在主控台設定 API Key 與 `https://api.xiaoxiaoqi.xyz`（外掛自動拼接 `/api/v1/media/parse`），或編輯 `data/<帳號>/GF-plugin-parseflow/config.json`：
 
 ```json
-{ "baseUrl": "https://api.xiaoxiaoqi.xyz", "apiKey": "apk_你的金鑰" }
+{ "apiKey": "apk_你的金鑰", "baseUrl": "https://api.xiaoxiaoqi.xyz" }
 ```
 
-群聊/私聊傳送 `解析 <連結或含連結文字>` 即可；其它外掛可透過 `ctx.getPluginExports('kakake-plugin-parseflow').parse(text)` 複用。
+支援 `解析幫助`（Markdown 藍字按鈕選單）、`解析 <連結>`、`解析影片`（官方分片上傳）、`解析圖集`、按群獨立開關、自動解析、群白名單、素材複用與 `我的openid`；其它外掛可透過 `ctx.getPluginExports('GF-plugin-parseflow').parse(text)` 複用。完整設定表、全部指令與 FAQ 已直接在網站「使用教程」頁展示，並打入一鍵下載 ZIP。
 
 ## Ubuntu 22.04 與 Nginx 反向代理
 

@@ -1,8 +1,0 @@
-{
-  "name": "kakake-plugin-parseflow",
-  "version": "1.0.0",
-  "type": "module",
-  "main": "index.mjs",
-  "plugin": "ParseFlow 视频解析",
-  "description": "调用独立 ParseFlow API 平台解析多平台分享链接（支持含链接文本）"
-}

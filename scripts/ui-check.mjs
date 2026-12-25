@@ -144,6 +144,45 @@ for (const width of [390, 1024]) {
     }
   }
 }
+// 首页累计运行时间卡片 + 插件完整文档展示（手机视口）
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+await send('Page.navigate', { url: BASE + '/#/home' });
+await sleep(1400);
+const up = await send('Runtime.evaluate', {
+  expression: `(() => {
+    const ids = ['upYears','upMonths','upDays','upHours','upMinutes','upSeconds'];
+    return { found: ids.every((id) => document.getElementById(id)), sw: document.documentElement.scrollWidth, vw: window.innerWidth };
+  })()`, returnByValue: true,
+});
+checks++;
+const upd = up.result?.result?.value || {};
+if (!upd.found || upd.sw > upd.vw + 1) { failures++; console.log(`✗ 首页累计运行时间卡片 @390px -> ${JSON.stringify(upd)}`); }
+await send('Page.navigate', { url: BASE + '/#/tutorials' });
+await sleep(1600);
+let doc;
+for (let i = 0; i < 6; i++) {
+  doc = await send('Runtime.evaluate', {
+    expression: `(() => {
+      const btn = [...document.querySelectorAll('[data-action="tutorial"]')].find((b) => b.textContent.includes('QQ 官方机器人'));
+      if (btn) btn.click();
+      return Boolean(btn);
+    })()`, returnByValue: true,
+  });
+  await sleep(400);
+  const shown = await send('Runtime.evaluate', {
+    expression: `Boolean(document.querySelector('.doc-body')?.innerText.includes('QQ 官方机器人'))`, returnByValue: true,
+  });
+  if (shown.result?.result?.value) break;
+}
+const docRes = await send('Runtime.evaluate', {
+  expression: `(() => ({ txt: (document.getElementById('app')?.innerText||'').slice(0, 400), tables: document.querySelectorAll('.doc-body .table-wrap').length, sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+  returnByValue: true,
+});
+checks++;
+const dd = docRes.result?.result?.value || {};
+if (!doc.result?.result?.value || !dd.txt.includes('QQ 官方机器人') || dd.tables < 1 || dd.sw > dd.vw + 1) {
+  failures++; console.log(`✗ 插件完整文档展示 @390px -> clicked=${doc?.result?.result?.value} ${JSON.stringify(dd)}`);
+}
 // 暗色主题冒烟
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
 await send('Runtime.evaluate', { expression: "window.__setTheme && window.__setTheme('dark')" });

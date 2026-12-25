@@ -16,6 +16,11 @@ export const API_TUTORIALS_EN = Object.freeze([
   '02-API.md',
 ]);
 
+/** 插件完整文档直接取自插件目录（单一来源，随插件更新自动同步到网站与 ZIP） */
+export const EXTRA_TUTORIALS = Object.freeze([
+  { name: 'GF-plugin-parseflow-插件文档.md', rel: 'integrations/kakake-plugin/GF-plugin-parseflow/插件文档.md' },
+]);
+
 export function tutorialFiles(lang = 'zh-CN') {
   return lang === 'en' ? API_TUTORIALS_EN : API_TUTORIALS;
 }

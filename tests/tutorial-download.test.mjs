@@ -69,7 +69,8 @@ test('一键下载教程 ZIP：含教程/示例/示例插件，每 IP 每小时�
   assert.ok(names.length >= 15, 'ZIP 应包含全部 API 教程、示例与插件文件');
   assert.ok(names.some((n) => n.includes('00-新人快速上手.md')), '应包含新人上手教程（UTF-8 文件名）');
   assert.ok(names.some((n) => n.includes('full-example.mjs')), '应包含完整 Node.js 示例');
-  assert.ok(names.some((n) => n.includes('kakake-plugin-parseflow/index.mjs')), '应包含示例插件');
+  assert.ok(names.some((n) => n.includes('GF-plugin-parseflow/index.mjs')), '应包含完整示例插件');
+  assert.ok(names.some((n) => n.includes('GF-plugin-parseflow-插件文档.md')), '应包含插件完整文档');
   assert.ok(!names.some((n) => /部署|Ubuntu|Nginx|SMTP/.test(n)), 'ZIP 不应包含部署/运维教程');
   assert.ok(!names.includes('.env.example'), 'ZIP 不应包含服务端环境配置');
 

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { config, ROOT, VERSION, ensureDataDir, DATA_DIR, LOG_DIR, ensureLogDir } from './config.mjs';
+import { startUptimeTracker, getUptimeMs } from './uptime.mjs';
 import { ensureAdmin } from './store.mjs';
 import { startOtpCleanup } from './otp-store.mjs';
 import { handleOpenApi } from './server/open-api.mjs';
@@ -12,7 +13,7 @@ import { handleUserApi } from './server/user-api.mjs';
 import { handleAdminApi } from './server/admin-api.mjs';
 import { sendJson, okEnvelope, baseUrlOf, requestId, clientIp } from './http.mjs';
 import { ensureTutorialZip, takeTutorialDownload } from './tutorial-download.mjs';
-import { tutorialFiles } from './tutorial-catalog.mjs';
+import { tutorialFiles, EXTRA_TUTORIALS } from './tutorial-catalog.mjs';
 import { openApiSpec, postmanCollection, sdkSource } from './registry/openapi.mjs';
 import { statusCatalog } from './status-codes.mjs';
 import { buildRankings, RANK_RANGES } from './rankings.mjs';
@@ -105,7 +106,11 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const p = url.pathname;
     if (p === '/health') {
-      return sendJson(res, 200, { status: 'ok', version: VERSION, uptime: Math.floor(process.uptime()) });
+      return sendJson(res, 200, {
+        status: 'ok', version: VERSION,
+        uptime: Math.floor(process.uptime()),
+        cumulativeUptimeSeconds: Math.floor(getUptimeMs() / 1000),
+      });
     }
     if (p === '/openapi.json') {
       return sendCached(req, res, 200, 'application/json; charset=utf-8',
@@ -168,6 +173,12 @@ const server = http.createServer(async (req, res) => {
           const content = fs.readFileSync(path.join(dir, file), 'utf8');
           items.push({ name: file, title: content.split('\n')[0].replace(/^#\s*/, '').trim(), content });
         }
+        if (!isEn) {
+          for (const extra of EXTRA_TUTORIALS) {
+            const content = fs.readFileSync(path.join(ROOT, extra.rel), 'utf8');
+            items.push({ name: extra.name, title: content.split('\n')[0].replace(/^#\s*/, '').trim(), content });
+          }
+        }
       } catch { /* ignore */ }
       // 固定 rid 保证 ETag 稳定，使未变更时返回 304
       const payload = okEnvelope({ data: { lang, items }, api: 'tutorials', version: VERSION, elapsedMs: 0, rid: '' });
@@ -198,6 +209,7 @@ const server = http.createServer(async (req, res) => {
 
 ensureDataDir();
 ensureLogDir();
+startUptimeTracker();
 // 兼容旧版：把误放在 data/ 下的日志迁移到专属 logs/
 try {
   const legacyLog = path.join(DATA_DIR, 'parseflow.log');

@@ -37,9 +37,10 @@ async function serviceState() {
 
 function pm2State() {
   try {
-    const r = spawnSync('pm2', ['jlist'], {
+    const isWin = process.platform === 'win32';
+    const r = spawnSync(isWin ? 'pm2 jlist' : 'pm2', isWin ? [] : ['jlist'], {
       cwd: ROOT, encoding: 'utf8', timeout: 2000, windowsHide: true,
-      shell: process.platform === 'win32',
+      shell: isWin,
     });
     if (r.status !== 0) return '';
     const list = JSON.parse(r.stdout || '[]');

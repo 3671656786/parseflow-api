@@ -1,6 +1,6 @@
 /**
  * ParseFlow 运维控制中心（Windows / Linux / macOS 通用，零依赖）
- * 用法：node scripts/control.js <start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|update|sources [auto|github|githubapi|ghproxy]>
+ * 用法：node scripts/control.js <start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|env|update|sources [auto|github|githubapi|ghproxy]>
  * - 若应用已由 PM2 托管（pm2 start ecosystem.config.cjs），start/stop/restart/update 自动走 PM2
  * - 未使用 PM2 时使用 detached 后台进程 + data/parseflow.pid（双系统一致）
  */
@@ -23,6 +23,13 @@ const PM2_APP = 'parseflow-api';
 const IS_WIN = process.platform === 'win32';
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
+const ok = (m) => console.log(`  \x1b[32m[OK]\x1b[0m ${m}`);
+const warn = (m) => console.log(`  \x1b[33m[WARN]\x1b[0m ${m}`);
+const fail = (m) => { console.error(`  \x1b[31m[FAIL]\x1b[0m ${m}`); process.exitCode = 1; };
+const info = (m) => console.log(`  \x1b[36m[INFO]\x1b[0m ${m}`);
+
+// 引入 src/config.mjs 时已自动确保 .env 存在（无则按 .env.example 生成）
+
 function readPort() {
   if (process.env.API_PLATFORM_PORT) return Number(process.env.API_PLATFORM_PORT) || 8790;
   // 优先从 .env 读取；无 .env 时默认 8790
@@ -36,19 +43,21 @@ function readPort() {
 const PORT = readPort();
 const BASE = `http://127.0.0.1:${PORT}`;
 
-const ok = (m) => console.log(`  \x1b[32m[OK]\x1b[0m ${m}`);
-const warn = (m) => console.log(`  \x1b[33m[WARN]\x1b[0m ${m}`);
-const fail = (m) => { console.error(`  \x1b[31m[FAIL]\x1b[0m ${m}`); process.exitCode = 1; };
-const info = (m) => console.log(`  \x1b[36m[INFO]\x1b[0m ${m}`);
+/** Windows 下 shell=true 时合并命令字符串，避免 Node DEP0190 弃用警告 */
+function spawnCmd(cmd, args = [], opts = {}) {
+  const useShell = Boolean(opts.shell);
+  return useShell && args.length
+    ? spawnSync([cmd, ...args].join(' '), [], { ...opts, windowsHide: true })
+    : spawnSync(cmd, args, { ...opts, windowsHide: true });
+}
 
 function runCapture(cmd, args, { timeout = 8000 } = {}) {
-  const r = spawnSync(cmd, args, {
+  const r = spawnCmd(cmd, args, {
     cwd: ROOT,
     encoding: 'utf8',
     timeout,
-    windowsHide: true,
-    shell: IS_WIN && (cmd === 'pm2' || cmd === 'npm'),
     env: process.env,
+    shell: IS_WIN && (cmd === 'pm2' || cmd === 'npm'),
   });
   return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error };
 }
@@ -139,10 +148,10 @@ function checkNode() {
 
 function installDeps() {
   if (!checkNode()) return false;
-  const r = spawnSync('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: ROOT, stdio: 'inherit', shell: IS_WIN });
+  const r = spawnCmd('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: ROOT, stdio: 'inherit', shell: IS_WIN });
   if (r.status !== 0) {
     warn('默认源安装失败，尝试 npmmirror 镜像...');
-    const r2 = spawnSync('npm', ['install', '--omit=dev', '--registry=https://registry.npmmirror.com'], {
+    const r2 = spawnCmd('npm', ['install', '--omit=dev', '--registry=https://registry.npmmirror.com'], {
       cwd: ROOT, stdio: 'inherit', shell: IS_WIN,
     });
     if (r2.status !== 0) { fail('依赖安装失败，请检查网络'); return false; }
@@ -299,8 +308,8 @@ async function update() {
 function logs() {
   const app = pm2AppInfo();
   if (app) {
-    const r = spawnSync('pm2', ['logs', PM2_APP, '--lines', '80', '--nostream'], {
-      cwd: ROOT, stdio: 'inherit', shell: IS_WIN, windowsHide: true,
+    const r = spawnCmd('pm2', ['logs', PM2_APP, '--lines', '80', '--nostream'], {
+      cwd: ROOT, stdio: 'inherit', shell: IS_WIN,
     });
     if (r.status === 0) return;
   }
@@ -351,7 +360,8 @@ switch (cmd) {
   case 'backup': backup(); break;
   case 'restore': restore(); break;
   case 'logs': logs(); break;
+  case 'env': ok(fs.existsSync(path.join(ROOT, '.env')) ? '.env 已存在，保留原配置' : '已生成 .env'); break;
   case 'update': await update(); break;
   case 'sources': await sources(); break;
-  default: fail(`未知命令：${cmd}（start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|update|sources [auto|github|githubapi|ghproxy]）`);
+  default: fail(`未知命令：${cmd}（start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|env|update|sources [auto|github|githubapi|ghproxy]）`);
 }

@@ -651,3 +651,23 @@ pre, pre.code { max-width: 100%; overflow-x: auto; }
   #authArea .chip { max-width: 96px; }
   .topbar-actions .btn-sm { padding: 4px 8px; }
 }
+
+/* ───────── 首页累计运行时间（年/月/日/时/分/秒） ───────── */
+.uptime-card { margin-top: 16px; }
+.uptime-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.uptime-cell {
+  text-align: center; padding: 12px 6px; border-radius: 12px;
+  background: var(--surface-soft); border: 1px solid var(--border);
+}
+.uptime-cell strong {
+  display: block; font-size: 26px; line-height: 1.2; font-weight: 760;
+  color: var(--text-strong); font-variant-numeric: tabular-nums;
+}
+.uptime-cell small { display: block; margin-top: 4px; font-size: 11px; color: var(--text-subtle); }
+@media (max-width: 760px) {
+  .uptime-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .uptime-cell strong { font-size: 22px; }
+}
+@media (max-width: 380px) {
+  .uptime-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
