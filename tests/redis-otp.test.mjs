@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freePort } from './free-port.mjs';
+import { MiniRedis } from '../src/redis-mini.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-otp-redis-'));
@@ -42,9 +43,10 @@ function parseRespCommand(buf) {
   return { args, rest: buf.slice(pos) };
 }
 
-function createMockRedis() {
+function createMockRedis(requirePassword = '') {
   const data = new Map();
   let authSeen = 0;
+  let authed = !requirePassword;
   const now = () => Date.now();
   const live = (key) => {
     const e = data.get(key);
@@ -63,8 +65,13 @@ function createMockRedis() {
         const args = parsed.args;
         const cmd = String(args[0] || '').toUpperCase();
         const bulk = (v) => (v === null || v === undefined ? '$-1\r\n' : `$${Buffer.byteLength(String(v))}\r\n${v}\r\n`);
-        if (cmd === 'PING') socket.write('+PONG\r\n');
-        else if (cmd === 'AUTH') { authSeen += 1; socket.write('+OK\r\n'); }
+        if (cmd === 'AUTH') {
+          authSeen += 1;
+          authed = !requirePassword || args[args.length - 1] === requirePassword;
+          socket.write(authed ? '+OK\r\n' : '-ERR invalid password\r\n');
+        } else if (!authed) {
+          socket.write('-NOAUTH Authentication required\r\n');
+        } else if (cmd === 'PING') socket.write('+PONG\r\n');
         else if (cmd === 'SELECT' || cmd === 'QUIT') socket.write('+OK\r\n');
         else if (cmd === 'SET') {
           const [, key, value, maybeEx, exVal] = args;
@@ -282,5 +289,28 @@ test('服务端接入 Redis：验证码写入 Redis 并完成注册', async () =
     smtp.close();
     mockRedis.server.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Redis 密码认证与长空闲连接：AUTH default <pwd> 且不被空闲超时误断连', async () => {
+  const mock = await createMockRedis('testpass123');
+  const c = new MiniRedis({ host: '127.0.0.1', port: mock.port, password: 'testpass123', timeoutMs: 500 });
+  try {
+    assert.equal(await c.ping(), true);
+    assert.equal(mock.authSeen, 1);
+    await c.command('SET', 'k', 'v');
+    assert.equal(await c.command('GET', 'k'), 'v');
+    // 空闲 1.2s > timeoutMs 500ms，连接不应被空闲计时器掐断
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal(await c.ping(), true);
+  } finally {
+    c.close();
+  }
+  const bad = new MiniRedis({ host: '127.0.0.1', port: mock.port, password: 'wrong', timeoutMs: 500 });
+  try {
+    await assert.rejects(() => bad.ping(), /invalid password/);
+  } finally {
+    bad.close();
+    mock.server.close();
   }
 });

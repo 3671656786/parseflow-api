@@ -11,6 +11,7 @@ import {
   checkEmailSendRules as checkJsonRules, recordEmailSend as recordJsonSend,
   cleanupExpiredEmailCodes, getSettings, verifySecret,
 } from './store.mjs';
+import { createHash } from 'node:crypto';
 import { MiniRedis, parseRedisUrl } from './redis-mini.mjs';
 
 const KEY_PREFIX_DEFAULT = 'parseflow:otp:';
@@ -50,7 +51,8 @@ export function otpConfig() {
 function getClient() {
   const cfg = otpConfig();
   if (!cfg.enabled) return null;
-  const key = `${cfg.host}:${cfg.port}:${cfg.username}:${cfg.db}:${cfg.tls}:${cfg.timeoutMs}`;
+  const passSig = cfg.password ? createHash('sha1').update(cfg.password).digest('hex').slice(0, 12) : '';
+  const key = `${cfg.host}:${cfg.port}:${cfg.username}:${passSig}:${cfg.db}:${cfg.tls}:${cfg.timeoutMs}`;
   if (!redisClient || redisClientKey !== key) {
     if (redisClient) redisClient.close();
     redisClient = new MiniRedis({
@@ -60,6 +62,15 @@ function getClient() {
     redisClientKey = key;
   }
   return redisClient;
+}
+
+/** 配置重载后重置客户端与熔断，使新密码/新地址立即生效 */
+export function resetRedisClient() {
+  if (redisClient) redisClient.close();
+  redisClient = null;
+  redisClientKey = '';
+  redisDownUntil = 0;
+  lastRedisError = '';
 }
 
 function redisReady() {

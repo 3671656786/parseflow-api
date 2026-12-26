@@ -25,7 +25,7 @@ import {
 import { smtpConfig, sendMail } from '../mailer.mjs';
 import { reloadEnvFile } from '../config.mjs';
 import { normalizeGroups, activeDiscounts, bestDiscount, priceBreakdown } from '../pricing.mjs';
-import { otpBackendInfo } from '../otp-store.mjs';
+import { otpBackendInfo, resetRedisClient } from '../otp-store.mjs';
 
 function csvCell(v) {
   let s = v === null || v === undefined ? '' : String(v);
@@ -291,6 +291,7 @@ export async function handleAdminApi(req, res, url) {
   }
   if (path === '/admin/api/system/reload-env' && method === 'POST') {
     const r = reloadEnvFile();
+    if (r.ok) resetRedisClient();
     audit({ action: 'system.reloadEnv', target: '', result: r.ok ? 'ok' : 'failed', ip: 'console' });
     const c = smtpConfig();
     return send(r.ok ? 200 : 400, okEnvelope({
@@ -369,14 +370,6 @@ export async function handleAdminApi(req, res, url) {
     const r = backupData();
     audit({ action: 'system.backup', target: r.name, ip: 'console' });
     return send(200, okEnvelope({ data: r, api: 'admin.system.backup', version: VERSION, elapsedMs: 0, rid }));
-  }
-  if (path === '/admin/api/system/restart' && method === 'POST') {
-    audit({ action: 'system.restart', target: '', ip: 'console' });
-    const restart = typeof globalThis.__parseflowRestart === 'function' ? globalThis.__parseflowRestart : null;
-    if (!restart) return send(503, errEnvelope({ code: 50301, message: '当前运行模式不支持在线重启，请使用 apikzt restart', rid }));
-    // 先返回响应，再异步重启，避免请求被中断
-    setTimeout(() => { try { restart(); } catch (e) { console.error('[重启失败]', e); } }, 250);
-    return send(200, okEnvelope({ data: { restarting: true }, api: 'admin.system.restart', version: VERSION, elapsedMs: 0, rid }));
   }
   if (path === '/admin/api/export' && method === 'GET') {
     const type = String(url.searchParams.get('type') || 'users');

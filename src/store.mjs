@@ -827,6 +827,7 @@ export function updateSettings(patch) {
           maxKeys: Math.max(0, Math.floor(Number(g.maxKeys) || 0)),
           cacheFactor: Math.min(1, Math.max(0.0001, roundCredits(Number(g.cacheFactor) || 0.05))),
           proxyEnabled: g.proxyEnabled !== false,
+          proxyThreads: Math.min(10, Math.max(0, Math.floor(Number(g.proxyThreads) || 0))),
           expiresAt: Math.max(0, Math.floor(Number(g.expiresAt) || 0)),
           note: String(g.note || '').slice(0, 200),
           createdAt: Number(g.createdAt) || Date.now(),

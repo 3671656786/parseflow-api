@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { updateSettings, createUser, addTempIpBan, unbanIp, isIpBanned, listBannedIps, roundCredits } from '../src/store.mjs';
-import { DEFAULT_GROUP, normalizeGroups, resolveUserGroup, effectiveUserQps, bestDiscount, priceBreakdown, proxyCharge } from '../src/pricing.mjs';
+import { DEFAULT_GROUP, normalizeGroups, resolveUserGroup, effectiveUserQps, effectiveProxyThreads, proxyThreadMultiplier, bestDiscount, priceBreakdown, proxyCharge, fmtDiscount } from '../src/pricing.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STORE = pathToFileURL(path.join(ROOT, 'src', 'store.mjs')).href;
@@ -186,4 +186,50 @@ test('代理下载两步式：先返回大小确认，再实时下载并显示�
   assert.match(app, /renderProxyProgress/);
   assert.match(app, /已消耗积分/);
   assert.match(css, /\.proxy-bar/);
+});
+
+test('折扣支持 0.0001 精度（0.8888 = 8.888 折）', () => {
+  assert.equal(fmtDiscount(0.8888), '8.888 折');
+  assert.equal(fmtDiscount(0.5), '5 折');
+  const settings = { apiCosts: { 'media.parse': 10 }, discounts: [{ id: 'd', name: '精准折扣', multiplier: 0.8888, platforms: [], startsAt: 0, endsAt: 0 }] };
+  const p = priceBreakdown(settings, null, 'media.parse', { platformName: '抖音' });
+  assert.equal(p.discount, 0.8888);
+  assert.equal(p.listedCost, 8.888);
+});
+
+test('代理下载支持 Range 分片重试与增量实时扣费', () => {
+  const api = fs.readFileSync(path.join(ROOT, 'src', 'server', 'user-api.mjs'), 'utf8');
+  const app = fs.readFileSync(path.join(ROOT, 'web', 'app.mjs'), 'utf8');
+  assert.match(api, /Accept-Ranges.*bytes/);
+  assert.match(api, /rangeMatch/);
+  assert.match(api, /proxyReadWithIdle/);
+  assert.match(api, /PROXY_CHARGE_STEP/);
+  assert.match(api, /chargeFor\(sent\)/);
+  assert.match(app, /PROXY_CHUNK/);
+  assert.match(app, /Range: `bytes=\$\{start\}-\$\{end\}`/);
+  assert.match(app, /chargedBytes/);
+  assert.match(app, /PROXY_THREAD_MULTIPLIER/);
+  assert.match(app, /workerCount/);
+});
+
+test('多线程代理下载：普通用户上限 2、管理员组可设至 10、固定积分倍率', () => {
+  assert.equal(effectiveProxyThreads({ role: 'user' }, { defaultQps: 30 }), 2);
+  assert.equal(effectiveProxyThreads({ role: 'admin' }, { defaultQps: 30 }), 10);
+  assert.equal(effectiveProxyThreads({ role: 'user', groupId: 'vip' }, { groups: [{ id: 'vip', name: 'VIP', proxyThreads: 8, expiresAt: 0 }] }), 2);
+  assert.equal(effectiveProxyThreads({ role: 'admin', groupId: 'vip' }, { groups: [{ id: 'vip', name: 'VIP', proxyThreads: 5, expiresAt: 0 }] }), 5);
+  assert.equal(proxyThreadMultiplier(1), 1);
+  assert.equal(proxyThreadMultiplier(2), 1.02);
+  assert.equal(proxyThreadMultiplier(3), 1.03);
+  assert.equal(proxyThreadMultiplier(4), 1.04);
+  assert.equal(proxyThreadMultiplier(5), 1.05);
+  assert.equal(proxyThreadMultiplier(10), 1.1);
+});
+
+test('网页不提供在线重启入口（避免脱离 PM2 拉起进程）', () => {
+  const app = fs.readFileSync(path.join(ROOT, 'web', 'app.mjs'), 'utf8');
+  const main = fs.readFileSync(path.join(ROOT, 'src', 'main.mjs'), 'utf8');
+  const adminApi = fs.readFileSync(path.join(ROOT, 'src', 'server', 'admin-api.mjs'), 'utf8');
+  assert.doesNotMatch(app, /sys-restart|system\/restart/);
+  assert.doesNotMatch(main, /__parseflowRestart/);
+  assert.doesNotMatch(adminApi, /system\/restart/);
 });

@@ -7,7 +7,7 @@ import { exampleApi } from '../src/registry/api-template.mjs';
 test('注册表契约完整，文档生成器完全由注册表驱动', () => {
   assert.ok(APIS.length >= 3);
   for (const api of APIS) {
-    assert.ok(api.id && api.path.startsWith('/api/v1/'), api.id);
+    assert.ok(api.id && api.path.startsWith('/api/'), api.id);
     assert.equal(getApiByPath(api.path), api);
     assert.equal(typeof api.handler, 'function');
     assert.ok(Array.isArray(api.methods) && api.methods.length);
@@ -19,7 +19,9 @@ test('注册表契约完整，文档生成器完全由注册表驱动', () => {
   assert.equal(postman.item.length, list.length, 'Postman 应覆盖全部注册 API');
   for (const api of list) {
     assert.ok(spec.paths[api.path], api.path);
-    assert.ok(!('ok' in (spec.paths[api.path].post?.responses?.[200]?.content?.['application/json']?.example || {})), '示例不应包含 ok 字段');
+    const item = spec.paths[api.path];
+    const example = (item.post || item.get)?.responses?.[200]?.content?.['application/json']?.example || {};
+    assert.ok(!('ok' in example), '示例不应包含 ok 字段');
   }
 });
 

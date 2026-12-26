@@ -256,6 +256,19 @@ if (process.env.PF_UI_SESSION) {
   if (!cd.txt.includes('累计命中次数') || !cd.txt.includes('命中率') || !cd.txt.includes(`${c.max ?? 300}`) || cd.sw > cd.vw + 1) {
     failures++; console.log(`✗ 缓存管理页 @390px -> ${JSON.stringify(cd).slice(0, 200)}`);
   }
+
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="utab"][data-value="overview"]')?.click()` });
+  await sleep(300);
+  const u1 = await send('Runtime.evaluate', { expression: `document.getElementById('serviceUptime')?.textContent || ''`, returnByValue: true });
+  checks++;
+  const s1 = u1.result?.result?.value || '';
+  if (!/\d+分 \d+秒/.test(s1) || s1 === '—') { failures++; console.log(`✗ 运行状态累计运行时间 -> "${s1}"`); }
+
+  await send('Page.navigate', { url: BASE + '/#/docs' });
+  await sleep(1100);
+  const wd = await send('Runtime.evaluate', { expression: `document.getElementById('app')?.innerText || ''`, returnByValue: true });
+  checks++;
+  if (!wd.result?.result?.value?.includes('/api/weather')) { failures++; console.log('✗ 天气接口文档未展示'); }
 }
 
 console.log(`界面巡检：${checks - failures}/${checks} 通过，控制台错误 ${errors.length} 条`);

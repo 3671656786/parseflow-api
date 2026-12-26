@@ -61,6 +61,10 @@ function fmtTime(ts) {
 function fmtNum(n) {
   return typeof n === 'number' ? n.toLocaleString('zh-CN', { maximumFractionDigits: 4 }) : '—';
 }
+function fmtDiscount(m) {
+  const v = Number(m);
+  return Number.isFinite(v) ? `${fmtNum(Number((v * 10).toFixed(4)))} 折` : '—';
+}
 function roundCredits(n) {
   const v = Number(n);
   const r = Number.isFinite(v) ? Math.round((v + Number.EPSILON) * 10000) / 10000 : 0;
@@ -384,6 +388,9 @@ function renderNav() {
     ? `<span class="chip ${state.user.role === 'admin' ? 'builtin' : ''}">${esc(state.user.username)}${state.user.role === 'admin' ? ' · 管理员' : ''} · ${fmtNum(state.user.credits)} 积分</span>
        <button type="button" class="btn btn-soft btn-sm" data-action="logout">退出</button>`
     : `<button type="button" class="btn btn-primary btn-sm" data-action="open-auth">登录 / 注册</button>`;
+  applyI18n(navEl, getLang(), true);
+  if (breadcrumbEl) applyI18n(breadcrumbEl, getLang(), true);
+  applyI18n(authArea, getLang(), true);
 }
 
 async function refreshState() {
@@ -394,6 +401,7 @@ async function refreshState() {
   if (pub.ok && Number.isFinite(Number(pub.data.uptimeSeconds))) {
     state.uptimeBaseSec = Number(pub.data.uptimeSeconds);
     state.uptimeStartedAt = Date.now();
+    updateServiceUptime();
   }
   if (state.user) {
     const us = await api('/api/user/state');
@@ -415,7 +423,7 @@ async function refreshState() {
 
 async function loadExtras() {
   const h = await api('/health').catch(() => null);
-  if (h?.ok) state.health = h.data;
+  if (h?.ok) { state.health = h.data; updateServiceUptime(); }
   if (state.user && (PAGE === 'user' || PAGE === 'admin')) {
     const paths = PAGE === 'admin'
       ? ['/admin/api/analytics', '/admin/api/invites', '/admin/api/system', '/admin/api/system/update-sources', '/api/user/billing', '/api/user/cache']
@@ -473,7 +481,7 @@ function renderProxyProgress() {
   const t = state.proxyTask;
   if (!t) return '';
   const pct = t.total > 0 ? Math.min(100, Math.round((t.received / t.total) * 100)) : 0;
-  const used = t.total > 0 ? roundCredits((t.estimatedCost || 0) * (t.received / t.total)) : 0;
+  const used = t.total > 0 ? roundCredits((t.estimatedCost || 0) * ((t.chargedBytes ?? t.received) / t.total)) : 0;
   const statusText = t.status === 'done' ? '下载完成' : t.status === 'error' ? '下载失败' : t.status === 'canceled' ? '已取消' : '实时下载中';
   return `<div class="proxy-progress" id="proxyProgress">
     <div class="proxy-progress-head"><strong>${esc(t.filename || '代理下载')}</strong><span class="tag ${t.status === 'done' ? 'ok' : t.status === 'error' ? 'off' : ''}">${statusText}</span></div>
@@ -500,9 +508,16 @@ function closeProxyConfirm() {
   if (box) box.remove();
 }
 
+const PROXY_THREAD_MULTIPLIER = { 1: 1, 2: 1.02, 3: 1.03, 4: 1.04, 5: 1.05, 6: 1.06, 7: 1.07, 8: 1.08, 9: 1.09, 10: 1.1 };
+
 function openProxyConfirm(info) {
   state.proxyInfo = info;
   closeProxyConfirm();
+  const maxThreads = Math.min(10, Math.max(1, Number(info.maxThreads) || 1));
+  const options = Array.from({ length: maxThreads }, (_, i) => {
+    const n = i + 1;
+    return `<option value="${n}" ${n === info.threads ? 'selected' : ''}>${n} 线程${n > 1 ? `（×${PROXY_THREAD_MULTIPLIER[n]} 积分）` : ''}</option>`;
+  }).join('');
   const box = document.createElement('div');
   box.id = 'proxyBackdrop';
   box.className = 'modal-backdrop';
@@ -512,46 +527,117 @@ function openProxyConfirm(info) {
     <table class="kv-table"><tbody>
       <tr><td>文件名</td><td class="mono">${esc(info.filename)}</td></tr>
       <tr><td>文件大小</td><td>${fmtNum(info.sizeMb)} MB（${fmtNum(info.sizeBytes)} 字节）</td></tr>
-      <tr><td>预计消耗</td><td>${fmtNum(info.estimatedCost)} 积分</td></tr>
+      <tr><td>并发线程</td><td><select class="input" id="proxyThreads" style="width:170px;padding:4px 6px">${options}</select></td></tr>
+      <tr><td>预计消耗</td><td>${fmtNum(info.estimatedCost)} 积分${info.threadMultiplier > 1 ? `（含 ${info.threadMultiplier} 倍多线程系数）` : ''}</td></tr>
       <tr><td>当前余额</td><td>${fmtNum(info.creditsRemaining)} 积分</td></tr>
     </tbody></table>
-    <p class="card-sub" style="margin:12px 0">按实际传输字节扣费，不预扣、不多扣；确认后开始实时下载并显示进度。</p>
+    <p class="card-sub" style="margin:12px 0">分片并发下载抗丢包；按实际传输字节实时扣费，不预扣、不多扣，失败只扣已消耗。</p>
     <div class="btn-row"><button type="button" class="btn btn-primary" data-action="proxy-start">开始下载</button>
       <button type="button" class="btn btn-soft" data-action="proxy-close">取消</button></div>
   </div>`;
   document.body.appendChild(box);
   box.addEventListener('click', (e) => { if (e.target === box) closeProxyConfirm(); });
+  $('#proxyThreads')?.addEventListener('change', async (e) => {
+    const raw = state.proxyRaw || {};
+    const r = await api(`/api/user/proxy-download/info?url=${encodeURIComponent(raw.url || '')}&platform=${encodeURIComponent(raw.platform || '')}&threads=${Number(e.target.value) || 1}`);
+    if (r.ok) openProxyConfirm(r.data);
+  });
   applyI18n(box, getLang());
 }
+
+const PROXY_CHUNK = 2 * 1024 * 1024; // 2MB 分片：抗高丢包 TCP，按片确认后扣费
 
 async function startProxyDownload(info) {
   closeProxyConfirm();
   proxyAbort = new AbortController();
+  const total = info.sizeBytes || 0;
   state.proxyTask = {
-    filename: info.filename, total: info.sizeBytes || 0, received: 0,
-    estimatedCost: info.estimatedCost || 0, status: 'downloading',
+    filename: info.filename, total, received: 0, chargedBytes: 0,
+    estimatedCost: info.estimatedCost || 0, threadMultiplier: info.threadMultiplier || 1,
+    status: 'downloading',
   };
   updateProxyProgress();
-  try {
-    const res = await fetch(info.downloadUrl, { credentials: 'same-origin', cache: 'no-store', signal: proxyAbort.signal });
+
+  const fetchOnce = async (start, end) => {
+    const res = await fetch(info.downloadUrl, {
+      credentials: 'same-origin', cache: 'no-store', signal: proxyAbort.signal,
+      headers: { Range: `bytes=${start}-${end}` },
+    });
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
       throw new Error(j.message || `HTTP ${res.status}`);
     }
+    return { status: res.status, bytes: new Uint8Array(await res.arrayBuffer()) };
+  };
+  const fetchWithRetry = async (start, end) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { return await fetchOnce(start, end); }
+      catch (e) {
+        if (e?.name === 'AbortError' || attempt === 2) throw e;
+        await new Promise((r) => setTimeout(r, 300 * 2 ** attempt));
+      }
+    }
+  };
+  const commit = (bytes) => {
+    state.proxyTask.received += bytes.length;
+    state.proxyTask.chargedBytes = state.proxyTask.received;
+    updateProxyProgress();
+  };
+
+  try {
     const chunks = [];
-    if (res.body?.getReader) {
-      const reader = res.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        state.proxyTask.received += value.length;
+    let ranged = false;
+    if (total > 0) {
+      const ranges = [];
+      for (let start = 0; start < total; start += PROXY_CHUNK) {
+        ranges.push({ start, end: Math.min(start + PROXY_CHUNK - 1, total - 1) });
+      }
+      const first = await fetchWithRetry(ranges[0].start, ranges[0].end);
+      if (first.status === 206) {
+        ranged = true;
+        const results = new Array(ranges.length);
+        results[0] = first.bytes;
+        commit(first.bytes);
+        let cursor = 1;
+        const workerCount = Math.min(Math.max(1, Number(info.threads) || 1), ranges.length);
+        const worker = async () => {
+          for (;;) {
+            const idx = cursor++;
+            if (idx >= ranges.length) break;
+            const part = await fetchWithRetry(ranges[idx].start, ranges[idx].end);
+            results[idx] = part.bytes;
+            commit(part.bytes);
+          }
+        };
+        await Promise.all(Array.from({ length: workerCount }, worker));
+        chunks.push(...results);
+      }
+    }
+    if (!ranged) {
+      chunks.length = 0;
+      state.proxyTask.received = 0;
+      state.proxyTask.chargedBytes = 0;
+      const res = await fetch(info.downloadUrl, { credentials: 'same-origin', cache: 'no-store', signal: proxyAbort.signal });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j.message || `HTTP ${res.status}`);
+      }
+      if (res.body?.getReader) {
+        const reader = res.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          state.proxyTask.received += value.length;
+          updateProxyProgress();
+        }
+      } else {
+        const buf = new Uint8Array(await res.arrayBuffer());
+        chunks.push(buf);
+        state.proxyTask.received += buf.length;
         updateProxyProgress();
       }
-    } else {
-      const buf = new Uint8Array(await res.arrayBuffer());
-      chunks.push(buf);
-      state.proxyTask.received += buf.length;
+      state.proxyTask.chargedBytes = state.proxyTask.received;
       updateProxyProgress();
     }
     if (!state.proxyTask || state.proxyTask.status === 'canceled') return;
@@ -599,7 +685,7 @@ function renderParseResult(r) {
   if (r.meta?.pricing) {
     rows.push(['缓存命中', r.meta.cached ? `是（按实时价 ${r.meta.pricing.cacheFactor * 100}% 计费）` : '否']);
     rows.push(['原价消耗', `${fmtNum(r.meta.pricing.originalCost)} 积分`]);
-    rows.push(['折后实时价', `${fmtNum(r.meta.pricing.listedCost)} 积分${r.meta.pricing.discount < 1 ? `（${r.meta.pricing.discount * 10} 折，${r.meta.pricing.discountSource === 'group' ? '用户组' : '全局活动'}）` : ''}`]);
+    rows.push(['折后实时价', `${fmtNum(r.meta.pricing.listedCost)} 积分${r.meta.pricing.discount < 1 ? `（${fmtDiscount(r.meta.pricing.discount)}，${r.meta.pricing.discountSource === 'group' ? '用户组' : '全局活动'}）` : ''}`]);
     rows.push(['用户组', r.meta.pricing.groupName || '默认用户组']);
   }
   if (typeof r.meta?.creditsRemaining === 'number') rows.push(['剩余积分', `${fmtNum(r.meta.creditsRemaining)} 积分`]);
@@ -679,7 +765,7 @@ function priceStripHtml() {
   const items = overrides.slice(0, 8).map(([name, orig, cur]) => `<span class="price-chip">${esc(name)} ${priceTag(cur, orig)}</span>`).join('');
   return `<div class="price-strip" id="priceStrip">
     <span class="price-label">实时价格</span>
-    <span class="price-chip base">基础解析 ${priceTag(base, original)} 积分/次${discount < 1 ? `（${discount * 10} 折）` : ''}</span>
+    <span class="price-chip base">基础解析 ${priceTag(base, original)} 积分/次${discount < 1 ? `（${fmtDiscount(discount)}）` : ''}</span>
     ${items}
     ${overrides.length > 8 ? `<span class="price-more">等 ${overrides.length} 个平台单独定价</span>` : ''}
     <span class="price-chip">缓存命中 ${cacheFactor * 100}%</span>
@@ -717,11 +803,11 @@ function renderPrices() {
   const tabs = [['all', `全部平台 (${rows.length})`], ['custom', `单独定价 (${customCount})`], ['builtin', '内置引擎'], ['ext', '本地扩展']];
   app.innerHTML = `<div class="section-head"><div><h1>实时价格</h1><p>现价与原价对照展示，精确到 0.0001 积分，每 15 秒自动刷新</p></div>
       <span class="chip builtin">实时同步 · 失败不扣费</span></div>
-    ${pi.discounts.length ? `<div class="warn-box" style="margin-bottom:14px">当前生效折扣：${pi.discounts.map((d) => `${esc(d.name || '活动折扣')} ${d.multiplier * 10} 折${d.platforms?.length ? `（仅 ${esc(d.platforms.join(' / '))}）` : '（全部平台）'}${d.endsAt ? `（至 ${esc(fmtTime(d.endsAt))}）` : ''}`).join('；')}。全局 / 平台折扣与用户组折扣不叠加，自动取更优。</div>` : ''}
+    ${pi.discounts.length ? `<div class="warn-box" style="margin-bottom:14px">当前生效折扣：${pi.discounts.map((d) => `${esc(d.name || '活动折扣')} ${fmtDiscount(d.multiplier)}${d.platforms?.length ? `（仅 ${esc(d.platforms.join(' / '))}）` : '（全部平台）'}${d.endsAt ? `（至 ${esc(fmtTime(d.endsAt))}）` : ''}`).join('；')}。全局 / 平台折扣与用户组折扣不叠加，自动取更优。</div>` : ''}
     <div class="grid-stats">
       <div class="stat-card"><small>开放接口</small><strong>${apis.length} 个</strong><small>逐接口计费</small></div>
       <div class="stat-card"><small>支持平台</small><strong>${rows.length} 个</strong><small>${customCount} 个单独定价</small></div>
-      <div class="stat-card"><small>解析基础价（现价 / 原价）</small><strong>${fmtNum(base)}</strong><small>${pi.discount < 1 ? `原价 ${fmtNum(pi.original)} · ${pi.discount * 10} 折` : '未单独定价平台适用'}</small></div>
+      <div class="stat-card"><small>解析基础价（现价 / 原价）</small><strong>${fmtNum(base)}</strong><small>${pi.discount < 1 ? `原价 ${fmtNum(pi.original)} · ${fmtDiscount(pi.discount)}` : '未单独定价平台适用'}</small></div>
       <div class="stat-card"><small>缓存命中 / Webhook</small><strong>${fmtNum(roundCredits(base * pi.cacheFactor))} / ${fmtNum(whCost)}</strong><small>缓存按实时价 ${pi.cacheFactor * 100}% · 推送成功才扣费</small></div>
     </div>
     <div class="card" style="margin-top:16px"><h3 class="card-title">接口价格</h3><p class="card-sub">现价 / 原价对照；全局折扣与用户组折扣取更优，缓存命中再按 ${pi.cacheFactor * 100}% 计费</p>
@@ -739,7 +825,7 @@ function renderPrices() {
         ${shown.map((r) => `<tr><td>${esc(r.name)}<br><span class="muted mono" style="font-size:10.5px">${esc(r.key || '')}</span></td>
           <td>${esc(r.source || '—')}</td>
           <td><span class="tag ${r.custom ? 'ok' : ''}">${r.custom ? '单独定价' : '跟随基础价'}</span></td>
-          <td>${r.discount < 1 ? `<span class="tag ok">${r.discount * 10} 折</span>` : '<span class="muted">—</span>'}</td>
+          <td>${r.discount < 1 ? `<span class="tag ok">${fmtDiscount(r.discount)}</span>` : '<span class="muted">—</span>'}</td>
           <td><span class="price-chip ${r.custom ? 'base' : ''}">${priceTag(r.price, r.original)}</span></td>
           <td class="muted">${fmtNum(r.original)}</td>
           <td>${fmtNum(roundCredits(r.price * pi.cacheFactor))}</td></tr>`).join('')}
@@ -806,9 +892,30 @@ function tickAutoCacheFactor() {
   if (el.value !== txt) el.value = txt;
 }
 
+function formatCumulativeUptime(sec) {
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (d > 0) return `${d}日 ${h}时 ${m}分 ${s}秒`;
+  if (h > 0) return `${h}时 ${m}分 ${s}秒`;
+  return `${m}分 ${s}秒`;
+}
+
+function updateServiceUptime() {
+  const el = document.getElementById('serviceUptime');
+  if (!el) return;
+  const sec = state.uptimeStartedAt
+    ? Math.max(0, state.uptimeBaseSec + Math.floor((Date.now() - state.uptimeStartedAt) / 1000))
+    : Math.max(0, Number(state.publicSettings?.uptimeSeconds) || 0);
+  const txt = formatCumulativeUptime(sec);
+  if (el.textContent !== txt) el.textContent = txt;
+}
+
 function tickUptime() {
   if (!state.uptimeStartedAt) return;
   const sec = Math.max(0, state.uptimeBaseSec + Math.floor((Date.now() - state.uptimeStartedAt) / 1000));
+  updateServiceUptime();
   const p = {
     upYears: Math.floor(sec / 31104000),
     upMonths: Math.floor((sec % 31104000) / 2592000),
@@ -932,7 +1039,6 @@ function renderUserOverview(s) {
   const parseCost = Math.max(0, Number(s.settings.apiCosts?.['media.parse'] ?? s.settings.creditCostPerCall ?? 1));
   const quotaMax = Math.max(100, quota, Math.max(1, parseCost) * 100);
   const pct = Math.min(100, Math.round((quota / quotaMax) * 100));
-  const health = state.health;
   const base = s.baseUrl || location.origin;
   return `
   <div class="section-head"><div><h1>概览</h1><p>用量概览、额度与请求量</p></div><span class="chip builtin">开发阶段</span></div>
@@ -976,7 +1082,7 @@ function renderUserOverview(s) {
       </ul>`}
     </div>
     <div class="card"><h3 class="card-title">运行状态</h3><p class="card-sub">本机服务与解析引擎状态</p>
-      <div class="switch-row"><div><strong>API 服务</strong><small>运行时间 ${health ? Math.floor(health.uptime / 3600) + 'h ' + Math.floor((health.uptime % 3600) / 60) + 'm' : '—'}</small></div><span class="tag ok">正常</span></div>
+      <div class="switch-row"><div><strong>API 服务</strong><small>累计运行时间 <span id="serviceUptime">${formatCumulativeUptime(state.uptimeStartedAt ? state.uptimeBaseSec + Math.floor((Date.now() - state.uptimeStartedAt) / 1000) : Number(state.publicSettings?.uptimeSeconds) || 0)}</span></small></div><span class="tag ok">正常</span></div>
       <div class="switch-row"><div><strong>解析引擎</strong><small>内置 8 平台 + 本地扩展 45 平台</small></div><span class="tag ok">本地运行</span></div>
       <div class="switch-row"><div><strong>下载模式</strong><small>仅返回 CDN 直链，流量不经过服务端</small></div><span class="tag ok">零代理</span></div>
     </div>
@@ -1220,6 +1326,7 @@ function groupRowHtml(g, readonly = false, globalSettings = {}) {
       <td class="muted">不限</td>
       <td class="muted">跟随全局</td>
       <td>${esc(globalSettings.cacheCostFactor ?? 0.05)}</td>
+      <td>2 <span class="muted">（普通用户上限）</span></td>
       <td class="muted">永久有效</td>
       <td>—</td>
     </tr>`;
@@ -1235,6 +1342,7 @@ function groupRowHtml(g, readonly = false, globalSettings = {}) {
     <td>${field('dailyCredits', g.dailyCredits, 'number', 'min="0" step="0.0001"')}</td>
     <td>${field('maxKeys', g.maxKeys, 'number', 'min="0"')}</td>
     <td>${field('cacheFactor', g.cacheFactor, 'number', 'min="0.0001" max="1" step="0.0001"')}</td>
+    <td>${field('proxyThreads', g.proxyThreads, 'number', 'min="0" max="10" title="0=跟随默认2；管理员组可设1-10"')}</td>
     <td>${field('expiresAt', dt(g.expiresAt), 'datetime-local')}</td>
     <td><button type="button" class="btn btn-danger btn-sm" data-action="delete-group" data-value="${esc(g.id)}">删除</button></td>
   </tr>`;
@@ -1271,7 +1379,7 @@ function renderAdminGroups() {
     <div class="card"><div class="section-head"><div><h3 class="card-title">用户组</h3><p class="card-sub">自定义组修改后点击「保存用户组」；到期时间留空表示永久有效</p></div>
         <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="add-group">新增用户组</button>
         <button type="button" class="btn btn-primary btn-sm" data-action="save-groups">保存用户组</button></div></div>
-      <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>ID</th><th>名称</th><th>折扣</th><th>QPS/分</th><th>并发</th><th>日调用</th><th>日积分</th><th>Key上限</th><th>缓存系数</th><th>到期时间</th><th>操作</th></tr></thead>
+      <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>ID</th><th>名称</th><th>折扣</th><th>QPS/分</th><th>并发</th><th>日调用</th><th>日积分</th><th>Key上限</th><th>缓存系数</th><th>代理线程</th><th>到期时间</th><th>操作</th></tr></thead>
         <tbody id="groupRows">${groups.map((g) => groupRowHtml(g, g.id === 'default', st)).join('')}</tbody></table></div>
     </div>
     <div class="card"><h3 class="card-title">用户归属（手动移动）</h3><p class="card-sub">普通用户默认归属「默认用户组」，选择后保存即生效</p>
@@ -1557,7 +1665,6 @@ function renderAdmin() {
       <div class="btn-row">
         <button type="button" class="btn btn-soft" data-action="sys-check-update">检查更新</button>
         <button type="button" class="btn btn-primary" data-action="sys-update">一键安全更新</button>
-        <button type="button" class="btn btn-soft" data-action="sys-restart">重启服务</button>
         <button type="button" class="btn btn-soft" data-action="sys-backup">备份数据</button>
         <button type="button" class="btn btn-danger" data-action="sys-clear-cache">清空缓存</button>
       </div>
@@ -1573,7 +1680,7 @@ function renderAdmin() {
         <span class="tag ${sys.otp?.redisEnabled && sys.otp?.reachable ? 'ok' : ''}">${sys.otp?.redisEnabled && sys.otp?.reachable ? 'Redis' : '本地表'}</span></div>
       <div class="btn-row" style="margin-top:10px"><button type="button" class="btn btn-soft btn-sm" data-action="reload-env">重新加载 .env（SMTP / Redis 立即生效）</button></div>
       ${upd ? `<div class="sys-log ${upd.kind === 'err' ? 'err' : ''}">${upd.lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>` : ''}
-      <div class="warn-box" style="margin-top:14px">一键安全更新会先备份 data / .env / config.json，再快进拉取代码；若检测到本地已修改的跟踪文件会直接中止，绝不覆盖你的修改。更新成功后点击「重启服务」生效（页面会自动重连）。命令行等价操作：<code class="mono">apikzt update</code>。</div>
+      <div class="warn-box" style="margin-top:14px">一键安全更新会先备份 data / .env / config.json，再快进拉取代码；若检测到本地已修改的跟踪文件会直接中止，绝不覆盖你的修改。更新成功后请在服务器执行 <code class="mono">apikzt restart</code> 生效（网页不提供重启按钮，避免脱离 PM2 启动）。等价命令：<code class="mono">apikzt update</code>。</div>
       <p class="muted" style="font-size:12px;margin:10px 0 0">数据目录：<span class="mono">${esc(sys.dataDir || '')}</span> · 日志目录：<span class="mono">logs/</span>（或 PM2_LOG_DIR）</p>
       <p class="muted" style="font-size:12px;margin:6px 0 0">PM2：<span class="mono">pm2 start ecosystem.config.cjs</span> · <span class="mono">pm2 logs parseflow-api</span> · <span class="mono">apikzt start-pm2</span></p>
       ${(sys.backups || []).length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">最近备份：<span class="mono">${esc((sys.backups || []).slice(0, 3).join('、'))}</span></p>` : ''}
@@ -1690,7 +1797,14 @@ function renderDocs() {
           ['503', '50300', 'API 总开关已关闭'],
         ].map(([h, c, d]) => `<tr><td>${h}</td><td class="mono">${c}</td><td>${d}</td></tr>`).join('')}
       </tbody></table></div>
-    </div>`;
+    </div>
+    <div class="card"><h3 class="card-title">全部开放接口（${(state.publicSettings?.apis || []).length}）</h3>
+      <p class="card-sub">由接口注册表自动生成，所有接口共用鉴权、限流、计费与文档</p>
+      <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>接口</th><th>路径</th><th>方法</th><th>说明与参数</th></tr></thead><tbody>
+        ${(state.publicSettings?.apis || []).map((a) => `<tr><td><strong>${esc(a.title || a.id)}</strong><br><span class="muted mono" style="font-size:10.5px">${esc(a.id)}</span></td>
+          <td class="mono">${esc(a.path)}</td><td class="mono">${esc((a.methods || []).join(' / '))}</td>
+          <td>${esc(a.description || '')}${(a.params || []).length ? `<ul class="muted" style="margin:6px 0 0;padding-left:18px;font-size:11px">${a.params.map((p) => `<li><code class="mono">${esc(p.name)}</code>（${esc(p.type)}）${esc(p.description || '')}</li>`).join('')}</ul>` : ''}</td></tr>`).join('')}
+      </tbody></table></div></div>`;
   } else if (state.docsTab === 'examples') {
     const fullCode = `# 完整接口地址（域名 + 路径）：POST ${baseUrl}/api/v1/media/parse
 # 1) 配置环境变量（密钥在用户中心 → API 密钥创建，仅显示一次）
@@ -1961,7 +2075,7 @@ function renderView() {
     else if (state.route === 'rankings') renderRankings();
     else if (state.route === 'prices') renderPrices();
     else renderHome();
-    applyI18n(app, getLang());
+    applyI18n(app, getLang(), true);
     tickUptime();
     tickAutoCacheFactor();
     wirePlayer();
@@ -2075,7 +2189,8 @@ document.addEventListener('click', async (e) => {
   if (action === 'proxy-info') {
     const u = el.dataset.url || '';
     const p = el.dataset.platform || '';
-    const r = await api(`/api/user/proxy-download/info?url=${encodeURIComponent(u)}&platform=${encodeURIComponent(p)}`);
+    state.proxyRaw = { url: u, platform: p };
+    const r = await api(`/api/user/proxy-download/info?url=${encodeURIComponent(u)}&platform=${encodeURIComponent(p)}&threads=1`);
     if (!r.ok) return toast(r.message || '获取文件大小失败', true);
     return openProxyConfirm(r.data);
   }
@@ -2565,14 +2680,6 @@ document.addEventListener('click', async (e) => {
     state.sysMessage = state.sysMessage;
     return renderView();
   }
-  if (action === 'sys-restart') {
-    if (!confirm(translateText('确认重启服务？页面将在约 3 秒后自动刷新。', getLang()))) return;
-    const res = await api('/admin/api/system/restart', { method: 'POST', body: {} });
-    if (!res.ok) return toast(res.message || '重启失败', true);
-    toast('正在重启服务…');
-    setTimeout(() => location.reload(), 3000);
-    return;
-  }
   if (action === 'sys-backup') {
     const res = await api('/admin/api/system/backup', { method: 'POST', body: {} });
     if (!res.ok) return toast(res.message, true);
@@ -2736,7 +2843,7 @@ $('#langBtn').addEventListener('click', () => {
   // 重新渲染整页（从简体中文源生成），确保所有界面与提示同步切换
   renderNav();
   if (state.route === 'tutorials') { state._tutorialLoaded = false; state.tutorialDocs = []; void loadTutorials(); }
-  else { renderView(); applyI18n(document.body, next); }
+  else { renderView(); applyI18n(document.body, next, true); }
 });
 
 (function initTheme() {

@@ -5,6 +5,10 @@
 import net from 'node:net';
 import tls from 'node:tls';
 
+function safeDecode(s) {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+
 export function parseRedisUrl(raw) {
   const s = String(raw || '').trim();
   if (!s) return null;
@@ -14,8 +18,8 @@ export function parseRedisUrl(raw) {
   return {
     host: u.hostname || '127.0.0.1',
     port: Number(u.port) || 6379,
-    username: decodeURIComponent(u.username || ''),
-    password: decodeURIComponent(u.password || ''),
+    username: safeDecode(u.username || ''),
+    password: safeDecode(u.password || ''),
     db: Number((u.pathname || '').replace(/^\//, '')) || 0,
     tls: u.protocol === 'rediss:',
     keyPrefix: (u.searchParams.get('prefix') || '').trim(),
@@ -116,7 +120,7 @@ export class MiniRedis {
     });
     socket.on('error', (e) => this._fail(e));
     socket.on('close', () => { if (!this.closed) this._fail(new Error('Redis 连接已关闭')); });
-    socket.setTimeout(this.timeoutMs, () => this._fail(new Error('Redis 响应超时')));
+    // 不使用 socket.setTimeout：它是空闲超时，会误断长空闲连接；命令级超时由 _raw 负责
   }
 
   async connect() {
@@ -124,19 +128,25 @@ export class MiniRedis {
     if (this.connecting) return this.connecting;
     this.connecting = (async () => {
       const sock = await new Promise((resolve, reject) => {
-        const onErr = (e) => reject(e);
+        const timer = setTimeout(() => reject(new Error('Redis 连接超时')), this.timeoutMs);
+        const done = (fn, val) => { clearTimeout(timer); fn(val); };
         if (this.useTls) {
-          const s = tls.connect({ host: this.host, port: this.port, servername: this.host }, () => resolve(s));
-          s.once('error', onErr);
+          const s = tls.connect({ host: this.host, port: this.port, servername: this.host }, () => done(resolve, s));
+          s.once('error', (e) => done(reject, e));
         } else {
-          const s = net.connect({ host: this.host, port: this.port }, () => resolve(s));
-          s.once('error', onErr);
+          const s = net.connect({ host: this.host, port: this.port }, () => done(resolve, s));
+          s.once('error', (e) => done(reject, e));
         }
       });
       this._attach(sock);
       if (this.password) {
-        if (this.username) await this._raw('AUTH', this.username, this.password);
-        else await this._raw('AUTH', this.password);
+        try {
+          await this._raw('AUTH', this.username || 'default', this.password);
+        } catch (e) {
+          if (this.username) throw e;
+          // 兼容仅支持单参数 AUTH <password> 的 Redis 5 / requirepass 模式
+          await this._raw('AUTH', this.password);
+        }
       }
       if (this.db) await this._raw('SELECT', String(this.db));
     })().finally(() => { this.connecting = null; });

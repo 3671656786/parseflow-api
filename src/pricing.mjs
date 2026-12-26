@@ -4,9 +4,32 @@ import { roundCredits, effectiveCost } from './store.mjs';
 export const DEFAULT_GROUP_ID = 'default';
 export const DEFAULT_GROUP = Object.freeze({
   id: DEFAULT_GROUP_ID, name: '默认用户组', discount: 1, rateLimit: 0, concurrency: 5,
-  dailyCalls: 0, dailyCredits: 0, maxKeys: 0, cacheFactor: 0.05, proxyEnabled: true,
+  dailyCalls: 0, dailyCredits: 0, maxKeys: 0, cacheFactor: 0.05, proxyEnabled: true, proxyThreads: 2,
   expiresAt: 0, note: '',
 });
+
+export const PROXY_THREAD_MAX = 10;
+export const PROXY_THREAD_USER_MAX = 2;
+/** 多线程下载固定积分倍率：5 线程 1.05 倍，10 线程 1.1 倍 */
+export const PROXY_THREAD_MULTIPLIER = Object.freeze({
+  1: 1, 2: 1.02, 3: 1.03, 4: 1.04, 5: 1.05, 6: 1.06, 7: 1.07, 8: 1.08, 9: 1.09, 10: 1.1,
+});
+
+export function proxyThreadMultiplier(threads) {
+  const n = Math.min(PROXY_THREAD_MAX, Math.max(1, Math.floor(Number(threads) || 1)));
+  return PROXY_THREAD_MULTIPLIER[n] || 1;
+}
+
+/** 允许的最大代理线程数：普通用户最高 2；管理员可按用户组设置至 10 */
+export function effectiveProxyThreads(user, settings) {
+  const group = resolveUserGroup(settings, user);
+  if (user?.role === 'admin') {
+    if (user.groupId && group.id !== DEFAULT_GROUP_ID && group.proxyThreads > 0) return group.proxyThreads;
+    return PROXY_THREAD_MAX;
+  }
+  const configured = Math.min(PROXY_THREAD_MAX, Math.max(0, Math.floor(Number(group.proxyThreads) || 0)));
+  return Math.max(1, Math.min(PROXY_THREAD_USER_MAX, configured || PROXY_THREAD_USER_MAX));
+}
 
 function num(v, fallback = 0) {
   const n = Number(v);
@@ -30,6 +53,7 @@ export function normalizeGroup(g) {
     maxKeys: Math.max(0, Math.floor(num(g.maxKeys, 0))),
     cacheFactor: Math.min(1, Math.max(0.0001, roundCredits(num(g.cacheFactor, 0.05)))),
     proxyEnabled: g.proxyEnabled !== false,
+    proxyThreads: Math.min(PROXY_THREAD_MAX, Math.max(0, Math.floor(num(g.proxyThreads, 0)))),
     expiresAt,
     note: String(g.note || '').slice(0, 200),
     createdAt: num(g.createdAt, Date.now()),
@@ -93,12 +117,18 @@ export function activeDiscounts(settings, now = Date.now()) {
     .filter((d) => d && d.enabled && (!d.startsAt || d.startsAt <= now) && (!d.endsAt || d.endsAt > now));
 }
 
+/** 格式化折数（支持 0.0001 精度，如 0.8888 → 8.888 折） */
+export function fmtDiscount(multiplier) {
+  const v = Number(multiplier);
+  return Number.isFinite(v) ? `${Number((v * 10).toFixed(4))} 折` : '—';
+}
+
 /** 全局/平台折扣与用户组折扣不叠加，取折扣力度更大（乘数更小）的一方 */
 export function bestDiscount(settings, user = null, apiId = '', now = Date.now(), data = null) {
   const group = resolveUserGroup(settings, user, now);
   const list = [];
   if (group.discount < 1) {
-    list.push({ multiplier: group.discount, source: 'group', groupId: group.id, label: `${group.name} ${group.discount * 10} 折` });
+    list.push({ multiplier: group.discount, source: 'group', groupId: group.id, label: `${group.name} ${fmtDiscount(group.discount)}` });
   }
   const pName = String(data?.platformName || '').trim();
   const pKey = String(data?.platform || '').trim();
@@ -108,7 +138,7 @@ export function bestDiscount(settings, user = null, apiId = '', now = Date.now()
       if (!d.platforms.includes(pName) && !d.platforms.includes(pKey)) continue;
     }
     if (d.apiIds.length && apiId && !d.apiIds.includes(apiId)) continue;
-    list.push({ multiplier: d.multiplier, source: 'global', discountId: d.id, label: d.name || `全局 ${d.multiplier * 10} 折` });
+    list.push({ multiplier: d.multiplier, source: 'global', discountId: d.id, label: d.name || `全局 ${fmtDiscount(d.multiplier)}` });
   }
   list.sort((a, b) => a.multiplier - b.multiplier);
   return list[0] || { multiplier: 1, source: 'none', label: '' };

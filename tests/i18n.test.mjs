@@ -54,7 +54,11 @@ test('响应式与多语言入口已配置', () => {
   assert.match(css, /@media \(max-width: 960px\)/);
   assert.match(css, /@media \(max-width: 760px\)/);
   assert.match(css, /@media \(max-width: 600px\)/);
-  assert.match(app, /applyI18n\(app, getLang\(\)\)/);
+  assert.match(app, /applyI18n\(app, getLang\(\), true\)/);
+  assert.match(app, /applyI18n\(navEl, getLang\(\), true\)/);
+  assert.match(app, /applyI18n\(document\.body, next, true\)/);
+  const i18nSrc = fs.readFileSync(path.join(ROOT, 'web', 'i18n.js'), 'utf8');
+  assert.match(i18nSrc, /force = false/);
   for (const doc of ['README.md', 'README.zh-TW.md', 'README.en-US.md']) {
     assert.ok(fs.existsSync(path.join(ROOT, doc)), `缺少文档 ${doc}`);
   }

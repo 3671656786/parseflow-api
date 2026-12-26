@@ -2,7 +2,6 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { config, ROOT, VERSION, ensureDataDir, DATA_DIR, LOG_DIR, ensureLogDir } from './config.mjs';
 import { startUptimeTracker, getUptimeMs } from './uptime.mjs';
 import { ensureAdmin, migrateLegacyUserQps } from './store.mjs';
@@ -14,6 +13,7 @@ import { handleAdminApi } from './server/admin-api.mjs';
 import { sendJson, okEnvelope, baseUrlOf, requestId, clientIp } from './http.mjs';
 import { ensureTutorialZip, takeTutorialDownload } from './tutorial-download.mjs';
 import { tutorialFiles, EXTRA_TUTORIALS } from './tutorial-catalog.mjs';
+import { getApiByPath } from './registry/index.mjs';
 import { openApiSpec, postmanCollection, sdkSource } from './registry/openapi.mjs';
 import { statusCatalog } from './status-codes.mjs';
 import { buildRankings, RANK_RANGES } from './rankings.mjs';
@@ -192,7 +192,7 @@ const server = http.createServer(async (req, res) => {
           'Content-Disposition': `attachment; filename="parseflow-${sdkMatch[1]}.${sdkMatch[1] === 'php' ? 'php' : sdkMatch[1] === 'typescript' ? 'ts' : 'mjs'}"`,
         });
     }
-    if (p.startsWith('/api/v1/')) return await handleOpenApi(req, res, url);
+    if (p.startsWith('/api/v1/') || getApiByPath(p)) return await handleOpenApi(req, res, url);
     if (p.startsWith('/api/auth/')) return await handleAuthApi(req, res, url);
     if (p.startsWith('/api/user/')) return await handleUserApi(req, res, url);
     if (p.startsWith('/admin/api/')) return await handleAdminApi(req, res, url);
@@ -232,34 +232,6 @@ function cleanupPid() {
     if (fs.existsSync(PID_FILE) && fs.readFileSync(PID_FILE, 'utf8').trim() === String(process.pid)) fs.rmSync(PID_FILE, { force: true });
   } catch { /* ignore */ }
 }
-
-/** 在线重启：先释放端口，再以分离进程方式启动新实例（管理后台调用） */
-let restarting = false;
-globalThis.__parseflowRestart = () => {
-  if (restarting) return;
-  restarting = true;
-  const launch = () => {
-    try {
-      const logFile = path.join(LOG_DIR, 'parseflow.log');
-      const out = fs.openSync(logFile, 'a');
-      const child = spawn(process.execPath, ['src/main.mjs'], {
-        cwd: ROOT,
-        detached: true,
-        stdio: ['ignore', out, out],
-        env: process.env,
-        windowsHide: true,
-      });
-      child.unref();
-      fs.closeSync(out);
-      fs.writeFileSync(PID_FILE, String(child.pid));
-    } catch (e) {
-      console.error('[重启失败]', e);
-    }
-    process.exit(0);
-  };
-  server.close(launch);
-  setTimeout(launch, 1200).unref();
-};
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => { cleanupPid(); process.exit(0); });

@@ -16,7 +16,7 @@ import { listWebhooks, addWebhook, deleteWebhook } from '../webhooks.mjs';
 import { listTasks, addTask, deleteTask, runTaskNow } from '../scheduler.mjs';
 import { buildAnalytics } from '../analytics.mjs';
 import { cacheStats, cacheClear } from '../cache.mjs';
-import { resolveUserGroup, effectiveUserQps, bestDiscount, proxyCharge } from '../pricing.mjs';
+import { resolveUserGroup, effectiveUserQps, effectiveProxyThreads, proxyThreadMultiplier, PROXY_THREAD_MAX, bestDiscount, proxyCharge } from '../pricing.mjs';
 
 const PROXY_REFERERS = {
   blbl: 'https://www.bilibili.com/',
@@ -64,19 +64,32 @@ function proxyFileName(target, disposition, contentType) {
   return { filename: base + ext, contentType: mime || 'application/octet-stream' };
 }
 
+const PROXY_CHARGE_STEP = 256 * 1024; // 每 256KB 增量实时扣费一次
+const PROXY_IDLE_MS = 20000;          // 上游 20 秒无数据视为假死，触发断点重试
+
+function proxyReadWithIdle(reader, idleMs = PROXY_IDLE_MS) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Object.assign(new Error('proxy idle timeout'), { code: 'PROXY_IDLE' })), idleMs);
+    reader.read().then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
+
 function proxyIsPrivate(h) {
   return /^(localhost|::1|0\.0\.0\.0)$/i.test(h) || h.endsWith('.local')
     || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
 }
 
 /** 校验目标与重定向（SSRF 防护），返回最终 target 与上游响应 */
-async function proxyFetchUpstream(rawUrl, platform, method = 'GET') {
+async function proxyFetchUpstream(rawUrl, platform, method = 'GET', extraHeaders = {}) {
   let target;
   try { target = new URL(String(rawUrl || '').trim()); } catch { return { error: '无效的下载链接', status: 400, code: 40001 }; }
   if (!/^https?:$/i.test(target.protocol)) return { error: '仅支持 http(s) 直链', status: 400, code: 40001 };
   if (proxyIsPrivate(target.hostname)) return { error: '不允许代理访问内网地址', status: 403, code: 40300 };
   const referer = PROXY_REFERERS[platform] || '';
-  const headers = { 'User-Agent': 'Mozilla/5.0' };
+  const headers = { 'User-Agent': 'Mozilla/5.0', ...extraHeaders };
   if (referer) headers.Referer = referer;
   let upstream = null;
   for (let hop = 0; hop < 4; hop++) {
@@ -135,13 +148,17 @@ export async function handleUserApi(req, res, url) {
     if (contentLen > maxBytes) return send(413, errEnvelope({ code: 41301, message: `文件超过代理上限 ${st.proxyMaxMB || 500} MB`, rid }));
     const { filename, contentType } = proxyFileName(target, upstream.headers.get('content-disposition'), upstream.headers.get('content-type'));
     const available = usableCredits(user);
-    const estimatedCost = proxyCharge(contentLen, st, user);
-    const qs = new URLSearchParams({ url: rawUrl, platform, filename });
+    const maxThreads = effectiveProxyThreads(user, st);
+    const threads = Math.min(maxThreads, Math.max(1, Math.floor(Number(url.searchParams.get('threads')) || 1)));
+    const threadMultiplier = proxyThreadMultiplier(threads);
+    const estimatedCost = roundCredits(proxyCharge(contentLen, st, user) * threadMultiplier);
+    const qs = new URLSearchParams({ url: rawUrl, platform, filename, threads: String(threads) });
     return send(200, okEnvelope({
       data: {
         filename, contentType,
         sizeBytes: contentLen,
         sizeMb: Math.round((contentLen / 1048576) * 100) / 100,
+        threads, maxThreads, threadMultiplier,
         estimatedCost,
         creditsRemaining: available,
         canAfford: available >= 0.0001,
@@ -151,7 +168,7 @@ export async function handleUserApi(req, res, url) {
     }));
   }
 
-  // 代理下载第二步：用户确认后按实际传输字节扣费（不预扣、不多扣、精确到 0.0001）
+  // 代理下载第二步：Range 断点续传 + 上游空闲重试 + 每 256KB 增量实时扣费
   if (path === '/api/user/proxy-download' && method === 'GET') {
     proxyNoCache(res);
     const st = getSettings();
@@ -161,55 +178,112 @@ export async function handleUserApi(req, res, url) {
     }
     const rawUrl = String(url.searchParams.get('url') || '').trim();
     const platform = String(url.searchParams.get('platform') || '').trim();
-    const available = usableCredits(user);
-    if (available < 0.0001) return send(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid }));
+    if (usableCredits(user) < 0.0001) return send(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid }));
+    const maxThreads = effectiveProxyThreads(user, st);
+    const threads = Math.min(maxThreads, Math.max(1, Math.floor(Number(url.searchParams.get('threads')) || 1)));
+    const threadMultiplier = proxyThreadMultiplier(threads);
 
-    const r = await proxyFetchUpstream(rawUrl, platform, 'GET');
+    const maxBytes = Math.max(1, Number(st.proxyMaxMB) || 500) * 1024 * 1024;
+    const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
+    let rangeStart = 0;
+    let rangeEnd = Infinity;
+    if (rangeMatch) {
+      rangeStart = rangeMatch[1] ? Number(rangeMatch[1]) : 0;
+      rangeEnd = rangeMatch[2] ? Number(rangeMatch[2]) : Infinity;
+      if (!Number.isInteger(rangeStart) || rangeStart < 0 || (Number.isFinite(rangeEnd) && rangeEnd < rangeStart)) {
+        return send(416, errEnvelope({ code: 41601, message: '无效的 Range 范围', rid }));
+      }
+      if (rangeEnd - rangeStart + 1 > maxBytes) return send(413, errEnvelope({ code: 41301, message: `文件超过代理上限 ${st.proxyMaxMB || 500} MB`, rid }));
+    }
+
+    const firstRange = rangeMatch ? `bytes=${rangeStart}-${Number.isFinite(rangeEnd) ? rangeEnd : ''}` : undefined;
+    const r = await proxyFetchUpstream(rawUrl, platform, 'GET', { 'Accept-Encoding': 'identity', ...(firstRange ? { Range: firstRange } : {}) });
     if (r.error) return send(r.status, errEnvelope({ code: r.code, message: r.error, rid }));
     const { target, upstream } = r;
     if (!upstream || !upstream.ok || !upstream.body) {
       return send(422, errEnvelope({ code: 42203, message: `上游直链不可用（HTTP ${upstream?.status || 0}）`, rid }));
     }
-    const maxBytes = Math.max(1, Number(st.proxyMaxMB) || 500) * 1024 * 1024;
-    const contentLen = Number(upstream.headers.get('content-length') || 0);
-    if (contentLen > maxBytes) return send(413, errEnvelope({ code: 41301, message: `文件超过代理上限 ${st.proxyMaxMB || 500} MB`, rid }));
+    const cr = /^bytes\s+\d+-\d+\/(\d+|\*)$/.exec(upstream.headers.get('content-range') || '');
+    const upstreamTotal = Number(cr?.[1] && cr[1] !== '*' ? cr[1] : upstream.headers.get('content-length') || 0);
+    if (upstreamTotal > maxBytes) return send(413, errEnvelope({ code: 41301, message: `文件超过代理上限 ${st.proxyMaxMB || 500} MB`, rid }));
 
     const { filename, contentType } = proxyFileName(target, upstream.headers.get('content-disposition'), upstream.headers.get('content-type'));
     const outHeaders = {
       'Content-Type': contentType,
       'Content-Disposition': `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      'Accept-Ranges': 'bytes',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
       'Pragma': 'no-cache',
       'Expires': '0',
       'X-Accel-Buffering': 'no',
       'X-Request-Id': rid,
+      'X-ParseFlow-Threads': String(threads),
     };
-    if (contentLen > 0) outHeaders['Content-Length'] = String(contentLen);
-    res.writeHead(200, outHeaders);
+    if (rangeMatch && upstreamTotal > 0) {
+      const partEnd = rangeStart + upstreamTotal - 1;
+      outHeaders['Content-Range'] = `bytes ${rangeStart}-${partEnd}/${partEnd + 1}`;
+      outHeaders['Content-Length'] = String(upstreamTotal);
+    } else if (upstreamTotal > 0) {
+      outHeaders['Content-Length'] = String(upstreamTotal);
+    }
+    res.writeHead(rangeMatch && upstreamTotal > 0 ? 206 : 200, outHeaders);
+
     let sent = 0;
-    try {
-      const reader = upstream.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (sent + value.length > maxBytes) { try { await reader.cancel(); } catch {} break; }
-        if (!res.write(Buffer.from(value))) {
-          await new Promise((r) => res.once('drain', r));
+    let chargedBytes = 0;
+    let clientGone = false;
+    res.on('close', () => { if (!res.writableEnded) clientGone = true; });
+    // 按已确认传输字节增量扣费，失败/中断只扣已消耗，不多扣
+    const chargeFor = (targetBytes) => {
+      if (targetBytes <= chargedBytes) return;
+      const delta = roundCredits(Math.max(0, (proxyCharge(targetBytes, st, user) - proxyCharge(chargedBytes, st, user)) * threadMultiplier));
+      chargedBytes = targetBytes;
+      if (delta > 0) {
+        const actual = Math.min(delta, Math.max(0, usableCredits(user)));
+        if (actual > 0) {
+          chargeCredits(user.id, actual);
+          recordLedgerEntry(user.id, -actual, `代理下载 ${(delta / 1048576).toFixed(2)} MB`, `proxy:${rid}`);
         }
-        sent += value.length;
       }
-    } catch { /* 客户端中断时按已发送字节结算 */ }
-    finally {
-      try { res.end(); } catch {}
-      const cost = proxyCharge(sent, st, user);
-      if (cost > 0) {
-        const actual = Math.min(cost, available);
-        const charge = chargeCredits(user.id, actual);
-        if (charge.ok) {
-          recordLedgerEntry(user.id, -actual, `代理下载 ${(sent / 1048576).toFixed(2)} MB`, `proxy:${rid}`);
+    };
+
+    const maxAttempts = 3;
+    for (let attempt = 0; attempt <= maxAttempts && !clientGone; attempt++) {
+      let cur = attempt === 0 ? { target, upstream } : await proxyFetchUpstream(
+        rawUrl, platform, 'GET',
+        { 'Accept-Encoding': 'identity', Range: `bytes=${rangeStart + sent}-${Number.isFinite(rangeEnd) ? rangeEnd : ''}` },
+      );
+      if (cur.error) { await new Promise((t) => setTimeout(t, 250 * 2 ** attempt)); continue; }
+      let reader = null;
+      try {
+        reader = cur.upstream.body.getReader();
+        // 上游忽略 Range 返回 200 时，本地跳过已发字节，保证重试不重复传输
+        let skip = cur.upstream.status === 200 ? rangeStart + sent : 0;
+        for (;;) {
+          const { done, value } = await proxyReadWithIdle(reader);
+          if (done) break;
+          let buf = Buffer.from(value);
+          if (skip > 0) {
+            if (buf.length <= skip) { skip -= buf.length; continue; }
+            buf = buf.subarray(skip); skip = 0;
+          }
+          const remainAllowed = Number.isFinite(rangeEnd)
+            ? (rangeEnd - (rangeStart + sent) + 1)
+            : (maxBytes - (rangeStart + sent));
+          if (buf.length > remainAllowed) buf = buf.subarray(0, remainAllowed);
+          if (!buf.length) break;
+          if (!res.write(buf)) await new Promise((t) => res.once('drain', t));
+          sent += buf.length;
+          if (sent - chargedBytes >= PROXY_CHARGE_STEP) chargeFor(Math.floor(sent / PROXY_CHARGE_STEP) * PROXY_CHARGE_STEP);
         }
+        break;
+      } catch {
+        if (reader) { try { await reader.cancel(); } catch {} }
+        if (attempt === maxAttempts || clientGone) break;
+        await new Promise((t) => setTimeout(t, 250 * 2 ** attempt));
       }
     }
+    try { res.end(); } catch {}
+    chargeFor(sent);
     return;
   }
 
