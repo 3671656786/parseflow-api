@@ -237,6 +237,25 @@ if (process.env.PF_UI_SESSION) {
   checks++;
   const d = dp.result?.result?.value || {};
   if (!d.hasSelect || d.options < 50 || d.sw > d.vw + 1) { failures++; console.log(`✗ 平台折扣下拉栏 @390px -> ${JSON.stringify(d)}`); }
+
+  const cacheApi = await send('Runtime.evaluate', {
+    expression: `fetch('/api/user/cache').then(r=>r.json()).then(j=>j.data)`,
+    awaitPromise: true, returnByValue: true,
+  });
+  const c = cacheApi.result?.result?.value || {};
+  await send('Page.navigate', { url: BASE + '/user' });
+  await sleep(1200);
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="utab"][data-value="cache"]')?.click()` });
+  await sleep(400);
+  const cp = await send('Runtime.evaluate', {
+    expression: `(() => ({ txt: document.getElementById('app')?.innerText || '', sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+    returnByValue: true,
+  });
+  checks++;
+  const cd = cp.result?.result?.value || {};
+  if (!cd.txt.includes('累计命中次数') || !cd.txt.includes('命中率') || !cd.txt.includes(`${c.max ?? 300}`) || cd.sw > cd.vw + 1) {
+    failures++; console.log(`✗ 缓存管理页 @390px -> ${JSON.stringify(cd).slice(0, 200)}`);
+  }
 }
 
 console.log(`界面巡检：${checks - failures}/${checks} 通过，控制台错误 ${errors.length} 条`);

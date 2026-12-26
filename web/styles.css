@@ -671,3 +671,25 @@ pre, pre.code { max-width: 100%; overflow-x: auto; }
 @media (max-width: 380px) {
   .uptime-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ───────── 代理下载：大小确认与实时进度 / 已消耗积分 ───────── */
+.proxy-progress {
+  margin-top: 14px; padding: 14px; border-radius: 12px;
+  background: var(--surface-soft); border: 1px solid var(--border);
+}
+.proxy-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.proxy-progress-head strong { font-size: 13px; overflow-wrap: anywhere; }
+.proxy-bar {
+  height: 8px; margin: 10px 0 8px; border-radius: 999px;
+  background: var(--border); overflow: hidden;
+}
+.proxy-bar span { display: block; height: 100%; background: var(--primary); transition: width .2s; }
+.proxy-progress-meta {
+  display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+.proxy-progress-meta strong { color: var(--primary); }
+@media (max-width: 480px) {
+  .proxy-progress { padding: 10px; }
+  .proxy-progress-meta { flex-direction: column; }
+}

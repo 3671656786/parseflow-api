@@ -106,7 +106,7 @@ test('缓存系数自动更新展示，视频代理下载全程禁用缓存', ()
   const userApi = fs.readFileSync(path.join(ROOT, 'src', 'server', 'user-api.mjs'), 'utf8');
   assert.match(app, /function tickAutoCacheFactor/);
   assert.match(app, /id="autoCacheFactor"/);
-  assert.match(app, /_t=\$\{Date\.now\(\)\}/);
+  assert.match(app, /cache: 'no-store'/);
   assert.match(userApi, /Cache-Control.*no-store, no-cache/);
   assert.match(userApi, /X-Accel-Buffering.*no/);
   assert.match(userApi, /Pragma.*no-cache/);
@@ -171,4 +171,19 @@ test('折扣支持按平台选择，与全局/用户组折扣取更优且不叠�
   const p2 = priceBreakdown({ ...settings, apiCosts: { 'media.parse': 10 }, platformCosts: {}, groups: [{ id: 'vip', name: 'VIP', discount: 0.3, expiresAt: 0 }] }, vip, 'media.parse', dy);
   assert.equal(p2.discount, 0.3);
   assert.equal(p2.listedCost, 3);
+});
+
+test('代理下载两步式：先返回大小确认，再实时下载并显示进度与已消耗积分', () => {
+  const api = fs.readFileSync(path.join(ROOT, 'src/server/user-api.mjs'), 'utf8');
+  const app = fs.readFileSync(path.join(ROOT, 'web/app.mjs'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'web/styles.css'), 'utf8');
+  assert.match(api, /\/api\/user\/proxy-download\/info/);
+  assert.match(api, /proxyFileName\(/);
+  assert.match(api, /Content-Disposition.*filename="\$\{filename\}"/);
+  assert.match(api, /filename\*=UTF-8/);
+  assert.match(api, /Cache-Control.*no-store/);
+  assert.match(app, /data-action="proxy-info"/);
+  assert.match(app, /renderProxyProgress/);
+  assert.match(app, /已消耗积分/);
+  assert.match(css, /\.proxy-bar/);
 });

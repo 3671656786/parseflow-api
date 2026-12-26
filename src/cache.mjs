@@ -2,6 +2,8 @@
 const MAX_ENTRIES = 300;
 const TTL_MS = 5 * 60 * 1000;
 const cache = new Map();
+let hits = 0;
+let misses = 0;
 
 export function cacheKey(text) {
   return String(text || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -9,8 +11,9 @@ export function cacheKey(text) {
 
 export function cacheGet(key) {
   const hit = cache.get(key);
-  if (!hit) return null;
-  if (Date.now() - hit.at > TTL_MS) { cache.delete(key); return null; }
+  if (!hit) { misses++; return null; }
+  if (Date.now() - hit.at > TTL_MS) { cache.delete(key); misses++; return null; }
+  hits++;
   cache.delete(key);
   cache.set(key, hit);
   return hit.data;
@@ -23,7 +26,11 @@ export function cacheSet(key, data) {
 }
 
 export function cacheStats() {
-  return { size: cache.size, max: MAX_ENTRIES, ttlMs: TTL_MS };
+  const total = hits + misses;
+  return {
+    size: cache.size, entries: cache.size, max: MAX_ENTRIES, ttlMs: TTL_MS,
+    hits, misses, hitRate: total ? Math.round((hits / total) * 1000) / 10 : 0,
+  };
 }
 export function cacheClear() { cache.clear(); }
 

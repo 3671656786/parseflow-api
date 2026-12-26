@@ -1,4 +1,5 @@
 /** 用户中心：/api/user/* —— 个人 Key、积分、日志、体验页解析 */
+import { createHash } from 'node:crypto';
 import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp, baseUrlOf } from '../http.mjs';
 import { currentSessionUser } from '../auth.mjs';
 import {
@@ -28,6 +29,76 @@ const PROXY_REFERERS = {
   tg: 'https://t.me/',
 };
 
+const PROXY_EXT_BY_MIME = {
+  'video/mp4': '.mp4', 'video/webm': '.webm', 'video/quicktime': '.mov', 'video/x-matroska': '.mkv',
+  'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/aac': '.aac', 'audio/ogg': '.ogg', 'audio/wav': '.wav',
+  'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/avif': '.avif',
+  'application/zip': '.zip', 'application/pdf': '.pdf', 'application/octet-stream': '',
+};
+const SAFE_EXT_RE = /^\.[a-z0-9]{1,8}$/i;
+
+function proxyNoCache(res) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('X-Accel-Buffering', 'no');
+}
+
+/** 从上游 Content-Disposition / URL 路径 / Content-Type 推断安全扩展名 */
+function proxyFileName(target, disposition, contentType) {
+  const base = `parseflow-${createHash('sha1').update(target.href).digest('hex').slice(0, 10)}`;
+  const mime = String(contentType || '').split(';')[0].trim().toLowerCase();
+  let ext = '';
+  const disp = String(disposition || '');
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disp);
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(disp);
+  for (const raw of [star && decodeURIComponent(star[1]), plain && plain[1]]) {
+    const m = raw && /\.([\w]{1,8})$/.exec(raw.trim());
+    if (m) { const cand = '.' + m[1].toLowerCase(); if (SAFE_EXT_RE.test(cand)) { ext = cand; break; } }
+  }
+  if (!ext) {
+    const m = /\.([a-z0-9]{1,8})$/i.exec(target.pathname || '');
+    if (m) { const cand = '.' + m[1].toLowerCase(); if (SAFE_EXT_RE.test(cand)) ext = cand; }
+  }
+  if (!ext) ext = PROXY_EXT_BY_MIME[mime] || '';
+  return { filename: base + ext, contentType: mime || 'application/octet-stream' };
+}
+
+function proxyIsPrivate(h) {
+  return /^(localhost|::1|0\.0\.0\.0)$/i.test(h) || h.endsWith('.local')
+    || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+}
+
+/** 校验目标与重定向（SSRF 防护），返回最终 target 与上游响应 */
+async function proxyFetchUpstream(rawUrl, platform, method = 'GET') {
+  let target;
+  try { target = new URL(String(rawUrl || '').trim()); } catch { return { error: '无效的下载链接', status: 400, code: 40001 }; }
+  if (!/^https?:$/i.test(target.protocol)) return { error: '仅支持 http(s) 直链', status: 400, code: 40001 };
+  if (proxyIsPrivate(target.hostname)) return { error: '不允许代理访问内网地址', status: 403, code: 40300 };
+  const referer = PROXY_REFERERS[platform] || '';
+  const headers = { 'User-Agent': 'Mozilla/5.0' };
+  if (referer) headers.Referer = referer;
+  let upstream = null;
+  for (let hop = 0; hop < 4; hop++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30000);
+    try {
+      upstream = await fetch(target, { method, headers, redirect: 'manual', signal: ctrl.signal });
+    } catch { return { error: '上游直链连接失败或超时', status: 422, code: 42203 }; }
+    finally { clearTimeout(timer); }
+    if ([301, 302, 303, 307, 308].includes(upstream.status) && upstream.headers.get('location')) {
+      if (upstream.body) { try { await upstream.body.cancel(); } catch {} }
+      target = new URL(upstream.headers.get('location'), target);
+      if (!/^https?:$/i.test(target.protocol) || proxyIsPrivate(target.hostname)) {
+        return { error: '跳转目标不在允许范围', status: 403, code: 40300 };
+      }
+      continue;
+    }
+    break;
+  }
+  return { target, upstream };
+}
+
 export async function handleUserApi(req, res, url) {
   const rid = requestId();
   const method = (req.method || 'GET').toUpperCase();
@@ -36,13 +107,9 @@ export async function handleUserApi(req, res, url) {
   const user = currentSessionUser(req);
   if (!user) return send(401, errEnvelope({ code: 40101, message: '请先登录', rid }));
 
-  // 代理下载：按实际传输字节数扣费（不预扣、不多扣、精确到 0.0001）
-  if (path === '/api/user/proxy-download' && method === 'GET') {
-    // 代理下载全程禁止任何浏览器 / 反向代理缓存
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    res.setHeader('X-Accel-Buffering', 'no');
+  // 代理下载第一步：仅探测大小与预计消耗，不传输文件本体、不扣费
+  if (path === '/api/user/proxy-download/info' && method === 'GET') {
+    proxyNoCache(res);
     const st = getSettings();
     const group = resolveUserGroup(st, user);
     if (st.proxyEnabled === false || group.proxyEnabled === false) {
@@ -50,35 +117,56 @@ export async function handleUserApi(req, res, url) {
     }
     const rawUrl = String(url.searchParams.get('url') || '').trim();
     const platform = String(url.searchParams.get('platform') || '').trim();
-    let target;
-    try { target = new URL(rawUrl); } catch { return send(400, errEnvelope({ code: 40001, message: '无效的下载链接', rid })); }
-    if (!/^https?:$/i.test(target.protocol)) return send(400, errEnvelope({ code: 40001, message: '仅支持 http(s) 直链', rid }));
-    const isPrivate = (h) => /^(localhost|::1|0\.0\.0\.0)$/i.test(h) || h.endsWith('.local')
-      || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
-    if (isPrivate(target.hostname)) return send(403, errEnvelope({ code: 40300, message: '不允许代理访问内网地址', rid }));
+    const maxBytes = Math.max(1, Number(st.proxyMaxMB) || 500) * 1024 * 1024;
+    let r = await proxyFetchUpstream(rawUrl, platform, 'HEAD');
+    if (r.error) return send(r.status, errEnvelope({ code: r.code, message: r.error, rid }));
+    let { target, upstream } = r;
+    let contentLen = Number(upstream.headers.get('content-length') || 0);
+    // 上游不支持 HEAD 或未返回长度时，用 GET 只读响应头后立即取消正文
+    if (!upstream.ok || !contentLen) {
+      if (upstream.body) { try { await upstream.body.cancel(); } catch {} }
+      r = await proxyFetchUpstream(rawUrl, platform, 'GET');
+      if (r.error) return send(r.status, errEnvelope({ code: r.code, message: r.error, rid }));
+      target = r.target; upstream = r.upstream;
+      contentLen = Number(upstream.headers.get('content-length') || 0);
+      if (upstream.body) { try { await upstream.body.cancel(); } catch {} }
+    }
+    if (!upstream.ok) return send(422, errEnvelope({ code: 42203, message: `上游直链不可用（HTTP ${upstream.status}）`, rid }));
+    if (contentLen > maxBytes) return send(413, errEnvelope({ code: 41301, message: `文件超过代理上限 ${st.proxyMaxMB || 500} MB`, rid }));
+    const { filename, contentType } = proxyFileName(target, upstream.headers.get('content-disposition'), upstream.headers.get('content-type'));
+    const available = usableCredits(user);
+    const estimatedCost = proxyCharge(contentLen, st, user);
+    const qs = new URLSearchParams({ url: rawUrl, platform, filename });
+    return send(200, okEnvelope({
+      data: {
+        filename, contentType,
+        sizeBytes: contentLen,
+        sizeMb: Math.round((contentLen / 1048576) * 100) / 100,
+        estimatedCost,
+        creditsRemaining: available,
+        canAfford: available >= 0.0001,
+        downloadUrl: `/api/user/proxy-download?${qs}`,
+      },
+      api: 'user.proxyDownload.info', version: '1.0', elapsedMs: 0, rid,
+    }));
+  }
 
+  // 代理下载第二步：用户确认后按实际传输字节扣费（不预扣、不多扣、精确到 0.0001）
+  if (path === '/api/user/proxy-download' && method === 'GET') {
+    proxyNoCache(res);
+    const st = getSettings();
+    const group = resolveUserGroup(st, user);
+    if (st.proxyEnabled === false || group.proxyEnabled === false) {
+      return send(403, errEnvelope({ code: 40305, message: '当前用户组或站点未开启代理下载', rid }));
+    }
+    const rawUrl = String(url.searchParams.get('url') || '').trim();
+    const platform = String(url.searchParams.get('platform') || '').trim();
     const available = usableCredits(user);
     if (available < 0.0001) return send(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid }));
 
-    const referer = PROXY_REFERERS[platform] || '';
-    const headers = { 'User-Agent': 'Mozilla/5.0' };
-    if (referer) headers.Referer = referer;
-    let upstream = null;
-    for (let hop = 0; hop < 4; hop++) {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 30000);
-      try {
-        upstream = await fetch(target, { headers, redirect: 'manual', signal: ctrl.signal });
-      } finally { clearTimeout(timer); }
-      if ([301, 302, 303, 307, 308].includes(upstream.status) && upstream.headers.get('location')) {
-        target = new URL(upstream.headers.get('location'), target);
-        if (!/^https?:$/i.test(target.protocol) || isPrivate(target.hostname)) {
-          return send(403, errEnvelope({ code: 40300, message: '跳转目标不在允许范围', rid }));
-        }
-        continue;
-      }
-      break;
-    }
+    const r = await proxyFetchUpstream(rawUrl, platform, 'GET');
+    if (r.error) return send(r.status, errEnvelope({ code: r.code, message: r.error, rid }));
+    const { target, upstream } = r;
     if (!upstream || !upstream.ok || !upstream.body) {
       return send(422, errEnvelope({ code: 42203, message: `上游直链不可用（HTTP ${upstream?.status || 0}）`, rid }));
     }
@@ -86,9 +174,10 @@ export async function handleUserApi(req, res, url) {
     const contentLen = Number(upstream.headers.get('content-length') || 0);
     if (contentLen > maxBytes) return send(413, errEnvelope({ code: 41301, message: `文件超过代理上限 ${st.proxyMaxMB || 500} MB`, rid }));
 
+    const { filename, contentType } = proxyFileName(target, upstream.headers.get('content-disposition'), upstream.headers.get('content-type'));
     const outHeaders = {
-      'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
-      'Content-Disposition': `attachment; filename="parseflow-${Date.now()}"`,
+      'Content-Type': contentType,
+      'Content-Disposition': `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
       'Pragma': 'no-cache',
       'Expires': '0',

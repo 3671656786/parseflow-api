@@ -26,6 +26,7 @@ const state = {
   exampleBase: PUBLIC_API_BASE,
   platformFilter: 'builtin',
   parseResult: null,
+  proxyTask: null,
   parseInput: '',
   parsing: false,
   selectedKey: '',
@@ -464,9 +465,118 @@ function wirePlayer() {
 
 function proxyDownloadLink(url, platform = '') {
   if (!url || !state.user || state.publicSettings?.pricing?.proxyEnabled === false) return '';
-  const href = `/api/user/proxy-download?url=${encodeURIComponent(url)}&platform=${encodeURIComponent(platform || '')}&_t=${Date.now()}`;
   const rate = state.publicSettings?.pricing?.proxyCreditPerMB ?? 1;
-  return `<a class="btn btn-soft btn-sm" href="${href}" download title="按实际下载流量扣费，不预扣、不多扣，无缓存">代理下载（${fmtNum(rate)} 积分/MB）</a>`;
+  return `<button type="button" class="btn btn-soft btn-sm" data-action="proxy-info" data-url="${esc(url)}" data-platform="${esc(platform || '')}" title="先返回文件大小与预计积分，确认后开始实时下载；按实际流量扣费，不预扣、不多扣">代理下载（${fmtNum(rate)} 积分/MB）</button>`;
+}
+
+function renderProxyProgress() {
+  const t = state.proxyTask;
+  if (!t) return '';
+  const pct = t.total > 0 ? Math.min(100, Math.round((t.received / t.total) * 100)) : 0;
+  const used = t.total > 0 ? roundCredits((t.estimatedCost || 0) * (t.received / t.total)) : 0;
+  const statusText = t.status === 'done' ? '下载完成' : t.status === 'error' ? '下载失败' : t.status === 'canceled' ? '已取消' : '实时下载中';
+  return `<div class="proxy-progress" id="proxyProgress">
+    <div class="proxy-progress-head"><strong>${esc(t.filename || '代理下载')}</strong><span class="tag ${t.status === 'done' ? 'ok' : t.status === 'error' ? 'off' : ''}">${statusText}</span></div>
+    <div class="proxy-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
+    <div class="proxy-progress-meta">
+      <span>${pct}% · ${fmtNum(Math.round(t.received / 1024) / 1024)} / ${fmtNum(Math.round((t.total || 0) / 1024) / 1024)} MB</span>
+      <span>已消耗积分 <strong>${fmtNum(used)}</strong> · 预计 ${fmtNum(t.estimatedCost || 0)}</span>
+    </div>
+    <div class="btn-row">
+      ${t.status === 'downloading' ? '<button type="button" class="btn btn-soft btn-sm" data-action="proxy-cancel">取消下载</button>' : ''}
+      <button type="button" class="btn btn-soft btn-sm" data-action="proxy-dismiss">关闭</button>
+    </div>
+  </div>`;
+}
+
+function updateProxyProgress() {
+  const slot = $('#proxyProgressSlot');
+  if (slot) slot.innerHTML = renderProxyProgress();
+}
+
+let proxyAbort = null;
+function closeProxyConfirm() {
+  const box = $('#proxyBackdrop');
+  if (box) box.remove();
+}
+
+function openProxyConfirm(info) {
+  state.proxyInfo = info;
+  closeProxyConfirm();
+  const box = document.createElement('div');
+  box.id = 'proxyBackdrop';
+  box.className = 'modal-backdrop';
+  box.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="proxyTitle">
+    <div class="modal-head"><h3 id="proxyTitle">准备代理下载</h3>
+      <button type="button" class="icon-btn" data-action="proxy-close" aria-label="关闭">✕</button></div>
+    <table class="kv-table"><tbody>
+      <tr><td>文件名</td><td class="mono">${esc(info.filename)}</td></tr>
+      <tr><td>文件大小</td><td>${fmtNum(info.sizeMb)} MB（${fmtNum(info.sizeBytes)} 字节）</td></tr>
+      <tr><td>预计消耗</td><td>${fmtNum(info.estimatedCost)} 积分</td></tr>
+      <tr><td>当前余额</td><td>${fmtNum(info.creditsRemaining)} 积分</td></tr>
+    </tbody></table>
+    <p class="card-sub" style="margin:12px 0">按实际传输字节扣费，不预扣、不多扣；确认后开始实时下载并显示进度。</p>
+    <div class="btn-row"><button type="button" class="btn btn-primary" data-action="proxy-start">开始下载</button>
+      <button type="button" class="btn btn-soft" data-action="proxy-close">取消</button></div>
+  </div>`;
+  document.body.appendChild(box);
+  box.addEventListener('click', (e) => { if (e.target === box) closeProxyConfirm(); });
+  applyI18n(box, getLang());
+}
+
+async function startProxyDownload(info) {
+  closeProxyConfirm();
+  proxyAbort = new AbortController();
+  state.proxyTask = {
+    filename: info.filename, total: info.sizeBytes || 0, received: 0,
+    estimatedCost: info.estimatedCost || 0, status: 'downloading',
+  };
+  updateProxyProgress();
+  try {
+    const res = await fetch(info.downloadUrl, { credentials: 'same-origin', cache: 'no-store', signal: proxyAbort.signal });
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new Error(j.message || `HTTP ${res.status}`);
+    }
+    const chunks = [];
+    if (res.body?.getReader) {
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        state.proxyTask.received += value.length;
+        updateProxyProgress();
+      }
+    } else {
+      const buf = new Uint8Array(await res.arrayBuffer());
+      chunks.push(buf);
+      state.proxyTask.received += buf.length;
+      updateProxyProgress();
+    }
+    if (!state.proxyTask || state.proxyTask.status === 'canceled') return;
+    const blob = new Blob(chunks, { type: info.contentType || 'application/octet-stream' });
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = info.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+    state.proxyTask.status = 'done';
+    updateProxyProgress();
+    const auth = await api('/api/auth/me');
+    if (auth.ok) { state.user = auth.data.user; renderNav(); }
+  } catch (e) {
+    if (state.proxyTask) {
+      state.proxyTask.status = e?.name === 'AbortError' ? 'canceled' : 'error';
+      updateProxyProgress();
+    }
+    if (e?.name !== 'AbortError') toast(e?.message || '代理下载失败', true);
+  } finally {
+    proxyAbort = null;
+  }
 }
 
 function renderParseResult(r) {
@@ -516,6 +626,7 @@ function renderParseResult(r) {
       const url = typeof img === 'string' ? img : img?.url || img?.image || '';
       return url ? `<img src="${esc(url)}" alt="图集" loading="lazy" referrerpolicy="no-referrer" />` : '';
     }).join('')}</div>` : ''}
+    <div id="proxyProgressSlot">${renderProxyProgress()}</div>
   </div>`;
 }
 
@@ -1051,11 +1162,18 @@ function renderUserCenter() {
     </tbody></table></div>` : '<div class="empty">暂无定时任务</div>'}</div>`;
   } else if (state.userTab === 'cache') {
     const c = state.userExtras.cache || {};
-    content = `<div class="card"><h3 class="card-title">热点缓存</h3><p class="card-sub">相同链接在有效期内直接命中缓存，不重复请求远端</p>
-      <div class="grid-stats"><div class="stat-card"><small>缓存条目</small><strong>${fmtNum(c.entries ?? 0)}</strong></div>
-      <div class="stat-card"><small>命中次数</small><strong>${fmtNum(c.hits ?? 0)}</strong></div></div>
-      <div class="btn-row"><button type="button" class="btn btn-danger btn-sm" data-action="clear-cache">清空缓存</button></div>
-    </div>`;
+    const entries = c.entries ?? c.size ?? 0;
+    const hitRate = typeof c.hitRate === 'number' ? c.hitRate : 0;
+    content = `<div class="section-head"><div><h1>缓存管理</h1><p>热点结果缓存状态与命中统计</p></div>
+      <span class="chip builtin">命中按实时价 5% 计费</span></div>
+    <div class="grid-stats">
+      <div class="stat-card"><small>缓存条目</small><strong>${fmtNum(entries)}</strong><small>上限 ${fmtNum(c.max ?? 300)} 条</small></div>
+      <div class="stat-card"><small>累计命中次数</small><strong>${fmtNum(c.hits ?? 0)}</strong><small>未命中 ${fmtNum(c.misses ?? 0)} 次</small></div>
+      <div class="stat-card"><small>命中率</small><strong>${fmtNum(hitRate)}%</strong><small>LRU 自动淘汰</small></div>
+      <div class="stat-card"><small>有效期</small><strong>${fmtNum(Math.round((c.ttlMs ?? 300000) / 60000))} 分钟</strong><small>相同链接不重复请求远端</small></div>
+    </div>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">热点缓存</h3><p class="card-sub">相同链接在有效期内直接命中缓存，命中按实时价的 5% 扣费（精确到 0.0001）；清空后下次解析重新生成</p></div>
+      <button type="button" class="btn btn-danger btn-sm" data-action="clear-cache">清空缓存</button></div></div>`;
   } else if (state.userTab === 'profile') {
     content = `<div class="card"><h3 class="card-title">个人资料</h3>
       <div class="kv-table"><table><tbody>
@@ -1953,6 +2071,22 @@ document.addEventListener('click', async (e) => {
   if (!el) return;
   const action = el.dataset.action;
   const value = el.dataset.value;
+
+  if (action === 'proxy-info') {
+    const u = el.dataset.url || '';
+    const p = el.dataset.platform || '';
+    const r = await api(`/api/user/proxy-download/info?url=${encodeURIComponent(u)}&platform=${encodeURIComponent(p)}`);
+    if (!r.ok) return toast(r.message || '获取文件大小失败', true);
+    return openProxyConfirm(r.data);
+  }
+  if (action === 'proxy-start') return startProxyDownload(state.proxyInfo || {});
+  if (action === 'proxy-close') return closeProxyConfirm();
+  if (action === 'proxy-cancel') {
+    proxyAbort?.abort();
+    if (state.proxyTask) { state.proxyTask.status = 'canceled'; updateProxyProgress(); }
+    return;
+  }
+  if (action === 'proxy-dismiss') { state.proxyTask = null; updateProxyProgress(); return; }
 
   if (action === 'open-auth') return openAuth('login');
   if (action === 'auth-mode') return openAuth(value);
