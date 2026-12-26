@@ -350,7 +350,8 @@ export function createUser({ username, password, role = 'user', email = '', emai
     totpSecret: '',
     totpEnabled: false,
     credits: roundCredits(d.settings.defaultCredits),
-    qps: Number(d.settings.defaultQps) || 30,
+    qps: 0,
+    qpsCustom: false,
     enabled: true,
     defaultKeyRateLimit: 0,
     inviteCode: generateInviteCode(),
@@ -393,7 +394,8 @@ export function publicUserView(u) {
     twoFactorEnabled: Boolean(u.totpEnabled),
     credits: u.credits,
     creditsExpireAt: u.creditsExpireAt || null,
-    qps: u.qps,
+    qps: u.qps || 0,
+    qpsCustom: Boolean(u.qpsCustom),
     enabled: u.enabled,
     defaultKeyRateLimit: u.defaultKeyRateLimit || 0,
     inviteCode: u.inviteCode || '',
@@ -839,6 +841,7 @@ export function updateSettings(patch) {
         name: String(d.name || '').trim().slice(0, 60),
         multiplier: Math.min(1, Math.max(0.0001, roundCredits(Number(d.multiplier) || 1))),
         apiIds: Array.isArray(d.apiIds) ? [...new Set(d.apiIds.map((x) => String(x || '').trim()).filter(Boolean))] : [],
+        platforms: Array.isArray(d.platforms) ? [...new Set(d.platforms.map((x) => String(x || '').trim()).filter(Boolean))] : [],
         startsAt: Math.max(0, Math.floor(Number(d.startsAt) || 0)),
         endsAt: Math.max(0, Math.floor(Number(d.endsAt) || 0)),
         enabled: d.enabled !== false,
@@ -1014,4 +1017,18 @@ export function minApiCost(settings, apiId) {
     .filter((n) => Number.isFinite(n) && n >= 0)
     .map((n) => roundCredits(n));
   return vals.length ? Math.min(base, ...vals) : base;
+}
+
+/** 迁移历史用户：旧版把注册时的 defaultQps(30) 快照写进 user.qps，改为跟随全局 */
+export function migrateLegacyUserQps() {
+  const d = db();
+  let count = 0;
+  for (const u of d.users) {
+    if (u.role === 'user' && !u.qpsCustom && Number(u.qps) === 30) {
+      u.qps = 0;
+      count++;
+    }
+  }
+  if (count) saveDb();
+  return count;
 }

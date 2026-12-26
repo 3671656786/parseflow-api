@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { updateSettings, createUser, addTempIpBan, unbanIp, isIpBanned, listBannedIps, roundCredits } from '../src/store.mjs';
-import { DEFAULT_GROUP, normalizeGroups, resolveUserGroup, bestDiscount, priceBreakdown, proxyCharge } from '../src/pricing.mjs';
+import { DEFAULT_GROUP, normalizeGroups, resolveUserGroup, effectiveUserQps, bestDiscount, priceBreakdown, proxyCharge } from '../src/pricing.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STORE = pathToFileURL(path.join(ROOT, 'src', 'store.mjs')).href;
@@ -119,4 +119,56 @@ test('积分精度达到 0.0001 且压测默认 10000', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.match(stress, /process\.argv\[2\] \|\| 10000/);
   assert.match(pkg.scripts.stress, /10000/);
+});
+
+test('账号 QPS 跟随全局：修改 defaultQps 后普通用户生效，历史 30 快照自动迁移', async () => {
+  const settings = { defaultQps: 60, groups: [{ id: 'vip', name: 'VIP', rateLimit: 200, expiresAt: 0 }] };
+  assert.equal(effectiveUserQps({ role: 'user', qps: 0 }, settings), 60);
+  assert.equal(effectiveUserQps({ role: 'user', qps: 0, groupId: 'vip' }, settings), 200);
+  assert.equal(effectiveUserQps({ role: 'user', qps: 120, qpsCustom: true }, settings), 120);
+  assert.equal(effectiveUserQps({ role: 'admin', qps: 0 }, settings), 0);
+  // 历史 qps=30 快照迁移为跟随全局（子进程隔离数据目录）
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-qps-'));
+  try {
+    const script = `
+      import { createUser, updateUser, getUserById, migrateLegacyUserQps } from ${JSON.stringify(STORE)};
+      const u1 = createUser({ username: 'olduser', password: 'pass123456' });
+      updateUser(u1.id, { qps: 30 });
+      const u2 = createUser({ username: 'customuser', password: 'pass123456' });
+      updateUser(u2.id, { qps: 30, qpsCustom: true });
+      const n = migrateLegacyUserQps();
+      if (n !== 1 || getUserById(u1.id).qps !== 0 || getUserById(u2.id).qps !== 30) process.exit(2);
+    `;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: ROOT, env: { ...process.env, API_PLATFORM_DATA_DIR: tmp }, encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('折扣支持按平台选择，与全局/用户组折扣取更优且不叠加', () => {
+  const settings = {
+    defaultQps: 30,
+    discounts: [
+      { id: 'd1', name: '抖音5折', multiplier: 0.5, platforms: ['抖音'], startsAt: 0, endsAt: 0 },
+      { id: 'd2', name: '全局8折', multiplier: 0.8, platforms: [], startsAt: 0, endsAt: 0 },
+    ],
+  };
+  const dy = { platformName: '抖音', platform: 'dy' };
+  const ks = { platformName: '快手', platform: 'ks' };
+  assert.equal(bestDiscount(settings, null, 'media.parse', Date.now(), dy).discountId, 'd1');
+  assert.equal(bestDiscount(settings, null, 'media.parse', Date.now(), dy).multiplier, 0.5);
+  assert.equal(bestDiscount(settings, null, 'media.parse', Date.now(), ks).discountId, 'd2');
+  assert.equal(bestDiscount(settings, null, 'media.parse', Date.now()).discountId, 'd2');
+  const p1 = priceBreakdown({ ...settings, apiCosts: { 'media.parse': 10 }, platformCosts: {} }, null, 'media.parse', dy);
+  assert.equal(p1.originalCost, 10);
+  assert.equal(p1.listedCost, 5);
+  assert.equal(p1.discount, 0.5);
+  // 用户组更优时覆盖平台折扣，不叠加
+  const vip = { groupId: 'vip' };
+  const p2 = priceBreakdown({ ...settings, apiCosts: { 'media.parse': 10 }, platformCosts: {}, groups: [{ id: 'vip', name: 'VIP', discount: 0.3, expiresAt: 0 }] }, vip, 'media.parse', dy);
+  assert.equal(p2.discount, 0.3);
+  assert.equal(p2.listedCost, 3);
 });

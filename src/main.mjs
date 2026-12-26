@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { config, ROOT, VERSION, ensureDataDir, DATA_DIR, LOG_DIR, ensureLogDir } from './config.mjs';
 import { startUptimeTracker, getUptimeMs } from './uptime.mjs';
-import { ensureAdmin } from './store.mjs';
+import { ensureAdmin, migrateLegacyUserQps } from './store.mjs';
 import { startOtpCleanup } from './otp-store.mjs';
 import { handleOpenApi } from './server/open-api.mjs';
 import { handleAuthApi } from './server/auth-api.mjs';
@@ -218,6 +218,8 @@ try {
 } catch { /* ignore */ }
 const { generated, password, username, synced } = ensureAdmin();
 if (synced) console.log(`[INFO] 已按 .env 同步管理员账号：${username}`);
+const migratedQps = migrateLegacyUserQps();
+if (migratedQps) console.log(`[INFO] 已迁移 ${migratedQps} 个历史用户的 QPS 快照为跟随全局`);
 loadTasks();
 // 未启用 Redis 时：验证码存本地数据库表，定期清理过期行（每 10 分钟）
 startOtpCleanup(10 * 60_000);

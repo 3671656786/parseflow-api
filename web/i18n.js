@@ -718,6 +718,9 @@ const EN_PHRASES = [
   ["折扣活动已保存", "Discounts saved"],
   ["计费设置已保存", "Pricing settings saved"],
   ["默认单次扣费（仅接口未单独定价时生效）", "Default cost (fallback only when API has no custom price)"],
+  ["（单独设置）", "(custom)"],
+  ["（跟随全局 / 用户组）", "(follows global / group)"],
+  ["（全部平台）", "(all platforms)"],
 ];
 
 

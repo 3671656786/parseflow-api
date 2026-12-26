@@ -2,7 +2,7 @@
 import { config } from '../config.mjs';
 import { extractBearer } from '../auth.mjs';
 import { findKeyBySecretAsync, getUserById, touchKey, appendLog, chargeCredits, getSettings, usableCredits, isIpBanned } from '../store.mjs';
-import { resolveUserGroup, priceBreakdown } from '../pricing.mjs';
+import { resolveUserGroup, effectiveUserQps, priceBreakdown } from '../pricing.mjs';
 import { withUserSlot } from '../cache.mjs';
 import { recordLedgerEntry } from '../billing.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
@@ -89,7 +89,7 @@ export async function handleOpenApi(req, res, url) {
   // 2) 三级限流：全局 QPS → 用户/用户组 QPS → Key QPS
   const group = resolveUserGroup(settings, user);
   const globalLimit = takeRateToken('global', settings.globalQps);
-  const userQps = user.role === 'admin' && !user.qps ? 0 : (user.qps || group.rateLimit || settings.defaultQps);
+  const userQps = effectiveUserQps(user, settings);
   const userLimit = takeRateToken(`user:${user.id}`, userQps);
   const keyLimit = takeRateToken(`key:${key.id}`, key.rateLimit || user.defaultKeyRateLimit || config.defaultRateLimit);
   const rateHeaders = {

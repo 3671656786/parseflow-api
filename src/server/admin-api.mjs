@@ -108,7 +108,10 @@ export async function handleAdminApi(req, res, url) {
       // 管理员调整积分视为永久有效，清除过期标记
       if (patch.credits !== undefined) patch.creditsExpireAt = null;
     }
-    if (body.qps !== undefined) patch.qps = Math.max(0, Math.floor(Number(body.qps) || 0));
+    if (body.qps !== undefined) {
+      patch.qps = Math.max(0, Math.floor(Number(body.qps) || 0));
+      patch.qpsCustom = patch.qps > 0;
+    }
     if (body.defaultKeyRateLimit !== undefined) patch.defaultKeyRateLimit = Math.max(0, Math.floor(Number(body.defaultKeyRateLimit) || 0));
     if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
     if (body.password) patch.password = String(body.password);

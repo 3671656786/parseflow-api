@@ -55,16 +55,29 @@ export function resolveUserGroup(settings, user = null, now = Date.now()) {
   return groups.find((g) => g.id === gid) || groups[0];
 }
 
+/** 账号级生效 QPS（次/分）：单独设置 > 用户组 > 全局新用户 QPS；管理员未单独设置时不限 */
+export function effectiveUserQps(user, settings) {
+  if (user?.role === 'admin' && !user.qps) return 0;
+  const own = Math.max(0, Math.floor(Number(user?.qps) || 0));
+  if (own) return own;
+  const group = resolveUserGroup(settings, user);
+  return Math.max(0, Math.floor(Number(group.rateLimit) || 0)) || Math.max(1, Math.floor(Number(settings?.defaultQps) || 30));
+}
+
 export function normalizeDiscount(d) {
   if (!d || typeof d !== 'object') return null;
   const multiplier = Math.min(1, Math.max(0.0001, roundCredits(num(d.multiplier, 1))));
   const apiIds = Array.isArray(d.apiIds)
     ? [...new Set(d.apiIds.map((x) => String(x || '').trim()).filter(Boolean))]
     : [];
+  const platforms = Array.isArray(d.platforms)
+    ? [...new Set(d.platforms.map((x) => String(x || '').trim()).filter(Boolean))]
+    : [];
   return {
     id: String(d.id || '').slice(0, 40),
     name: String(d.name || '').trim().slice(0, 60),
     multiplier, // 0.5 = 5 折
+    platforms,  // 空数组 = 全部平台（兼容 apiIds 旧配置）
     apiIds,     // 空数组 = 全部接口
     startsAt: Math.max(0, Math.floor(num(d.startsAt, 0))),
     endsAt: Math.max(0, Math.floor(num(d.endsAt, 0))),
@@ -80,14 +93,20 @@ export function activeDiscounts(settings, now = Date.now()) {
     .filter((d) => d && d.enabled && (!d.startsAt || d.startsAt <= now) && (!d.endsAt || d.endsAt > now));
 }
 
-/** 全局折扣与用户组折扣不叠加，取折扣力度更大（乘数更小）的一方 */
-export function bestDiscount(settings, user = null, apiId = '', now = Date.now()) {
+/** 全局/平台折扣与用户组折扣不叠加，取折扣力度更大（乘数更小）的一方 */
+export function bestDiscount(settings, user = null, apiId = '', now = Date.now(), data = null) {
   const group = resolveUserGroup(settings, user, now);
   const list = [];
   if (group.discount < 1) {
     list.push({ multiplier: group.discount, source: 'group', groupId: group.id, label: `${group.name} ${group.discount * 10} 折` });
   }
+  const pName = String(data?.platformName || '').trim();
+  const pKey = String(data?.platform || '').trim();
   for (const d of activeDiscounts(settings, now)) {
+    if (d.platforms.length) {
+      if (!pName && !pKey) continue;
+      if (!d.platforms.includes(pName) && !d.platforms.includes(pKey)) continue;
+    }
     if (d.apiIds.length && apiId && !d.apiIds.includes(apiId)) continue;
     list.push({ multiplier: d.multiplier, source: 'global', discountId: d.id, label: d.name || `全局 ${d.multiplier * 10} 折` });
   }
@@ -112,7 +131,7 @@ export function priceBreakdown(settings, user = null, apiId = '', data = null, {
     };
   }
   const original = effectiveCost(settings, apiId, data);
-  const discount = bestDiscount(settings, user, apiId, now);
+  const discount = bestDiscount(settings, user, apiId, now, data);
   const group = resolveUserGroup(settings, user, now);
   const listed = roundCredits(original * discount.multiplier);
   const cacheFactor = cached && apiId === 'media.parse'

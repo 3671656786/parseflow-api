@@ -15,7 +15,7 @@ import { listWebhooks, addWebhook, deleteWebhook } from '../webhooks.mjs';
 import { listTasks, addTask, deleteTask, runTaskNow } from '../scheduler.mjs';
 import { buildAnalytics } from '../analytics.mjs';
 import { cacheStats, cacheClear } from '../cache.mjs';
-import { resolveUserGroup, bestDiscount, proxyCharge } from '../pricing.mjs';
+import { resolveUserGroup, effectiveUserQps, bestDiscount, proxyCharge } from '../pricing.mjs';
 
 const PROXY_REFERERS = {
   blbl: 'https://www.bilibili.com/',
@@ -135,7 +135,7 @@ export async function handleUserApi(req, res, url) {
     const logs = listLogs({ userId: user.id, limit: 100 });
     return send(200, okEnvelope({
       data: {
-        user: publicUserView(user),
+        user: { ...publicUserView(user), qps: effectiveUserQps(user, getSettings()) },
         keys: keys.map(publicKeyView),
         logs,
         apis: publicApiList(),

@@ -211,6 +211,34 @@ const dark = await send('Runtime.evaluate', {
 checks++;
 if (dark.result?.result?.value?.theme !== 'dark' || dark.result?.result?.value?.sw > dark.result?.result?.value?.vw + 1) failures++;
 
+// 平台折扣下拉栏与价格页折扣列（仅登录态）
+if (process.env.PF_UI_SESSION) {
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await send('Page.navigate', { url: BASE + '/#/prices' });
+  await sleep(1200);
+  const pr = await send('Runtime.evaluate', {
+    expression: `(() => ({ txt: document.getElementById('app')?.innerText || '', sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+    returnByValue: true,
+  });
+  checks++;
+  const p = pr.result?.result?.value || {};
+  if (!p.txt.includes('折扣') || p.sw > p.vw + 1) { failures++; console.log(`✗ 价格页折扣列 @390px -> ${JSON.stringify(p).slice(0, 180)}`); }
+
+  await send('Page.navigate', { url: BASE + '/admin' });
+  await sleep(1400);
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="atab"][data-value="groups"]')?.click()` });
+  await sleep(400);
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="add-discount"]')?.click()` });
+  await sleep(300);
+  const dp = await send('Runtime.evaluate', {
+    expression: `(() => { const s = document.querySelector('select[data-dfield="platform"]'); return { hasSelect: Boolean(s), options: s?.options?.length || 0, sw: document.documentElement.scrollWidth, vw: window.innerWidth }; })()`,
+    returnByValue: true,
+  });
+  checks++;
+  const d = dp.result?.result?.value || {};
+  if (!d.hasSelect || d.options < 50 || d.sw > d.vw + 1) { failures++; console.log(`✗ 平台折扣下拉栏 @390px -> ${JSON.stringify(d)}`); }
+}
+
 console.log(`界面巡检：${checks - failures}/${checks} 通过，控制台错误 ${errors.length} 条`);
 if (errors.length) console.log(errors.slice(0, 10).join('\n'));
 ws.close();
