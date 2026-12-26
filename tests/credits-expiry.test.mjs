@@ -11,12 +11,12 @@ process.env.API_PLATFORM_DATA_DIR = TMP;
 const store = await import('../src/store.mjs');
 const { ledger } = await import('../src/billing.mjs');
 
-test('积分分批有效期：签到7天 / 邀请90天 / 注册60天 / 套餐及其他30天', () => {
+test('积分分批有效期：签到7天 / 邀请90天 / 注册90天 / 套餐及其他30天', () => {
   const u = store.createUser({ username: 'expiry_user', password: 'pass123456' });
   const reg = store.getUserById(u.id);
   assert.equal(store.creditLotsView(reg).length, 1);
   assert.equal(store.creditLotsView(reg)[0].source, 'register');
-  assert.equal(Math.round((store.creditLotsView(reg)[0].expireAt - Date.now()) / 86400_000), 60);
+  assert.equal(Math.round((store.creditLotsView(reg)[0].expireAt - Date.now()) / 86400_000), 90);
 
   ledger(u.id, 10, '每日签到');
   ledger(u.id, 20, '邀请注册奖励');

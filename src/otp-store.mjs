@@ -110,6 +110,11 @@ export async function otpBackendInfo() {
     redisEnabled: cfg.enabled,
     active: cfg.enabled ? 'redis' : 'json',
     redisUrl: cfg.enabled ? cfg.displayUrl : '',
+    config: {
+      enabled: cfg.enabled, host: cfg.host, port: cfg.port, db: cfg.db,
+      username: cfg.username, tls: cfg.tls, hasPassword: Boolean(cfg.password),
+      keyPrefix: cfg.keyPrefix, timeoutMs: cfg.timeoutMs,
+    },
     keyPrefix: cfg.keyPrefix,
     reachable: null,
     lastError: lastRedisError || '',

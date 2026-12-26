@@ -75,6 +75,8 @@ export function normalizeGroups(settings, now = Date.now()) {
 
 export function resolveUserGroup(settings, user = null, now = Date.now()) {
   const groups = normalizeGroups(settings, now);
+  // 用户组内到期时间优先：到期后该用户单独回退默认组，不影响同组其他成员
+  if (user?.groupExpiresAt && Number(user.groupExpiresAt) <= now) return groups[0];
   const gid = String(user?.groupId || DEFAULT_GROUP_ID);
   return groups.find((g) => g.id === gid) || groups[0];
 }

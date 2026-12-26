@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, ROOT, VERSION, ensureDataDir, DATA_DIR, LOG_DIR, ensureLogDir } from './config.mjs';
 import { startUptimeTracker, getUptimeMs } from './uptime.mjs';
-import { ensureAdmin, migrateLegacyUserQps, migrateLegacyCredits } from './store.mjs';
-import { startOtpCleanup } from './otp-store.mjs';
+import { ensureAdmin, migrateLegacyUserQps, migrateLegacyCredits, listUsers, listKeys } from './store.mjs';
+import { startOtpCleanup, otpBackendInfo } from './otp-store.mjs';
+import { smtpConfig } from './mailer.mjs';
 import { handleOpenApi } from './server/open-api.mjs';
 import { handleAuthApi } from './server/auth-api.mjs';
 import { handleUserApi } from './server/user-api.mjs';
@@ -13,7 +14,7 @@ import { handleAdminApi } from './server/admin-api.mjs';
 import { sendJson, okEnvelope, baseUrlOf, requestId, clientIp } from './http.mjs';
 import { ensureTutorialZip, takeTutorialDownload } from './tutorial-download.mjs';
 import { tutorialFiles, EXTRA_TUTORIALS } from './tutorial-catalog.mjs';
-import { getApiByPath } from './registry/index.mjs';
+import { getApiByPath, APIS } from './registry/index.mjs';
 import { openApiSpec, postmanCollection, sdkSource } from './registry/openapi.mjs';
 import { statusCatalog } from './status-codes.mjs';
 import { buildRankings, RANK_RANGES } from './rankings.mjs';
@@ -261,5 +262,23 @@ server.listen(config.port, config.host, () => {
   console.log(`  │  管理员：${username} / ${shownPass}`.padEnd(56) + '│');
   if (generated) console.log('  │  ↑ 首次生成的初始密码（请妥善保存，可随时修改）        │');
   console.log('  ╰─────────────────────────────────────────────────────╯');
+  const fmtDur = (ms) => {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+    return [d ? `${d}天` : '', h ? `${h}时` : '', `${m}分${ss}秒`].filter(Boolean).join('');
+  };
+  const users = listUsers(), keys = listKeys();
+  const platforms = new Set((APIS.find((a) => a.id === 'media.parse')?.platforms || []).map((p) => p.name || p.key).filter(Boolean));
+  console.log(`[INFO] 启动时间：${new Date().toLocaleString('zh-CN', { hour12: false })} · PID ${process.pid} · 本次进程 ${fmtDur(process.uptime() * 1000)} · 累计运行 ${fmtDur(getUptimeMs())}`);
+  console.log(`[INFO] 数据目录：${DATA_DIR} · 日志目录：${LOG_DIR}`);
+  console.log(`[INFO] 运行规模：用户 ${users.length} · 密钥 ${keys.length} · 接口 ${APIS.length}（${APIS.map((a) => a.path).join('、')}）· 平台 ${platforms.size}`);
+  void (async () => {
+    try {
+      const otp = await otpBackendInfo();
+      const mail = smtpConfig();
+      console.log(`[INFO] 验证码存储：${otp.redisEnabled ? (otp.reachable ? `Redis ${otp.redisUrl}（已连接）` : `Redis 不可达，已回退本地表（${otp.lastError || '未知错误'}）`) : '本地数据库表（可在 .env 开启 Redis）'}`);
+      console.log(`[INFO] 邮件服务：${mail.enabled ? `已配置 ${mail.host}:${mail.port}` : '未配置（SMTP）'}`);
+    } catch { /* 状态探测不影响启动 */ }
+  })();
   console.log('');
 });

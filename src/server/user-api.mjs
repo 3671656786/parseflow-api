@@ -379,6 +379,38 @@ export async function handleUserApi(req, res, url) {
   }
 
   // 前台体验页解析：IP 限流 + 积分扣除；与开放接口共享同一解析引擎
+  // 天气接口登录态在线体验（无 Key 时走此处，按接口价格扣费并限流）
+  if (path === '/api/user/weather-demo' && method === 'GET') {
+    const limit = takeRateToken(`demo-weather:${clientIp(req)}|${user.id}`, 10);
+    if (!limit.allowed) return send(429, errEnvelope({ code: 42901, message: '天气在线体验每分钟最多 10 次', rid }));
+    const api = getApiByPath('/api/weather');
+    if (!api) return send(404, errEnvelope({ code: 40401, message: '天气接口未注册', rid }));
+    const st = getSettings();
+    const cost = apiCost(st, 'weather');
+    const available = usableCredits(user);
+    if (cost > 0 && st.strictCredits && available < cost) {
+      return send(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: available, cost } }));
+    }
+    const started = Date.now();
+    let result;
+    try {
+      result = await api.handler({ params: Object.fromEntries(url.searchParams.entries()), req, key: { id: 'demo', name: '天气在线体验' }, user });
+    } catch (e) {
+      return send(500, errEnvelope({ code: 50000, message: e.message || '天气查询异常', rid }));
+    }
+    let charged = 0;
+    if (result.status >= 200 && result.status < 300 && cost > 0) {
+      const charge = chargeCredits(user.id, cost);
+      if (!charge.ok) return send(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid }));
+      charged = cost;
+      recordLedgerEntry(user.id, -cost, '天气在线体验', 'weather');
+    }
+    return send(result.status || 200, okEnvelope({
+      data: result.data, api: 'weather', version: api.version, elapsedMs: Date.now() - started,
+      rid, message: result.message, creditsCost: charged, creditsRemaining: usableCredits(getUserById(user.id) || user),
+    }));
+  }
+
   if (path === '/api/user/demo' && method === 'POST') {
     const settings = getSettings();
     if (!settings.demoEnabled) return send(403, errEnvelope({ code: 40301, message: '体验解析已关闭', rid }));

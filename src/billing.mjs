@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
 import { DATA_DIR } from './config.mjs';
 import { writeJsonAtomic } from './fs-util.mjs';
-import { db, saveDb, getUserById, updateUser, roundCredits, grantCredits, chargeCredits, usableCredits } from './store.mjs';
+import { db, saveDb, markDirty, getSettings, updateSettings, getUserById, updateUser, roundCredits, grantCredits, chargeCredits, usableCredits } from './store.mjs';
 
 const FILE = path.join(DATA_DIR, 'billing.json');
 const MAX_REDEMPTIONS = 5000;
@@ -12,10 +12,11 @@ const MAX_REDEMPTIONS = 5000;
 function empty() {
   return {
     plans: [
-      { id: 'free', name: '基础体验', credits: 100, price: 0, validityDays: 0, enabled: true },
+      { id: 'free', name: '免费套餐', credits: 500, price: 0, validityDays: 0, enabled: true },
       { id: 'starter', name: '入门套餐', credits: 5000, price: 19, validityDays: 30, enabled: true },
       { id: 'pro', name: '专业套餐', credits: 50000, price: 99, validityDays: 365, enabled: true },
     ],
+    freePlanMigrated: true,
     ledger: [],
     invites: [],
     redemptions: [],
@@ -25,6 +26,18 @@ function empty() {
 function normalizeBilling(b) {
   if (!b || typeof b !== 'object') return empty();
   if (!Array.isArray(b.plans)) b.plans = empty().plans;
+  // 旧库免费套餐（0 或 100 积分）：一次性升级为 500（用户后续可自由修改，不再覆盖）
+  if (!b.freePlanMigrated) {
+    const free = b.plans.find((p) => p.id === 'free');
+    if (free) {
+      free.credits = 500;
+      free.name = '免费套餐';
+      free.price = 0;
+      free.validityDays = 0;
+      free.enabled = true;
+    }
+    b.freePlanMigrated = true;
+  }
   if (!Array.isArray(b.ledger)) b.ledger = [];
   if (!Array.isArray(b.invites)) b.invites = [];
   if (!Array.isArray(b.redemptions)) b.redemptions = [];
@@ -47,8 +60,16 @@ export function billing() {
   }
   if (cachedBilling && cachedMtime === mtime) return cachedBilling;
   try {
-    cachedBilling = normalizeBilling(JSON.parse(fs.readFileSync(FILE, 'utf8')));
+    const raw = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    const migrated = !raw.freePlanMigrated;
+    cachedBilling = normalizeBilling(raw);
     cachedMtime = mtime;
+    if (migrated) {
+      const free = cachedBilling.plans.find((p) => p.id === 'free');
+      if (free) updateSettings({ freePlanCredits: free.credits });
+      writeJsonAtomic(FILE, cachedBilling);
+      cachedMtime = fs.statSync(FILE).mtimeMs;
+    }
     return cachedBilling;
   } catch { return empty(); }
 }
@@ -399,11 +420,50 @@ export function redeemInvite(userId, code, meta = {}) {
 
 export function savePlan(plan) {
   const b = billing();
-  const idx = b.plans.findIndex((p) => p.id === plan.id);
-  if (idx >= 0) b.plans[idx] = { ...b.plans[idx], ...plan };
-  else b.plans.push({ id: randomBytes(5).toString('hex'), ...plan });
+  const id = String(plan?.id || '').trim().slice(0, 40) || ('plan_' + randomBytes(4).toString('hex'));
+  const clean = {
+    id,
+    name: String(plan?.name || '套餐').trim().slice(0, 60) || '套餐',
+    credits: roundCredits(Math.max(0, Number(plan?.credits ?? plan?.creditsPerMonth) || 0)),
+    price: roundCredits(Math.max(0, Number(plan?.price) || 0)),
+    validityDays: Math.max(0, Math.floor(Number(plan?.validityDays) || 0)),
+    enabled: plan?.enabled !== false,
+  };
+  if (id === 'free') {
+    clean.price = 0;
+    clean.name = '免费套餐';
+    updateSettings({ freePlanCredits: clean.credits });
+  }
+  const idx = b.plans.findIndex((p) => p.id === id);
+  if (idx >= 0) b.plans[idx] = { ...b.plans[idx], ...clean };
+  else b.plans.push(clean);
   saveBilling(b);
   return b.plans;
+}
+
+/** 删除自定义套餐，并清除用户身上该套餐的权限引用（回退免费套餐） */
+export function deletePlan(id) {
+  const b = billing();
+  if (String(id) === 'free') return { ok: false, message: '免费套餐不可删除', plans: b.plans };
+  const before = b.plans.length;
+  b.plans = b.plans.filter((p) => p.id !== id);
+  if (b.plans.length === before) return { ok: false, message: '套餐不存在', plans: b.plans };
+  saveBilling(b);
+  const free = b.plans.find((p) => p.id === 'free') || { name: '免费套餐', credits: getSettings().freePlanCredits || 500, price: 0 };
+  let cleared = 0;
+  for (const u of db().users || []) {
+    if (u.plan?.id === id) {
+      u.plan = {
+        id: 'free', name: free.name || '免费套餐', price: 0,
+        creditsPerMonth: roundCredits(Number(free.credits) || 0),
+        startedAt: Date.now(), expiresAt: 0, nextResetAt: Date.now(),
+      };
+      markDirty('users', u);
+      cleared++;
+    }
+  }
+  if (cleared) saveDb();
+  return { ok: true, cleared, plans: b.plans };
 }
 
 export function publicBilling(userId = null, isAdmin = false) {

@@ -13,7 +13,7 @@ import { publicApiList, getApiByPath } from '../registry/index.mjs';
 import { LOCAL_EXT_PLATFORMS } from '../engines/local-platforms.mjs';
 import { buildAnalytics } from '../analytics.mjs';
 import { listAudit, audit } from '../audit.mjs';
-import { publicBilling, createInvite, listInvites, listRedemptions, toggleInvite, deleteInvite, savePlan, recordLedgerEntry, billing } from '../billing.mjs';
+import { publicBilling, createInvite, listInvites, listRedemptions, toggleInvite, deleteInvite, savePlan, deletePlan, recordLedgerEntry, billing } from '../billing.mjs';
 import { listWebhooks } from '../webhooks.mjs';
 import { listTasks } from '../scheduler.mjs';
 import { cacheStats, cacheClear, concurrencyStats } from '../cache.mjs';
@@ -130,15 +130,17 @@ export async function handleAdminApi(req, res, url) {
   if (planMatch && method === 'POST') {
     const target = getUserById(planMatch[1]);
     if (!target) return send(404, errEnvelope({ code: 40401, message: '用户不存在', rid }));
-    const s = getSettings();
-    const plan = (s.plans || []).find((p) => p.id === body.planId) || { id: 'free', name: '免费套餐', price: 0, creditsPerMonth: 0 };
+    const plans = billing().plans || [];
+    const plan = plans.find((p) => p.id === body.planId)
+      || plans.find((p) => p.id === 'free')
+      || { id: 'free', name: '免费套餐', price: 0, credits: getSettings().freePlanCredits || 500 };
     const months = Math.min(120, Math.max(1, Math.floor(Number(body.months) || 1)));
     const now = Date.now();
     const d = new Date(now + 8 * 3600_000);
-    const expiresAt = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, 1) - 8 * 3600_000;
+    const expiresAt = plan.id === 'free' ? 0 : Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, 1) - 8 * 3600_000;
     target.plan = {
       id: plan.id, name: plan.name, price: Number(plan.price) || 0,
-      creditsPerMonth: Number(plan.creditsPerMonth) || 0,
+      creditsPerMonth: roundCredits(Number(plan.creditsPerMonth ?? plan.credits) || 0),
       startedAt: now, expiresAt, nextResetAt: now,
     };
     markDirty('users', target);
@@ -256,6 +258,29 @@ export async function handleAdminApi(req, res, url) {
     audit({ action: 'plan.save', target: String(body.id || ''), ip: 'console' });
     return send(200, okEnvelope({ data: { plans }, api: 'admin.plans', version: VERSION, elapsedMs: 0, rid }));
   }
+  if (path === '/admin/api/plans/delete' && method === 'POST') {
+    const r = deletePlan(url.searchParams.get('id') || body.id);
+    if (!r.ok) return send(400, errEnvelope({ code: 40001, message: r.message, rid }));
+    audit({ action: 'plan.delete', target: String(body.id || ''), ip: 'console' });
+    return send(200, okEnvelope({ data: r, api: 'admin.plans.delete', version: VERSION, elapsedMs: 0, rid }));
+  }
+  const clearPermsMatch = /^\/admin\/api\/users\/([a-f0-9]+)\/clear-perms$/.exec(path);
+  if (clearPermsMatch && method === 'POST') {
+    const target = getUserById(clearPermsMatch[1]);
+    if (!target) return send(404, errEnvelope({ code: 40401, message: '用户不存在', rid }));
+    const free = (billing().plans || []).find((p) => p.id === 'free')
+      || { name: '免费套餐', credits: getSettings().freePlanCredits || 500, price: 0 };
+    updateUser(target.id, {
+      qps: 0, qpsCustom: false, groupId: '', defaultKeyRateLimit: 0,
+      plan: {
+        id: 'free', name: free.name || '免费套餐', price: 0,
+        creditsPerMonth: roundCredits(Number(free.credits) || 0),
+        startedAt: Date.now(), expiresAt: 0, nextResetAt: Date.now(),
+      },
+    });
+    audit({ action: 'admin.user.clearPerms', target: target.username, ip: 'console' });
+    return send(200, okEnvelope({ data: publicUserView(getUserById(target.id)), api: 'admin.user.clearPerms', version: VERSION, elapsedMs: 0, rid }));
+  }
 
   // 系统维护：版本信息 / 备份 / 检查更新 / 安全更新 / 重启 / 导出
   if (path === '/admin/api/groups' && method === 'GET') {
@@ -273,9 +298,16 @@ export async function handleAdminApi(req, res, url) {
     const gid = String(body.groupId || 'default').trim();
     const valid = normalizeGroups(getSettings()).some((g) => g.id === gid);
     if (!valid) return send(400, errEnvelope({ code: 40001, message: '用户组不存在或已过期', rid }));
-    updateUser(target.id, { groupId: gid });
+    const rawExp = body.groupExpiresAt ?? body.expiresAt;
+    let groupExpiresAt = 0;
+    if (gid !== 'default' && rawExp !== undefined && rawExp !== null && rawExp !== '') {
+      const ts = typeof rawExp === 'number' ? rawExp : Date.parse(String(rawExp));
+      if (!Number.isFinite(ts)) return send(400, errEnvelope({ code: 40001, message: '到期时间格式无效', rid }));
+      groupExpiresAt = Math.floor(ts);
+    }
+    updateUser(target.id, { groupId: gid, groupExpiresAt });
     audit({ action: 'system.groups.assign', target: target.username, result: gid, ip: 'console' });
-    return send(200, okEnvelope({ data: { userId: target.id, groupId: gid }, api: 'admin.groups.assign', version: VERSION, elapsedMs: 0, rid }));
+    return send(200, okEnvelope({ data: { userId: target.id, groupId: gid, groupExpiresAt }, api: 'admin.groups.assign', version: VERSION, elapsedMs: 0, rid }));
   }
   if (path === '/admin/api/discounts' && method === 'POST') {
     const res = updateSettings({ discounts: Array.isArray(body.discounts) ? body.discounts : [] });
@@ -313,6 +345,17 @@ export async function handleAdminApi(req, res, url) {
         bannedIps: listBannedIps(),
       },
       api: 'admin.system', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/admin/api/system/test-redis' && method === 'POST') {
+    resetRedisClient();
+    const info = await otpBackendInfo();
+    return send(200, okEnvelope({
+      data: info,
+      api: 'admin.system.testRedis',
+      version: VERSION,
+      elapsedMs: 0,
+      rid,
     }));
   }
   if (path === '/admin/api/system/reload-env' && method === 'POST') {

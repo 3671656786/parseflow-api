@@ -68,11 +68,8 @@ export const DEFAULT_SETTINGS = {
   // 用户组 / 折扣 / 缓存价 / 代理下载
   groups: [],
   discounts: [],
-  plans: [
-    { id: 'free', name: '免费套餐', price: 0, creditsPerMonth: 0, enabled: true },
-    { id: 'basic', name: '基础套餐', price: 0, creditsPerMonth: 100, enabled: true },
-    { id: 'pro', name: '专业套餐', price: 0, creditsPerMonth: 1000, enabled: true },
-  ],
+  // 套餐唯一数据源为 data/billing.json；此处仅保存默认免费套餐每月积分，供到期回退使用
+  freePlanCredits: 500,
   cacheCostFactor: 0.05, // 缓存命中按实时价 5% 扣费
   proxyEnabled: true,
   proxyCreditPerMB: 1,   // 每 1MB 实际下载消耗 1 积分（按实际字节扣，不预扣、不多扣）
@@ -120,7 +117,7 @@ export function roundCredits(n) {
 const CREDIT_SETTINGS = new Set([
   'defaultCredits', 'creditCostPerCall', 'webhookCostPerDelivery',
   'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax',
-  'cacheCostFactor', 'proxyCreditPerMB',
+  'cacheCostFactor', 'proxyCreditPerMB', 'freePlanCredits',
 ]);
 const NUMERIC_SETTINGS = new Set([
   'dailyRegisterLimit', 'defaultCredits', 'defaultQps', 'globalQps', 'creditCostPerCall', 'webhookCostPerDelivery',
@@ -546,6 +543,8 @@ export function publicUserView(u) {
     creditsExpireAt: u.creditsExpireAt || null,
     qps: u.qps || 0,
     qpsCustom: Boolean(u.qpsCustom),
+    groupId: u.groupId || 'default',
+    groupExpiresAt: u.groupExpiresAt || 0,
     enabled: u.enabled,
     defaultKeyRateLimit: u.defaultKeyRateLimit || 0,
     inviteCode: u.inviteCode || '',
@@ -582,7 +581,7 @@ export function takeSignupSlot(ip) {
 export const CREDIT_TTL_MS = Object.freeze({
   checkin: 7 * 86400_000,
   invite: 90 * 86400_000,
-  register: 60 * 86400_000,
+  register: 90 * 86400_000,
   plan: 30 * 86400_000,
   other: 30 * 86400_000,
   legacy: 90 * 86400_000,
@@ -678,16 +677,16 @@ function shanghaiMonthStart(ts, offsetMonths = 0) {
 /** 套餐月初重置：作废上期套餐批次，发放本月套餐积分（30 天有效） */
 export function ensurePlanReset(user, now = Date.now()) {
   if (!user?.plan) return false;
-  const p = user.plan;
+  let p = user.plan;
   if (now < Number(p.nextResetAt || Infinity)) return false;
   if (p.expiresAt && now >= p.expiresAt) {
+    const freeMonthly = roundCredits(Math.max(0, Number(getSettings().freePlanCredits) || 0));
     user.plan = {
-      id: 'free', name: '免费套餐', price: 0, creditsPerMonth: 0,
+      id: 'free', name: '免费套餐', price: 0, creditsPerMonth: freeMonthly,
       startedAt: now, expiresAt: 0, nextResetAt: shanghaiMonthStart(now, 1),
     };
+    p = user.plan;
     markDirty('users', user);
-    saveDb();
-    return true;
   }
   if (Array.isArray(user.creditLots)) {
     for (const lot of user.creditLots) if (lot.source === 'plan') lot.remaining = 0;
@@ -1243,17 +1242,7 @@ export function updateSettings(patch) {
       continue;
     }
     if (k === 'plans') {
-      const list = Array.isArray(v) ? v : [];
-      next.plans = list.filter((x) => x && typeof x === 'object').map((x) => ({
-        id: String(x.id || randomBytes(4).toString('hex')).slice(0, 40),
-        name: String(x.name || '套餐').trim().slice(0, 60),
-        price: roundCredits(Math.max(0, Number(x.price) || 0)),
-        creditsPerMonth: roundCredits(Math.max(0, Number(x.creditsPerMonth) || 0)),
-        enabled: x.enabled !== false,
-      })).slice(0, 30);
-      if (!next.plans.some((p) => p.id === 'free')) {
-        next.plans.unshift({ id: 'free', name: '免费套餐', price: 0, creditsPerMonth: 0, enabled: true });
-      }
+      // 套餐已统一由 data/billing.json 管理，忽略旧 settings.plans 写入
       continue;
     }
     if (NUMERIC_SETTINGS.has(k)) {

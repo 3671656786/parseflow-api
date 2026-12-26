@@ -157,7 +157,7 @@ if (process.env.PF_UI_SESSION) {
   });
   checks++;
   const gd = grp.result?.result?.value || {};
-  if (!gd.txt.includes('永久有效') || !gd.txt.includes('默认并发') || gd.hasDate || gd.sw > gd.vw + 1) { failures++; console.log(`✗ 默认用户组展示 @390px -> ${JSON.stringify(gd)}`); }
+  if (!gd.txt.includes('按用户设置') || !gd.txt.includes('默认并发') || gd.hasDate || gd.sw > gd.vw + 1) { failures++; console.log(`✗ 默认用户组展示 @390px -> ${JSON.stringify(gd)}`); }
 }
 
 // 首页累计运行时间卡片 + 插件完整文档展示（手机视口）
@@ -294,8 +294,61 @@ if (process.env.PF_UI_SESSION) {
   });
   checks++;
   const prd = ps.result?.result?.value || {};
-  if (!prd.txt.includes('开通套餐') || prd.sw > prd.vw + 1) {
-    failures++; console.log(`✗ 后台开通套餐入口 @390px -> ${JSON.stringify(prd).slice(0, 180)}`);
+  if (!prd.txt.includes('开通套餐') || !prd.txt.includes('清除权限') || prd.sw > prd.vw + 1) {
+    failures++; console.log(`✗ 后台套餐与权限清除入口 @390px -> ${JSON.stringify(prd).slice(0, 180)}`);
+  }
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="atab"][data-value="groups"]')?.click()` });
+  await sleep(400);
+  const ga = await send('Runtime.evaluate', {
+    expression: `(() => ({ presets: document.querySelectorAll('[data-group-preset]').length, exps: document.querySelectorAll('input[id^="groupExp-"]').length, sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+    returnByValue: true,
+  });
+  checks++;
+  const gad = ga.result?.result?.value || {};
+  if (!gad.presets || !gad.exps || gad.sw > gad.vw + 1) {
+    failures++; console.log(`✗ 用户归属到期一键下拉 @390px -> ${JSON.stringify(gad)}`);
+  }
+
+  // 套餐配置与开通套餐弹窗数据源一致性
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="atab"][data-value="invites"]')?.click()` });
+  await sleep(400);
+  const conf = await send('Runtime.evaluate', {
+    expression: `(() => ({ cfg: Number(document.getElementById('planCredits-free')?.value), rows: document.querySelectorAll('#planRows tr').length, sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+    returnByValue: true,
+  });
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="atab"][data-value="users"]')?.click()` });
+  await sleep(300);
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="open-plan"]')?.click()` });
+  await sleep(300);
+  const modal = await send('Runtime.evaluate', {
+    expression: `(() => ({ opts: [...document.querySelectorAll('#planId option')].map((o) => o.textContent), sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+    returnByValue: true,
+  });
+  checks++;
+  const pc = conf.result?.result?.value || {}, pm = modal.result?.result?.value || {};
+  if (pc.cfg !== 500 || !pm.opts?.some((o) => o.includes('免费套餐') && o.includes('500')) || !pm.opts?.some((o) => o.includes('专业套餐') && o.includes('50,000')) || pc.sw > pc.vw + 1 || pm.sw > pm.vw + 1) {
+    failures++; console.log(`✗ 套餐配置与开通弹窗不一致 @390px -> ${JSON.stringify({ pc, pm }).slice(0, 260)}`);
+  }
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="close-plan"]')?.click()` });
+
+  // 天气接口在线体验
+  await send('Page.navigate', { url: BASE + '/#/docs' });
+  await sleep(1100);
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="dtab"][data-value="try"]')?.click()` });
+  await sleep(300);
+  await send('Runtime.evaluate', { expression: `(() => { const s=document.getElementById('tryApi'); s.value='weather'; s.dispatchEvent(new Event('change',{bubbles:true})); })()` });
+  await sleep(300);
+  await send('Runtime.evaluate', { expression: `(() => { const d=document.getElementById('tryWeatherDz'); if(d) d.value='广州市'; })()` });
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="docs-try"]')?.click()` });
+  await sleep(2500);
+  const wt = await send('Runtime.evaluate', {
+    expression: `(() => ({ txt: document.getElementById('tryResultSlot')?.innerText || '', sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+    returnByValue: true,
+  });
+  checks++;
+  const wtd = wt.result?.result?.value || {};
+  if (!wtd.txt.includes('city') && !wtd.txt.includes('广州')) {
+    failures++; console.log(`✗ 天气在线体验未返回数据 @390px -> ${JSON.stringify(wtd).slice(0, 200)}`);
   }
 }
 

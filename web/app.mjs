@@ -24,6 +24,9 @@ const state = {
   adminTab: 'overview',
   exampleLang: 'nodejs',
   exampleBase: PUBLIC_API_BASE,
+  tryApi: 'media.parse',
+  tryWeather: {},
+  redisTest: null,
   platformFilter: 'builtin',
   parseResult: null,
   pages: {},
@@ -562,17 +565,19 @@ function openProxyConfirm(info) {
 }
 
 function openPlanModal(userId, username) {
-  const plans = (state.adminState?.settings?.plans || []).filter((p) => p.enabled !== false);
-  const opts = plans.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} · ¥${fmtNum(p.price ?? 0)} · ${fmtNum(p.creditsPerMonth ?? 0)} 积分/月</option>`).join('');
+  const bill = state.userExtras?.billing || {};
+  const plans = (bill.allPlans || bill.plans || state.publicSettings?.plans || []).filter((p) => p.enabled !== false);
+  const freeCredits = plans.find((p) => p.id === 'free')?.credits ?? state.adminState?.settings?.freePlanCredits ?? 500;
+  const opts = plans.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} · ¥${fmtNum(p.price ?? 0)} · ${fmtNum(p.creditsPerMonth ?? p.credits ?? 0)} 积分/月</option>`).join('');
   const box = document.createElement('div');
   box.id = 'planBackdrop';
   box.className = 'modal-backdrop';
   box.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="planTitle">
     <div class="modal-head"><h3 id="planTitle">为 ${esc(username)} 开通套餐</h3>
       <button type="button" class="icon-btn" data-action="close-plan" aria-label="关闭">✕</button></div>
-    <div class="field"><label>套餐（默认 0 元免费套餐）</label><select class="input" id="planId">${opts}</select></div>
-    <div class="field"><label>持续月数（1-120）</label><input class="input" id="planMonths" type="number" min="1" max="120" value="1" /></div>
-    <p class="card-sub" style="margin:10px 0">每月月初自动重置套餐积分（有效期 30 天），即时生效；历史积分按 90 天有效期继续扣减。</p>
+    <div class="field"><label>套餐（默认免费套餐 ${fmtNum(freeCredits)} 积分，可在套餐配置修改）</label><select class="input" id="planId">${opts}</select></div>
+    <div class="field"><label>持续月数（1-120，免费套餐永久有效）</label><input class="input" id="planMonths" type="number" min="1" max="120" value="1" /></div>
+    <p class="card-sub" style="margin:10px 0">每月月初自动重置套餐积分（有效期 30 天，0=永久），即时生效；历史积分按 90 天有效期继续扣减。</p>
     <div class="btn-row"><button type="button" class="btn btn-primary" data-action="save-plan" data-value="${esc(userId)}">确认开通</button>
       <button type="button" class="btn btn-soft" data-action="close-plan">取消</button></div>
   </div>`;
@@ -1281,7 +1286,7 @@ function renderUserCenter() {
     const plan = cr.plan;
     const activeLots = lots.filter((l) => l.status === 'active');
     content += `<div class="card"><div class="section-head"><div><h3 class="card-title">积分状态与有效期</h3>
-      <p class="card-sub">可用 ${fmtNum(cr.credits ?? s.user.credits)} 积分 · 按最早到期优先扣减；签到 7 天 / 邀请 90 天 / 注册 60 天 / 套餐及其他 30 天</p></div>
+      <p class="card-sub">可用 ${fmtNum(cr.credits ?? s.user.credits)} 积分 · 按最早到期优先扣减；签到 7 天 / 邀请 90 天 / 注册 90 天 / 套餐及其他 30 天</p></div>
       <span class="chip builtin">${activeLots.length} 笔有效</span></div>
       <div class="grid-stats">
         <div class="stat-card"><small>当前套餐</small><strong style="font-size:16px">${esc(plan?.name || '免费套餐')}</strong><small>${plan?.expiresAt ? `至 ${fmtTime(plan.expiresAt)}` : '默认 0 元免费套餐'}</small></div>
@@ -1375,6 +1380,16 @@ function renderUserCenter() {
 
 /* ───────────── 管理后台 ───────────── */
 
+function dtLocal(ts) {
+  if (!ts) return '';
+  const d = new Date(Number(ts));
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const GROUP_EXP_PRESETS = [['', '永久'], ['7', '7 天'], ['30', '30 天'], ['90', '90 天'], ['180', '180 天'], ['365', '365 天'], ['custom', '自定义']];
+
 function groupRowHtml(g, readonly = false, globalSettings = {}) {
   const dt = (ts) => ts ? new Date(ts).toISOString().slice(0, 16) : '';
   if (readonly) {
@@ -1389,7 +1404,7 @@ function groupRowHtml(g, readonly = false, globalSettings = {}) {
       <td class="muted">跟随全局</td>
       <td>${esc(globalSettings.cacheCostFactor ?? 0.05)}</td>
       <td>2 <span class="muted">（普通用户上限）</span></td>
-      <td class="muted">永久有效</td>
+      <td class="muted">按用户设置</td>
       <td>—</td>
     </tr>`;
   }
@@ -1405,7 +1420,7 @@ function groupRowHtml(g, readonly = false, globalSettings = {}) {
     <td>${field('maxKeys', g.maxKeys, 'number', 'min="0"')}</td>
     <td>${field('cacheFactor', g.cacheFactor, 'number', 'min="0.0001" max="1" step="0.0001"')}</td>
     <td>${field('proxyThreads', g.proxyThreads, 'number', 'min="0" max="10" title="0=跟随默认2；管理员组可设1-10"')}</td>
-    <td>${field('expiresAt', dt(g.expiresAt), 'datetime-local')}</td>
+    <td class="muted">按用户设置</td>
     <td><button type="button" class="btn btn-danger btn-sm" data-action="delete-group" data-value="${esc(g.id)}">删除</button></td>
   </tr>`;
 }
@@ -1435,19 +1450,21 @@ function renderAdminGroups() {
   const platformNames = [...new Set((s.apis?.[0]?.platforms || []).map((p) => p?.name).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   const users = Array.isArray(s.users) ? s.users : [];
   const banned = Array.isArray(s.bannedIps) ? s.bannedIps : [];
-  return `<div class="section-head"><div><h1>用户组与折扣</h1><p>按用户组设置专属折扣、QPS、并发、额度与到期时间；全局活动折扣与用户组折扣不叠加，自动取更优</p></div>
+  return `<div class="section-head"><div><h1>用户组与折扣</h1><p>按用户组设置专属折扣、QPS、并发、额度；到期时间为「用户在组内的到期时间」，到期后该用户自动回退默认组</p></div>
       <span class="chip builtin">精确到 0.0001</span></div>
-    <div class="warn-box" style="margin-bottom:14px">默认用户组<strong>永久有效、不可删除</strong>，其 QPS 跟随「全局设置 → 新用户 QPS（当前 ${esc(st.defaultQps ?? 30)}）」，折扣为 1（不打折）；自定义组填 <strong>0 表示跟随全局 / 不限</strong>。推荐配置维度：<strong>① 折扣（0.8=8折）② QPS ③ 并发 ④ 日调用 ⑤ 日积分 ⑥ Key上限 ⑦ 缓存系数 ⑧ 代理权限 ⑨ 到期时间</strong>。普通用户默认归属「默认用户组」，目前需管理员在下方手动移动；到期组自动失效并回退默认组。</div>
-    <div class="card"><div class="section-head"><div><h3 class="card-title">用户组</h3><p class="card-sub">自定义组修改后点击「保存用户组」；到期时间留空表示永久有效</p></div>
+    <div class="warn-box" style="margin-bottom:14px">默认用户组<strong>永久有效、不可删除</strong>，其 QPS 跟随「全局设置 → 新用户 QPS（当前 ${esc(st.defaultQps ?? 30)}）」，折扣为 1（不打折）；自定义组填 <strong>0 表示跟随全局 / 不限</strong>。推荐配置维度：<strong>① 折扣（0.8=8折）② QPS ③ 并发 ④ 日调用 ⑤ 日积分 ⑥ Key上限 ⑦ 缓存系数 ⑧ 代理权限 ⑨ 用户在组内到期时间</strong>。普通用户默认归属「默认用户组」，需管理员在下方手动移动；<strong>到期时间按用户单独设置</strong>，可用下拉一键选择时长，到期后仅该用户回退默认组，不影响同组其他成员。</div>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">用户组</h3><p class="card-sub">自定义组修改后点击「保存用户组」；组内到期时间请在下方「用户归属」中按用户设置</p></div>
         <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="add-group">新增用户组</button>
         <button type="button" class="btn btn-primary btn-sm" data-action="save-groups">保存用户组</button></div></div>
-      <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>ID</th><th>名称</th><th>折扣</th><th>QPS/分</th><th>并发</th><th>日调用</th><th>日积分</th><th>Key上限</th><th>缓存系数</th><th>代理线程</th><th>到期时间</th><th>操作</th></tr></thead>
+      <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>ID</th><th>名称</th><th>折扣</th><th>QPS/分</th><th>并发</th><th>日调用</th><th>日积分</th><th>Key上限</th><th>缓存系数</th><th>代理线程</th><th>组内到期</th><th>操作</th></tr></thead>
         <tbody id="groupRows">${groups.map((g) => groupRowHtml(g, g.id === 'default', st)).join('')}</tbody></table></div>
     </div>
-    <div class="card"><h3 class="card-title">用户归属（手动移动）</h3><p class="card-sub">普通用户默认归属「默认用户组」，选择后保存即生效</p>
-      <div class="table-wrap"><table class="data"><thead><tr><th>用户名</th><th>角色</th><th>当前用户组</th><th>操作</th></tr></thead><tbody>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">用户归属（手动移动）</h3><p class="card-sub">选择用户组与到期时间后点「保存归属」；快捷下拉可一键选择时长，留空=永久</p></div></div>
+      <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>用户名</th><th>角色</th><th>当前用户组</th><th>一键选择到期时间</th><th>组内到期时间</th><th>操作</th></tr></thead><tbody>
         ${users.map((u) => `<tr><td>${esc(u.username)}</td><td>${esc(u.role)}</td>
-          <td><select class="input" id="groupOf-${esc(u.id)}">${groups.map((g) => `<option value="${esc(g.id)}" ${u.groupId === g.id ? 'selected' : ''}>${esc(g.name)} (${esc(g.id)})</option>`).join('')}</select></td>
+          <td><select class="input" id="groupOf-${esc(u.id)}">${groups.map((g) => `<option value="${esc(g.id)}" ${(u.groupId || 'default') === g.id ? 'selected' : ''}>${esc(g.name)} (${esc(g.id)})</option>`).join('')}</select></td>
+          <td><select class="input" id="groupPreset-${esc(u.id)}" data-group-preset="${esc(u.id)}">${GROUP_EXP_PRESETS.map(([k, label]) => `<option value="${k}">${label}</option>`).join('')}</select></td>
+          <td><input class="input" style="min-width:160px" type="datetime-local" id="groupExp-${esc(u.id)}" value="${esc(dtLocal(u.groupExpiresAt))}" /></td>
           <td><button type="button" class="btn btn-soft btn-sm" data-action="assign-group" data-value="${esc(u.id)}">保存归属</button></td></tr>`).join('')}
       </tbody></table></div>
     </div>
@@ -1530,7 +1547,8 @@ function renderAdmin() {
           <button type="button" class="btn btn-soft btn-sm" data-action="adjust-credits" data-value="${esc(u.id)}">调整</button></td>
         <td><button type="button" class="btn btn-soft btn-sm" data-action="toggle-user" data-value="${esc(u.id)}">${u.enabled ? '禁用' : '启用'}</button>
           <button type="button" class="btn btn-soft btn-sm" data-action="admin-reset-pass" data-value="${esc(u.id)}" data-name="${esc(u.username)}">改密</button>
-          <button type="button" class="btn btn-soft btn-sm" data-action="open-plan" data-value="${esc(u.id)}" data-name="${esc(u.username)}">开通套餐</button></td></tr>`).join('')}
+          <button type="button" class="btn btn-soft btn-sm" data-action="open-plan" data-value="${esc(u.id)}" data-name="${esc(u.username)}">开通套餐</button>
+          <button type="button" class="btn btn-soft btn-sm" data-action="clear-user-perms" data-value="${esc(u.id)}" data-name="${esc(u.username)}">清除权限</button></td></tr>`).join('')}
       </tbody></table></div>${pagerHtml('admin-users', pageSlice(s.users, 'admin-users'))}
     </div>`;
   } else if (state.adminTab === 'groups') {
@@ -1620,14 +1638,16 @@ function renderAdmin() {
           <td>${r.userUseIndex || '—'}</td><td class="mono">${esc(r.ip || '')}</td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">暂无兑换记录</div>'}
     </div>` : ''}
-    <div class="card"><h3 class="card-title">套餐配置</h3><p class="card-sub">展示在用户中心「套餐与积分」，可修改积分数量、价格与有效期</p>
-      ${plans.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>套餐</th><th>积分</th><th>价格（元）</th><th>有效期（天，0=永久）</th><th>状态</th><th>操作</th></tr></thead><tbody>
-      ${plans.map((p) => `<tr><td>${esc(p.name)} <span class="muted mono" style="font-size:10.5px">${esc(p.id)}</span></td>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">套餐配置</h3><p class="card-sub">唯一套餐数据源，同步「开通套餐」与用户中心；可自由新增、修改、删除，免费套餐默认 500 积分且可修改</p></div>
+        <button type="button" class="btn btn-soft btn-sm" data-action="add-plan">新增套餐</button></div>
+      ${plans.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>套餐 / ID</th><th>积分 / 月</th><th>价格（元）</th><th>有效期（天，0=永久）</th><th>状态</th><th>操作</th></tr></thead><tbody id="planRows">
+      ${plans.map((p) => `<tr><td><input class="input" style="width:130px;padding:4px 8px" type="text" id="planName-${esc(p.id)}" value="${esc(p.name)}" ${p.id === 'free' ? 'disabled' : ''} /> <span class="muted mono" style="font-size:10.5px">${esc(p.id)}</span></td>
         <td><input class="input" style="width:96px;padding:4px 8px" type="number" min="0" step="0.0001" id="planCredits-${esc(p.id)}" value="${Number(p.credits) || 0}" /></td>
-        <td><input class="input" style="width:80px;padding:4px 8px" type="number" min="0" step="0.0001" id="planPrice-${esc(p.id)}" value="${Number(p.price) || 0}" /></td>
-        <td><input class="input" style="width:84px;padding:4px 8px" type="number" min="0" id="planDays-${esc(p.id)}" value="${Number(p.validityDays) || 0}" /></td>
-        <td><label class="switch-inline"><input type="checkbox" id="planEnabled-${esc(p.id)}" ${p.enabled ? 'checked' : ''} /> 启用</label></td>
-        <td><button type="button" class="btn btn-soft btn-sm" data-action="save-plan" data-value="${esc(p.id)}">保存</button></td></tr>`).join('')}
+        <td><input class="input" style="width:80px;padding:4px 8px" type="number" min="0" step="0.0001" id="planPrice-${esc(p.id)}" value="${Number(p.price) || 0}" ${p.id === 'free' ? 'disabled' : ''} /></td>
+        <td><input class="input" style="width:84px;padding:4px 8px" type="number" min="0" id="planDays-${esc(p.id)}" value="${Number(p.validityDays) || 0}" ${p.id === 'free' ? 'disabled' : ''} /></td>
+        <td><label class="switch-inline"><input type="checkbox" id="planEnabled-${esc(p.id)}" ${p.enabled ? 'checked' : ''} ${p.id === 'free' ? 'disabled' : ''} /> 启用</label></td>
+        <td><button type="button" class="btn btn-soft btn-sm" data-action="save-plan" data-value="${esc(p.id)}">保存</button>
+          ${p.id !== 'free' ? `<button type="button" class="btn btn-danger btn-sm" data-action="delete-plan" data-value="${esc(p.id)}">删除</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">暂无套餐</div>'}
     </div>`;
   } else if (state.adminTab === 'settings') {
@@ -1739,9 +1759,11 @@ function renderAdmin() {
       </div>
       <div class="switch-row" style="margin-top:14px"><div><strong>SMTP 邮件服务</strong><small>${sys.smtp?.configured ? `已配置 · ${esc(sys.smtp.host)}:${sys.smtp.port}${sys.smtp.secure ? ' · TLS' : ' · STARTTLS'} · 认证 ${esc(sys.smtp.authMethod || 'auto')}` : '未配置：请在 .env 填写 SMTP_*（兼容 QQ / 163 / Gmail / Outlook / 企业邮）后重启'}</small></div>
         <button type="button" class="btn btn-soft btn-sm" data-action="sys-test-mail">发送测试邮件</button></div>
-      <div class="switch-row"><div><strong>验证码存储</strong><small>${sys.otp?.redisEnabled ? (sys.otp.reachable ? `Redis 已启用并连接 · ${esc(sys.otp.redisUrl)}` : `Redis 已开启但暂不可达，已回退本地数据库 · ${esc(sys.otp.lastError || '')}`) : '本地数据库表（按 expireAt 过滤 + 每 10 分钟清理过期行）；可在 .env 开启 Redis'}</small></div>
+      <div class="switch-row"><div><strong>验证码存储</strong><small>${sys.otp?.redisEnabled ? (sys.otp.reachable ? `Redis 已启用并连接 · ${esc(sys.otp.redisUrl)} · 前缀 ${esc(sys.otp.keyPrefix)}` : `Redis 已开启但暂不可达，已回退本地数据库 · ${esc(sys.otp.lastError || '')} · 目标 ${esc(sys.otp.config?.host)}:${esc(sys.otp.config?.port)}/${esc(sys.otp.config?.db)}（密码 ${sys.otp.config?.hasPassword ? '已读取' : '未读取'}）`) : '本地数据库表（按 expireAt 过滤 + 每 10 分钟清理过期行）；当前进程未读到 OTP_REDIS_ENABLED=true，请点下方重新加载 .env 或执行 apikzt restart'}</small></div>
         <span class="tag ${sys.otp?.redisEnabled && sys.otp?.reachable ? 'ok' : ''}">${sys.otp?.redisEnabled && sys.otp?.reachable ? 'Redis' : '本地表'}</span></div>
-      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn btn-soft btn-sm" data-action="reload-env">重新加载 .env（SMTP / Redis 立即生效）</button></div>
+      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn btn-soft btn-sm" data-action="reload-env">重新加载 .env（SMTP / Redis 立即生效）</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="sys-test-redis">测试 Redis 连接</button></div>
+      ${state.redisTest ? `<pre class="code" style="margin-top:10px"><code>${esc(JSON.stringify(state.redisTest, null, 2))}</code></pre>` : ''}
       ${upd ? `<div class="sys-log ${upd.kind === 'err' ? 'err' : ''}">${upd.lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>` : ''}
       <div class="warn-box" style="margin-top:14px">一键安全更新会先备份 data / .env / config.json，再快进拉取代码；若检测到本地已修改的跟踪文件会直接中止，绝不覆盖你的修改。更新成功后请在服务器执行 <code class="mono">apikzt restart</code> 生效（网页不提供重启按钮，避免脱离 PM2 启动）。等价命令：<code class="mono">apikzt update</code>。</div>
       <p class="muted" style="font-size:12px;margin:10px 0 0">数据目录：<span class="mono">${esc(sys.dataDir || '')}</span> · 日志目录：<span class="mono">logs/</span>（或 PM2_LOG_DIR）</p>
@@ -1918,11 +1940,29 @@ console.log('本次消耗积分：', json.meta.creditsCost, '| 账号剩余积�
       <div class="warn-box" style="margin-top:14px">部分平台 CDN 有防盗链校验（如 B 站校验 Referer、抖音拒绝站外 Referer），浏览器直接打开裸链可能 403；请按返回的 <span class="mono">downloadHeaders</span> 在客户端下载，或用本地播放代理（流量不经过本站服务器）。</div>
     </div>`;
   } else if (state.docsTab === 'try') {
-    content = `<div class="card"><h3 class="card-title">在线调试</h3>
-      <p class="card-sub">使用当前密钥发起真实请求，立即查看完整 JSON 响应</p>
-      <div class="field"><label>API Key（留空则使用登录态体验额度）</label><input class="input mono" id="tryKey" placeholder="${esc(state.userState?.keys?.find((k) => k.enabled)?.mask || 'apk_...')}" /></div>
-      <div class="field" style="margin-top:12px"><label>链接或含链接文本</label>
-        <textarea class="parse-textarea" id="tryText" placeholder="粘贴分享链接或整段分享文案..."></textarea></div>
+    const tryApi = state.tryApi || 'media.parse';
+    const w = state.tryWeather || {};
+    content = `<div class="card"><h3 class="card-title">在线调试与体验</h3>
+      <p class="card-sub">使用当前密钥或登录态发起真实请求，立即查看完整 JSON 响应</p>
+      <div class="field"><label>选择接口</label><select class="input" id="tryApi">
+        <option value="media.parse" ${tryApi === 'media.parse' ? 'selected' : ''}>媒体解析 · POST /api/v1/media/parse</option>
+        <option value="weather" ${tryApi === 'weather' ? 'selected' : ''}>天气查询 · GET /api/weather</option>
+      </select></div>
+      <div class="field" style="margin-top:12px"><label>API Key（留空则使用登录态体验额度）</label><input class="input mono" id="tryKey" placeholder="${esc(state.userState?.keys?.find((k) => k.enabled)?.mask || 'apk_...')}" /></div>
+      ${tryApi === 'weather' ? `<div class="form-grid" style="margin-top:12px">
+        <div class="field"><label>城市 / 省份（dz，与 ip 二选一）</label><input class="input" id="tryWeatherDz" value="${esc(w.dz || '')}" placeholder="例如 广州市、湖南、东京" /></div>
+        <div class="field"><label>公网 IP（ip）</label><input class="input" id="tryWeatherIp" value="${esc(w.ip || '')}" placeholder="例如 1.2.3.4" /></div>
+        <div class="field"><label>上级区域（adm，同名消歧）</label><input class="input" id="tryWeatherAdm" value="${esc(w.adm || '')}" placeholder="例如 上海" /></div>
+        <div class="field"><label>逐小时预报（hours，1-168）</label><input class="input" id="tryWeatherHours" type="number" min="1" max="168" value="${esc(w.hours || '24')}" /></div>
+        <div class="field"><label>数据源（from）</label><select class="input" id="tryWeatherFrom">
+          ${[['', '自动（推荐）'], ['qweather', '和风天气'], ['wtr.in', 'wtr.in'], ['open-meteo', 'Open-Meteo']].map(([k, label]) => `<option value="${k}" ${(w.from || '') === k ? 'selected' : ''}>${label}</option>`).join('')}
+        </select></div>
+        <div class="field"><label>返回格式（return）</label><select class="input" id="tryWeatherReturn">
+          <option value="json" ${(w.return || 'json') === 'json' ? 'selected' : ''}>JSON</option>
+          <option value="text" ${w.return === 'text' ? 'selected' : ''}>文本</option>
+        </select></div>
+      </div>` : `<div class="field" style="margin-top:12px"><label>链接或含链接文本</label>
+        <textarea class="parse-textarea" id="tryText" placeholder="粘贴分享链接或整段分享文案..."></textarea></div>`}
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="docs-try">发送请求</button></div>
       <div id="tryResultSlot" style="margin-top:14px">${state.tryResult ? `<pre class="code"><code>${esc(JSON.stringify(state.tryResult, null, 2))}</code></pre>` : ''}</div>
     </div>`;
@@ -2327,14 +2367,33 @@ document.addEventListener('click', async (e) => {
     toast('示例地址已更新'); return renderView();
   }
   if (action === 'docs-try') {
-    const text = $('#tryText')?.value.trim();
-    if (!text) return toast('请输入链接或含链接文本', true);
     const k = $('#tryKey')?.value.trim();
     const base = state.userState?.baseUrl || location.origin;
-    const url = k ? `${base}/api/v1/media/parse` : '/api/user/demo';
-    const headers = { 'Content-Type': 'application/json' };
+    const headers = {};
     if (k) headers.Authorization = `Bearer ${k}`;
-    const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ text }) });
+    let url = '';
+    let options = {};
+    if ($('#tryApi')?.value === 'weather') {
+      const w = {
+        dz: $('#tryWeatherDz')?.value.trim() || '',
+        ip: $('#tryWeatherIp')?.value.trim() || '',
+        adm: $('#tryWeatherAdm')?.value.trim() || '',
+        hours: $('#tryWeatherHours')?.value.trim() || '',
+        from: $('#tryWeatherFrom')?.value || '',
+        return: $('#tryWeatherReturn')?.value || 'json',
+      };
+      state.tryWeather = w;
+      const qs = new URLSearchParams();
+      for (const [key, val] of Object.entries(w)) if (val) qs.set(key, val);
+      url = k ? `${base}/api/weather?${qs}` : `/api/user/weather-demo?${qs}`;
+      options = { method: 'GET', headers };
+    } else {
+      const text = $('#tryText')?.value.trim();
+      if (!text) return toast('请输入链接或含链接文本', true);
+      url = k ? `${base}/api/v1/media/parse` : '/api/user/demo';
+      options = { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ text }) };
+    }
+    const res = await fetch(url, options);
     state.tryResult = await res.json().catch(() => ({ code: res.status, message: `HTTP ${res.status}` }));
     state.tryResult.httpStatus = res.status;
     renderView();
@@ -2644,10 +2703,37 @@ document.addEventListener('click', async (e) => {
     if (!res.ok) return toast(res.message, true);
     toast('兑换码已删除'); return refreshState();
   }
+  if (action === 'add-plan') {
+    const tbody = $('#planRows');
+    if (!tbody) return;
+    const id = 'plan_' + Math.random().toString(36).slice(2, 8);
+    tbody.insertAdjacentHTML('beforeend', `<tr>
+      <td><input class="input" style="width:130px;padding:4px 8px" type="text" id="planName-${id}" value="新套餐" /> <span class="muted mono" style="font-size:10.5px">${id}</span></td>
+      <td><input class="input" style="width:96px;padding:4px 8px" type="number" min="0" step="0.0001" id="planCredits-${id}" value="1000" /></td>
+      <td><input class="input" style="width:80px;padding:4px 8px" type="number" min="0" step="0.0001" id="planPrice-${id}" value="0" /></td>
+      <td><input class="input" style="width:84px;padding:4px 8px" type="number" min="0" id="planDays-${id}" value="30" /></td>
+      <td><label class="switch-inline"><input type="checkbox" id="planEnabled-${id}" checked /> 启用</label></td>
+      <td><button type="button" class="btn btn-soft btn-sm" data-action="save-plan" data-value="${id}">保存</button>
+        <button type="button" class="btn btn-danger btn-sm" data-action="delete-plan" data-value="${id}">删除</button></td></tr>`);
+    return toast('请填写新套餐后点击「保存」');
+  }
+  if (action === 'delete-plan') {
+    if (!confirm(translateText('确认删除该套餐？对已开通该套餐的用户将清除权限并回退免费套餐。', getLang()))) return;
+    const res = await api('/admin/api/plans/delete', { method: 'POST', body: { id: value } });
+    if (!res.ok) return toast(res.message, true);
+    toast('套餐已删除，用户权限已清除并回退免费套餐'); return refreshState();
+  }
+  if (action === 'clear-user-perms') {
+    if (!confirm(translateText('确认清除该用户的自定义 QPS、用户组与套餐权限？积分余额不受影响。', getLang()))) return;
+    const res = await api(`/admin/api/users/${value}/clear-perms`, { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message, true);
+    toast('权限已清除并回退默认组 / 免费套餐'); return refreshState();
+  }
   if (action === 'save-plan') {
     const id = value;
     const plan = {
       id,
+      name: String($(`#planName-${id}`)?.value || '').trim() || '套餐',
       credits: roundCredits(Math.max(0, Number($(`#planCredits-${id}`)?.value) || 0)),
       price: Math.max(0, Number($(`#planPrice-${id}`)?.value) || 0),
       validityDays: Math.max(0, Math.floor(Number($(`#planDays-${id}`)?.value) || 0)),
@@ -2799,9 +2885,12 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'assign-group') {
     const gid = $(`#groupOf-${value}`)?.value;
-    const res = await api('/admin/api/groups/assign', { method: 'POST', body: { userId: value, groupId: gid } });
+    const rawExp = $(`#groupExp-${value}`)?.value || '';
+    const groupExpiresAt = rawExp ? Date.parse(rawExp) : 0;
+    if (rawExp && !Number.isFinite(groupExpiresAt)) return toast('到期时间格式无效', true);
+    const res = await api('/admin/api/groups/assign', { method: 'POST', body: { userId: value, groupId: gid, groupExpiresAt } });
     if (!res.ok) return toast(res.message, true);
-    toast('用户归属已更新'); return refreshState();
+    toast('用户归属与到期时间已更新'); return refreshState();
   }
   if (action === 'add-discount') {
     const tbody = $('#discountRows');
@@ -2850,8 +2939,16 @@ document.addEventListener('click', async (e) => {
   if (action === 'reload-env') {
     const res = await api('/admin/api/system/reload-env', { method: 'POST' });
     if (!res.ok) return toast(res.message || '重新加载失败', true);
+    state.redisTest = res.data?.otp || null;
     toast(`已重新加载 .env（${res.data.count} 项），SMTP / Redis 已刷新`);
     return refreshState();
+  }
+  if (action === 'sys-test-redis') {
+    const res = await api('/admin/api/system/test-redis', { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '测试失败', true);
+    state.redisTest = res.data;
+    toast(res.data?.reachable ? 'Redis 连接正常' : `Redis 连接失败：${res.data?.lastError || '未知原因'}`, !res.data?.reachable);
+    return renderView();
   }
   if (action === 'sys-clear-cache') {
     const res = await api('/admin/api/cache', { method: 'DELETE' });
@@ -2963,3 +3060,23 @@ setInterval(async () => {
 
 // 累计运行时间：每秒本地递增（不重绘整页，不影响输入与播放器）
 setInterval(tickUptime, 1000);
+
+// 在线体验切换接口 / 用户归属一键选择到期时间
+document.addEventListener('change', (e) => {
+  if (e.target?.id === 'tryApi') {
+    state.tryApi = e.target.value;
+    renderView();
+    return;
+  }
+  const uid = e.target?.dataset?.groupPreset;
+  if (uid) {
+    const raw = e.target.value;
+    const inp = document.getElementById('groupExp-' + uid);
+    if (!inp) return;
+    if (raw === 'custom') return;
+    if (!raw) { inp.value = ''; return; }
+    const d = new Date(Date.now() + Number(raw) * 86400_000);
+    const pad = (n) => String(n).padStart(2, '0');
+    inp.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+});
