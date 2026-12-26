@@ -144,6 +144,22 @@ for (const width of [390, 1024]) {
     }
   }
 }
+// 默认用户组行不应出现到期时间输入框（永久有效，仅登录态检查）
+if (process.env.PF_UI_SESSION) {
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await send('Page.navigate', { url: BASE + '/admin' });
+  await sleep(1400);
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="atab"][data-value="groups"]')?.click()` });
+  await sleep(400);
+  const grp = await send('Runtime.evaluate', {
+    expression: `(() => { const row = document.querySelector('#groupRows tr'); return { txt: row?.innerText || '', hasDate: Boolean(row?.querySelector('input[type="datetime-local"]')), sw: document.documentElement.scrollWidth, vw: window.innerWidth }; })()`,
+    returnByValue: true,
+  });
+  checks++;
+  const gd = grp.result?.result?.value || {};
+  if (!gd.txt.includes('永久有效') || gd.hasDate || gd.sw > gd.vw + 1) { failures++; console.log(`✗ 默认用户组展示 @390px -> ${JSON.stringify(gd)}`); }
+}
+
 // 首页累计运行时间卡片 + 插件完整文档展示（手机视口）
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
 await send('Page.navigate', { url: BASE + '/#/home' });

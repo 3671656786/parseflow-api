@@ -38,6 +38,11 @@ export async function handleUserApi(req, res, url) {
 
   // 代理下载：按实际传输字节数扣费（不预扣、不多扣、精确到 0.0001）
   if (path === '/api/user/proxy-download' && method === 'GET') {
+    // 代理下载全程禁止任何浏览器 / 反向代理缓存
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('X-Accel-Buffering', 'no');
     const st = getSettings();
     const group = resolveUserGroup(st, user);
     if (st.proxyEnabled === false || group.proxyEnabled === false) {
@@ -84,7 +89,10 @@ export async function handleUserApi(req, res, url) {
     const outHeaders = {
       'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
       'Content-Disposition': `attachment; filename="parseflow-${Date.now()}"`,
-      'Cache-Control': 'no-store',
+      'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+      'Pragma': 'no-cache',
+      'Expires': '0',
+      'X-Accel-Buffering': 'no',
       'X-Request-Id': rid,
     };
     if (contentLen > 0) outHeaders['Content-Length'] = String(contentLen);

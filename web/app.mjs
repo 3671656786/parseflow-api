@@ -464,9 +464,9 @@ function wirePlayer() {
 
 function proxyDownloadLink(url, platform = '') {
   if (!url || !state.user || state.publicSettings?.pricing?.proxyEnabled === false) return '';
-  const href = `/api/user/proxy-download?url=${encodeURIComponent(url)}&platform=${encodeURIComponent(platform || '')}`;
+  const href = `/api/user/proxy-download?url=${encodeURIComponent(url)}&platform=${encodeURIComponent(platform || '')}&_t=${Date.now()}`;
   const rate = state.publicSettings?.pricing?.proxyCreditPerMB ?? 1;
-  return `<a class="btn btn-soft btn-sm" href="${href}" title="按实际下载流量扣费，不预扣、不多扣">代理下载（${fmtNum(rate)} 积分/MB）</a>`;
+  return `<a class="btn btn-soft btn-sm" href="${href}" download title="按实际下载流量扣费，不预扣、不多扣，无缓存">代理下载（${fmtNum(rate)} 积分/MB）</a>`;
 }
 
 function renderParseResult(r) {
@@ -665,6 +665,16 @@ function uptimeCardHtml() {
       <span class="chip builtin">永久累计</span></div>
     <div class="uptime-grid">${units.map(([id, label]) => `<div class="uptime-cell"><strong id="${id}">0</strong><small>${label}</small></div>`).join('')}</div>
   </div>`;
+}
+
+function tickAutoCacheFactor() {
+  const el = $('#autoCacheFactor');
+  if (!el) return;
+  const st = state.adminState?.settings || {};
+  const factor = st.cacheCostFactor ?? 0.05;
+  const listed = state.publicSettings?.pricing?.apiPrices?.['media.parse']?.listedCost ?? 0;
+  const txt = `${fmtNum(factor)}（当前缓存价 ${fmtNum(roundCredits(listed * factor))} 积分/次）`;
+  if (el.value !== txt) el.value = txt;
 }
 
 function tickUptime() {
@@ -1061,11 +1071,26 @@ function renderUserCenter() {
 
 /* ───────────── 管理后台 ───────────── */
 
-function groupRowHtml(g, readonly = false) {
+function groupRowHtml(g, readonly = false, globalSettings = {}) {
   const dt = (ts) => ts ? new Date(ts).toISOString().slice(0, 16) : '';
-  const field = (k, v, type = 'number', extra = '') => `<input class="input" style="width:86px;padding:4px 6px" type="${type}" data-gid="${esc(g.id)}" data-gfield="${k}" value="${esc(v ?? '')}" ${readonly ? 'disabled' : ''} ${extra} />`;
+  if (readonly) {
+    return `<tr>
+      <td class="mono" style="font-size:11px">default <span class="tag off">默认</span></td>
+      <td><strong>默认用户组</strong></td>
+      <td>1（不打折）</td>
+      <td>${esc(globalSettings.defaultQps ?? 30)} <span class="muted">（跟随全局）</span></td>
+      <td class="muted">不限</td>
+      <td class="muted">不限</td>
+      <td class="muted">不限</td>
+      <td class="muted">跟随全局</td>
+      <td>${esc(globalSettings.cacheCostFactor ?? 0.05)}</td>
+      <td class="muted">永久有效</td>
+      <td>—</td>
+    </tr>`;
+  }
+  const field = (k, v, type = 'number', extra = '') => `<input class="input" style="width:86px;padding:4px 6px" type="${type}" data-gid="${esc(g.id)}" data-gfield="${k}" value="${esc(v ?? '')}" ${extra} />`;
   return `<tr>
-    <td class="mono" style="font-size:11px">${esc(g.id)}${readonly ? ' <span class="tag off">默认</span>' : ''}</td>
+    <td class="mono" style="font-size:11px">${esc(g.id)}</td>
     <td>${field('name', g.name, 'text')}</td>
     <td>${field('discount', g.discount, 'number', 'min="0.0001" max="1" step="0.0001"')}</td>
     <td>${field('rateLimit', g.rateLimit, 'number', 'min="0"')}</td>
@@ -1075,7 +1100,7 @@ function groupRowHtml(g, readonly = false) {
     <td>${field('maxKeys', g.maxKeys, 'number', 'min="0"')}</td>
     <td>${field('cacheFactor', g.cacheFactor, 'number', 'min="0.0001" max="1" step="0.0001"')}</td>
     <td>${field('expiresAt', dt(g.expiresAt), 'datetime-local')}</td>
-    <td>${readonly ? '—' : `<button type="button" class="btn btn-danger btn-sm" data-action="delete-group" data-value="${esc(g.id)}">删除</button>`}</td>
+    <td><button type="button" class="btn btn-danger btn-sm" data-action="delete-group" data-value="${esc(g.id)}">删除</button></td>
   </tr>`;
 }
 
@@ -1103,12 +1128,12 @@ function renderAdminGroups() {
   const banned = Array.isArray(s.bannedIps) ? s.bannedIps : [];
   return `<div class="section-head"><div><h1>用户组与折扣</h1><p>按用户组设置专属折扣、QPS、并发、额度与到期时间；全局活动折扣与用户组折扣不叠加，自动取更优</p></div>
       <span class="chip builtin">精确到 0.0001</span></div>
-    <div class="warn-box" style="margin-bottom:14px">推荐配置维度：<strong>① 折扣（如 0.8 = 8 折）② QPS 限流（次/分）③ 同时并发上限 ④ 单日调用上限 ⑤ 单日积分上限 ⑥ 最大 Key 数 ⑦ 缓存命中系数（默认 0.05）⑧ 代理下载权限 ⑨ 到期时间</strong>。普通用户默认归属「默认用户组」，目前需管理员在下方手动移动；到期用户组自动失效并回退默认组。</div>
-    <div class="card"><div class="section-head"><div><h3 class="card-title">用户组</h3><p class="card-sub">修改后点击「保存用户组」；到期时间留空表示永久有效</p></div>
+    <div class="warn-box" style="margin-bottom:14px">默认用户组<strong>永久有效、不可删除</strong>，其 QPS 跟随「全局设置 → 新用户 QPS（当前 ${esc(st.defaultQps ?? 30)}）」，折扣为 1（不打折）；自定义组填 <strong>0 表示跟随全局 / 不限</strong>。推荐配置维度：<strong>① 折扣（0.8=8折）② QPS ③ 并发 ④ 日调用 ⑤ 日积分 ⑥ Key上限 ⑦ 缓存系数 ⑧ 代理权限 ⑨ 到期时间</strong>。普通用户默认归属「默认用户组」，目前需管理员在下方手动移动；到期组自动失效并回退默认组。</div>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">用户组</h3><p class="card-sub">自定义组修改后点击「保存用户组」；到期时间留空表示永久有效</p></div>
         <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="add-group">新增用户组</button>
         <button type="button" class="btn btn-primary btn-sm" data-action="save-groups">保存用户组</button></div></div>
       <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>ID</th><th>名称</th><th>折扣</th><th>QPS/分</th><th>并发</th><th>日调用</th><th>日积分</th><th>Key上限</th><th>缓存系数</th><th>到期时间</th><th>操作</th></tr></thead>
-        <tbody id="groupRows">${groups.map((g) => groupRowHtml(g, g.id === 'default')).join('')}</tbody></table></div>
+        <tbody id="groupRows">${groups.map((g) => groupRowHtml(g, g.id === 'default', st)).join('')}</tbody></table></div>
     </div>
     <div class="card"><h3 class="card-title">用户归属（手动移动）</h3><p class="card-sub">普通用户默认归属「默认用户组」，选择后保存即生效</p>
       <div class="table-wrap"><table class="data"><thead><tr><th>用户名</th><th>角色</th><th>当前用户组</th><th>操作</th></tr></thead><tbody>
@@ -1123,12 +1148,12 @@ function renderAdminGroups() {
       <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>ID</th><th>名称</th><th>乘数(0.5=5折)</th><th>接口ID(逗号分隔)</th><th>开始时间</th><th>结束时间</th><th>备注</th><th>操作</th></tr></thead>
         <tbody id="discountRows">${discounts.map(discountRowHtml).join('')}</tbody></table></div>
     </div>
-    <div class="card"><h3 class="card-title">代理下载与缓存计费</h3><p class="card-sub">代理下载按实际传输字节扣费，不提前扣、不多扣；缓存命中按实时价 5% 扣费</p>
+    <div class="card"><h3 class="card-title">代理下载与缓存计费</h3><p class="card-sub">代理下载按实际传输字节扣费，不提前扣、不多扣且无缓存；缓存命中按实时价 5% 自动计算，随接口价格 / 折扣实时更新</p>
       <div class="form-grid">
         <div class="field"><label>开启代理下载</label><select class="input" data-psetting="proxyEnabled"><option value="true" ${st.proxyEnabled !== false ? 'selected' : ''}>开启</option><option value="false" ${st.proxyEnabled === false ? 'selected' : ''}>关闭</option></select></div>
         <div class="field"><label>代理下载积分 / MB</label><input class="input" type="number" min="0.0001" step="0.0001" data-psetting="proxyCreditPerMB" value="${st.proxyCreditPerMB ?? 1}" /></div>
         <div class="field"><label>代理单文件上限（MB）</label><input class="input" type="number" min="1" step="1" data-psetting="proxyMaxMB" value="${st.proxyMaxMB ?? 500}" /></div>
-        <div class="field"><label>缓存命中系数（默认 0.05）</label><input class="input" type="number" min="0.0001" max="1" step="0.0001" data-psetting="cacheCostFactor" value="${st.cacheCostFactor ?? 0.05}" /></div>
+        <div class="field"><label>缓存命中系数（自动，随实时价更新）</label><input class="input" id="autoCacheFactor" value="${fmtNum(st.cacheCostFactor ?? 0.05)}（当前缓存价 ${fmtNum(roundCredits((state.publicSettings?.pricing?.apiPrices?.['media.parse']?.listedCost ?? 0) * (st.cacheCostFactor ?? 0.05)))} 积分/次）" disabled /></div>
       </div>
       <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="save-pricing">保存计费设置</button></div>
     </div>
@@ -1308,9 +1333,9 @@ function renderAdmin() {
       platformNames.push({ name: p.name, source: p.source || '' });
     }
     content = `<div class="card"><h3 class="card-title">接口计费（积分 / 次）</h3>
-      <p class="card-sub">可为每个解析/扩展接口单独设置每次成功调用消耗的积分，未单独设置时回退全局值（当前 ${Number(st.creditCostPerCall ?? 0)}）。</p>
+      <p class="card-sub">可为每个接口单独设置每次成功调用消耗的积分（精确到 0.0001）；<strong>已单独定价的接口不受「默认单次扣费（回退值）」影响</strong>，当前回退值 ${fmtNum(st.creditCostPerCall ?? 0)}，已单独定价接口：${Object.keys(costs).length} 个。若想让回退值生效，请先将对应接口价格改为与回退值一致或清空后重新保存。</p>
       <div class="form-grid" style="margin-bottom:12px">
-        <div class="field"><label>批量填充已勾选接口为（支持 0.01 精度）</label>
+        <div class="field"><label>批量填充已勾选接口为（支持 0.0001 精度）</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input" id="batchApiCost" type="number" min="0" step="0.0001" placeholder="例如 0.5" />
           <button type="button" class="btn btn-soft btn-sm" data-action="apply-batch-cost" style="white-space:nowrap">批量填充</button></div></div>
       </div>
@@ -1323,7 +1348,7 @@ function renderAdmin() {
     <div class="card"><h3 class="card-title">平台计费（积分 / 次）</h3>
       <p class="card-sub">按平台单独定价（例如快手 3 积分、抖音 2 积分）；留空则跟随「媒体解析」接口价格（当前 ${baseParseCost} 积分）。</p>
       <div class="form-grid" style="margin-bottom:12px">
-        <div class="field"><label>批量填充已勾选平台为（支持 0.01 精度）</label>
+        <div class="field"><label>批量填充已勾选平台为（支持 0.0001 精度）</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input" id="batchPlatformCost" type="number" min="0" step="0.0001" placeholder="例如 0.5" />
           <button type="button" class="btn btn-soft btn-sm" data-action="apply-batch-platform-cost" style="white-space:nowrap">批量填充</button>
           <button type="button" class="btn btn-soft btn-sm" data-action="clear-selected-platform-cost" style="white-space:nowrap">清空已选</button>
@@ -1346,7 +1371,7 @@ function renderAdmin() {
       ].map(([k, label, desc]) => `<div class="switch-row"><div><strong>${label}</strong><small>${desc}</small></div>
         <input type="checkbox" data-setting="${k}" ${st[k] ? 'checked' : ''} /></div>`).join('')}
       <div class="form-grid" style="margin-top:16px">
-        ${[['defaultCredits', '新用户注册赠送积分'], ['inviteRewardInviter', '邀请人奖励积分'], ['inviteRewardInvitee', '被邀请人额外奖励积分'], ['checkinMin', '签到最低积分'], ['checkinMax', '签到最高积分'], ['emailCooldownSeconds', '邮箱验证码冷却（秒）'], ['emailHourlyLimit', '同邮箱每小时发码上限'], ['ipEmailHourlyLimit', '同 IP 每小时发码上限'], ['emailCodeTtlMinutes', '验证码有效期（分钟）'], ['emailCodeMaxAttempts', '验证码最多错误次数'], ['defaultQps', '新用户 QPS（次/分）'], ['globalQps', '平台全局 QPS（次/分）'], ['creditCostPerCall', '默认单次扣费（回退值）'], ['webhookCostPerDelivery', 'Webhook 每条推送积分（0=免费）'], ['dailyRegisterLimit', '每日注册上限'], ['autoBanThreshold', '登录失败自动封禁阈值']]
+        ${[['defaultCredits', '新用户注册赠送积分'], ['inviteRewardInviter', '邀请人奖励积分'], ['inviteRewardInvitee', '被邀请人额外奖励积分'], ['checkinMin', '签到最低积分'], ['checkinMax', '签到最高积分'], ['emailCooldownSeconds', '邮箱验证码冷却（秒）'], ['emailHourlyLimit', '同邮箱每小时发码上限'], ['ipEmailHourlyLimit', '同 IP 每小时发码上限'], ['emailCodeTtlMinutes', '验证码有效期（分钟）'], ['emailCodeMaxAttempts', '验证码最多错误次数'], ['defaultQps', '新用户 QPS（次/分）'], ['globalQps', '平台全局 QPS（次/分）'], ['creditCostPerCall', '默认单次扣费（仅接口未单独定价时生效）'], ['webhookCostPerDelivery', 'Webhook 每条推送积分（0=免费）'], ['dailyRegisterLimit', '每日注册上限'], ['autoBanThreshold', '登录失败自动封禁阈值']]
           .map(([k, label]) => `<div class="field"><label>${label}</label><input class="input" type="number" min="0" ${['defaultCredits', 'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax', 'creditCostPerCall', 'webhookCostPerDelivery'].includes(k) ? 'step="0.0001"' : 'step="1"'} data-setting="${k}" value="${Number(st[k] ?? 0)}" /></div>`).join('')}
         <div class="field"><label>IP 黑名单（逗号分隔）</label><input class="input" data-setting="ipBlacklist" value="${esc((st.ipBlacklist || []).join(', '))}" /></div>
       </div>
@@ -1799,6 +1824,7 @@ function renderView() {
     else renderHome();
     applyI18n(app, getLang());
     tickUptime();
+    tickAutoCacheFactor();
     wirePlayer();
   } catch (e) {
     console.error('[渲染异常]', e);
@@ -2583,6 +2609,7 @@ setInterval(async () => {
     state.uptimeBaseSec = Number(pub.data.uptimeSeconds);
     state.uptimeStartedAt = Date.now();
   }
+  tickAutoCacheFactor();
   if (state.route === 'prices') return renderView();
   const el = $('#priceStrip');
   if (el) {

@@ -202,7 +202,7 @@ test('每日签到：算术验证、随机积分区间与每日一次', async ()
   const ok = await req('/api/user/checkin', { method: 'POST', token, body: { captcha: { a: 7, b: 5, op: '-', answer: 2 } } });
   assert.equal(ok.status, 200);
   assert.ok(ok.json.data.amount >= 120 && ok.json.data.amount <= 130);
-  assert.equal(ok.json.data.balance, before + ok.json.data.amount);
+  assert.equal(ok.json.data.balance, Math.round((before + ok.json.data.amount) * 10000) / 10000);
   assert.equal(ok.json.data.checkin.checkedToday, true);
   assert.equal(ok.json.data.checkin.days, 1);
 
@@ -229,7 +229,7 @@ test('管理后台：兑换码生成/兑换/启停/删除、套餐保存、数�
   const redeem = await req('/api/user/redeem', { method: 'POST', token, body: { code } });
   assert.equal(redeem.status, 200);
   const after = (await req('/api/auth/me', { token })).json.data.user.credits;
-  assert.equal(after, before + 250);
+  assert.equal(after, Math.round((before + 250) * 10000) / 10000);
 
   const toggled = await req(`/admin/api/invites/${code}/toggle`, { method: 'POST', token: adminToken, body: {} });
   assert.equal(toggled.status, 200);
@@ -387,7 +387,7 @@ test('高级兑换码：单次 / 总量 / 每用户 / 随机 / 套餐 / 阶梯 /
   assert.equal(rand.status, 200);
   assert.ok(rand.json.data.credits >= 100 && rand.json.data.credits <= 120);
   assert.equal(rand.json.data.rewardType, 'random');
-  assert.equal(await creditsOf(alice), beforeRand + rand.json.data.credits);
+  assert.equal(await creditsOf(alice), Math.round((beforeRand + rand.json.data.credits) * 10000) / 10000);
 
   // 5) 套餐兑换（积分 + 有效期）
   const cPack = await create({ rewardType: 'package', credits: 500, packageDays: 30, maxUses: 5, perUserLimit: 5 });
@@ -397,7 +397,7 @@ test('高级兑换码：单次 / 总量 / 每用户 / 随机 / 套餐 / 阶梯 /
   assert.equal(pack.json.data.credits, 500);
   assert.equal(pack.json.data.packageDays, 30);
   assert.ok(pack.json.data.expireAt > Date.now());
-  assert.equal(await creditsOf(alice), beforePack + 500);
+  assert.equal(await creditsOf(alice), Math.round((beforePack + 500) * 10000) / 10000);
   const meAfter = (await req('/api/auth/me', { token: alice })).json.data.user;
   assert.ok(meAfter.creditsExpireAt >= pack.json.data.expireAt - 1000);
 

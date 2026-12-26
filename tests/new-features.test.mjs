@@ -99,6 +99,17 @@ test('代理下载按实际字节精确扣费到 0.0001，不预扣、不多扣'
   assert.equal(proxyCharge(1024 * 1024, { proxyCreditPerMB: 1, groups: [{ id: 'vip', name: 'VIP', discount: 0.5, expiresAt: 0 }] }, { groupId: 'vip' }), 0.5);
 });
 
+test('缓存系数自动更新展示，视频代理下载全程禁用缓存', () => {
+  const app = fs.readFileSync(path.join(ROOT, 'web', 'app.mjs'), 'utf8');
+  const userApi = fs.readFileSync(path.join(ROOT, 'src', 'server', 'user-api.mjs'), 'utf8');
+  assert.match(app, /function tickAutoCacheFactor/);
+  assert.match(app, /id="autoCacheFactor"/);
+  assert.match(app, /_t=\$\{Date\.now\(\)\}/);
+  assert.match(userApi, /Cache-Control.*no-store, no-cache/);
+  assert.match(userApi, /X-Accel-Buffering.*no/);
+  assert.match(userApi, /Pragma.*no-cache/);
+});
+
 test('积分精度达到 0.0001 且压测默认 10000', () => {
   assert.equal(roundCredits(0.0001), 0.0001);
   assert.equal(roundCredits(0.00015), 0.0002);

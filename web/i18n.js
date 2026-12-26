@@ -696,6 +696,7 @@ const EN_PHRASES = [
   ["重新加载 .env（SMTP / Redis 立即生效）", "Reload .env (apply SMTP / Redis immediately)"],
   ["重新加载失败", "Reload failed"],
   ["按实际下载流量扣费，不预扣、不多扣", "Charged by actual transferred bytes; no prepayment or overcharge"],
+  ["按实际下载流量扣费，不预扣、不多扣，无缓存", "Charged by actual transferred bytes; no prepayment, no overcharge, no caching"],
   ["用户组与折扣", "User Groups & Discounts"],
   ["本次消耗（现价）", "This charge (current price)"],
   ["缓存命中", "Cache hit"],
@@ -716,6 +717,7 @@ const EN_PHRASES = [
   ["限时活动", "Limited-time campaign"],
   ["折扣活动已保存", "Discounts saved"],
   ["计费设置已保存", "Pricing settings saved"],
+  ["默认单次扣费（仅接口未单独定价时生效）", "Default cost (fallback only when API has no custom price)"],
 ];
 
 
