@@ -70,6 +70,10 @@ export const DEFAULT_SETTINGS = {
   discounts: [],
   // 套餐唯一数据源为 data/billing.json；此处仅保存默认免费套餐每月积分，供到期回退使用
   freePlanCredits: 500,
+  // 积分有效期（天，可在后台可视化调整）与套餐到期策略
+  creditTtlDays: { checkin: 7, invite: 90, register: 90, plan: 30, other: 30 },
+  planExpirePolicy: 'downgrade', // downgrade / extend_free / notify_only
+  lowCreditAlert: 50,
   cacheCostFactor: 0.05, // 缓存命中按实时价 5% 扣费
   proxyEnabled: true,
   proxyCreditPerMB: 1,   // 每 1MB 实际下载消耗 1 积分（按实际字节扣，不预扣、不多扣）
@@ -120,7 +124,7 @@ const CREDIT_SETTINGS = new Set([
   'cacheCostFactor', 'proxyCreditPerMB', 'freePlanCredits',
 ]);
 const NUMERIC_SETTINGS = new Set([
-  'dailyRegisterLimit', 'defaultCredits', 'defaultQps', 'globalQps', 'creditCostPerCall', 'webhookCostPerDelivery',
+  'dailyRegisterLimit', 'defaultCredits', 'defaultQps', 'globalQps', 'creditCostPerCall', 'webhookCostPerDelivery', 'lowCreditAlert',
   'autoBanThreshold', 'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax',
   'emailCooldownSeconds', 'emailHourlyLimit', 'ipEmailHourlyLimit', 'emailCodeTtlMinutes', 'emailCodeMaxAttempts',
   'autoBanDurationMs', 'proxyMaxMB',
@@ -588,11 +592,11 @@ export const CREDIT_TTL_MS = Object.freeze({
 });
 
 function creditTtlMs(source) {
-  if (source === 'checkin') return CREDIT_TTL_MS.checkin;
-  if (source === 'invite' || source === 'inviteInviter' || source === 'inviteInvitee' || source === 'legacy') return CREDIT_TTL_MS.invite;
-  if (source === 'register') return CREDIT_TTL_MS.register;
-  if (source === 'plan') return CREDIT_TTL_MS.plan;
-  return CREDIT_TTL_MS.other;
+  const key = source === 'checkin' ? 'checkin'
+    : (source === 'invite' || source === 'inviteInviter' || source === 'inviteInvitee' || source === 'legacy') ? 'invite'
+    : source === 'register' ? 'register' : source === 'plan' ? 'plan' : 'other';
+  const days = Number(getSettings().creditTtlDays?.[key]);
+  return (Number.isFinite(days) && days > 0 ? Math.min(3650, Math.floor(days)) : CREDIT_TTL_MS[key] / 86400_000) * 86400_000;
 }
 
 /** 兼容旧数据库：历史永久积分统一迁移为 90 天有效期批次，只执行一次 */
@@ -648,7 +652,34 @@ export function creditLotsView(user, now = Date.now()) {
   })).sort((a, b) => (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1) || a.expireAt - b.expireAt);
 }
 
-/** 入账积分：按来源设置有效期（签到 7 天 / 邀请 90 天 / 注册 60 天 / 套餐及其他 30 天） */
+/** 积分即将到期提醒：3 天 / 1 天各提醒一次（按自然日去重），返回本次新触发的提醒 */
+export function checkCreditExpiryAlerts(user, now = Date.now()) {
+  if (!user) return [];
+  const lots = creditLotsView(user, now).filter((l) => l.status === 'active' && l.remaining > 0);
+  if (!lots.length) return [];
+  const soonest = Math.min(...lots.map((l) => l.expireAt));
+  const daysLeft = Math.ceil((soonest - now) / 86400_000);
+  if (daysLeft > 3) return [];
+  const dayKey = new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
+  if (!user.creditAlerts || typeof user.creditAlerts !== 'object') user.creditAlerts = {};
+  const alerts = [];
+  for (const [days, tag] of [[1, 'd1'], [3, 'd3']]) {
+    if (daysLeft <= days && user.creditAlerts[tag] !== dayKey) {
+      user.creditAlerts[tag] = dayKey;
+      const expiring = lots.filter((l) => l.expireAt <= now + days * 86400_000);
+      alerts.push({
+        days, tag,
+        amount: roundCredits(expiring.reduce((a, l) => a + l.remaining, 0)),
+        expireAt: soonest,
+        sources: [...new Set(expiring.map((l) => l.source))],
+      });
+    }
+  }
+  if (alerts.length) { markDirty('users', user); saveDb(); }
+  return alerts;
+}
+
+/** 入账积分：按来源设置有效期（默认签到 7 天 / 邀请 90 天 / 注册 90 天 / 套餐及其他 30 天，后台可调） */
 export function grantCredits(userId, amount, source = 'other', note = '', now = Date.now()) {
   db();
   const user = getUserById(userId);
@@ -680,13 +711,28 @@ export function ensurePlanReset(user, now = Date.now()) {
   let p = user.plan;
   if (now < Number(p.nextResetAt || Infinity)) return false;
   if (p.expiresAt && now >= p.expiresAt) {
-    const freeMonthly = roundCredits(Math.max(0, Number(getSettings().freePlanCredits) || 0));
-    user.plan = {
-      id: 'free', name: '免费套餐', price: 0, creditsPerMonth: freeMonthly,
-      startedAt: now, expiresAt: 0, nextResetAt: shanghaiMonthStart(now, 1),
-    };
-    p = user.plan;
-    markDirty('users', user);
+    const st = getSettings();
+    const policy = st.planExpirePolicy || 'downgrade';
+    if (policy === 'notify_only') {
+      p.expireNoticeAt = now;
+      p.nextResetAt = shanghaiMonthStart(now, 1);
+      markDirty('users', user);
+      saveDb();
+      return true;
+    }
+    if (policy === 'extend_free') {
+      p.expiresAt = shanghaiMonthStart(now, 2);
+      p.nextResetAt = now;
+      markDirty('users', user);
+    } else {
+      const freeMonthly = roundCredits(Math.max(0, Number(st.freePlanCredits) || 0));
+      user.plan = {
+        id: 'free', name: '免费套餐', price: 0, creditsPerMonth: freeMonthly,
+        startedAt: now, expiresAt: 0, nextResetAt: shanghaiMonthStart(now, 1),
+      };
+      p = user.plan;
+      markDirty('users', user);
+    }
   }
   if (Array.isArray(user.creditLots)) {
     for (const lot of user.creditLots) if (lot.source === 'plan') lot.remaining = 0;
@@ -696,7 +742,7 @@ export function ensurePlanReset(user, now = Date.now()) {
     if (!Array.isArray(user.creditLots)) user.creditLots = [];
     user.creditLots.push({
       id: randomBytes(6).toString('hex'), amount: monthly, remaining: monthly,
-      expireAt: now + CREDIT_TTL_MS.plan, source: 'plan', note: `${p.name} 月度积分`, createdAt: now,
+      expireAt: now + creditTtlMs('plan'), source: 'plan', note: `${p.name} 月度积分`, createdAt: now,
     });
   }
   user.credits = sumCreditLots(user, now);
@@ -1243,6 +1289,19 @@ export function updateSettings(patch) {
     }
     if (k === 'plans') {
       // 套餐已统一由 data/billing.json 管理，忽略旧 settings.plans 写入
+      continue;
+    }
+    if (k === 'creditTtlDays') {
+      const clean = { ...(next.creditTtlDays || DEFAULT_SETTINGS.creditTtlDays) };
+      for (const key of ['checkin', 'invite', 'register', 'plan', 'other']) {
+        const n = Math.floor(Number(v?.[key]));
+        if (Number.isFinite(n) && n >= 1) clean[key] = Math.min(3650, n);
+      }
+      next.creditTtlDays = clean;
+      continue;
+    }
+    if (k === 'planExpirePolicy') {
+      next.planExpirePolicy = ['downgrade', 'extend_free', 'notify_only'].includes(String(v)) ? String(v) : 'downgrade';
       continue;
     }
     if (NUMERIC_SETTINGS.has(k)) {

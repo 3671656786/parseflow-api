@@ -27,6 +27,8 @@ const state = {
   tryApi: 'media.parse',
   tryWeather: {},
   redisTest: null,
+  ledgerFilter: '',
+  ledgerType: 'all',
   platformFilter: 'builtin',
   parseResult: null,
   pages: {},
@@ -1277,18 +1279,44 @@ function renderUserCenter() {
       <div class="form-grid" style="margin-top:16px"><div class="field"><label>兑换码</label><input class="input" id="redeemCode" placeholder="输入兑换码（如 PF-XXXX）" /></div></div>
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="redeem">兑换积分</button>
         <button type="button" class="btn btn-soft" data-action="utab" data-value="checkin">每日签到领积分</button></div>
-    </div>
-    <div class="card"><h3 class="card-title">积分流水</h3>${(b.ledger || []).length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>变动</th><th>余额</th><th>说明</th></tr></thead><tbody>
-      ${pageSlice(b.ledger, 'user-ledger').items.map((l) => `<tr><td>${fmtTime(l.at)}</td><td class="${l.delta >= 0 ? 'tag ok' : ''}">${l.delta >= 0 ? '+' : ''}${l.delta}</td><td>${fmtNum(l.balance)}</td><td>${esc(l.reason)}</td></tr>`).join('')}
-    </tbody></table></div>${pagerHtml('user-ledger', pageSlice(b.ledger, 'user-ledger'))}` : '<div class="empty">暂无流水</div>'}</div>`;
+    </div>`;
+    const ledgerAll = b.ledger || [];
+    const ledgerRows = ledgerAll.filter((l) => {
+      if (state.ledgerType === 'in' && Number(l.delta) < 0) return false;
+      if (state.ledgerType === 'out' && Number(l.delta) > 0) return false;
+      if (state.ledgerFilter && !String(l.reason || '').toLowerCase().includes(state.ledgerFilter.toLowerCase())) return false;
+      return true;
+    });
+    state.filteredLedger = ledgerRows;
+    content += `<div class="card"><div class="section-head"><div><h3 class="card-title">积分流水（${ledgerRows.length}）</h3><p class="card-sub">可按说明关键词与收支类型筛选，并导出筛选结果 CSV</p></div>
+        <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="export-ledger">导出 CSV</button></div></div>
+      <div class="form-grid" style="margin-bottom:12px">
+        <div class="field"><label>说明关键词</label><input class="input" id="ledgerFilter" value="${esc(state.ledgerFilter)}" placeholder="例如 签到 / 解析 / 代理下载" /></div>
+        <div class="field"><label>收支类型</label><select class="input" id="ledgerType">
+          <option value="all" ${state.ledgerType === 'all' ? 'selected' : ''}>全部</option>
+          <option value="in" ${state.ledgerType === 'in' ? 'selected' : ''}>仅收入</option>
+          <option value="out" ${state.ledgerType === 'out' ? 'selected' : ''}>仅支出</option>
+        </select></div>
+      </div>
+      ${ledgerRows.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>变动</th><th>余额</th><th>说明</th></tr></thead><tbody>
+      ${pageSlice(ledgerRows, 'user-ledger').items.map((l) => `<tr><td>${fmtTime(l.at)}</td><td class="${l.delta >= 0 ? 'tag ok' : ''}">${l.delta >= 0 ? '+' : ''}${l.delta}</td><td>${fmtNum(l.balance)}</td><td>${esc(l.reason)}</td></tr>`).join('')}
+    </tbody></table></div>${pagerHtml('user-ledger', pageSlice(ledgerRows, 'user-ledger'))}` : '<div class="empty">暂无流水</div>'}</div>`;
     const cr = state.userExtras.credits || {};
     const lots = cr.lots || [];
     const plan = cr.plan;
     const activeLots = lots.filter((l) => l.status === 'active');
+    const ttl = cr.ttlRules || {};
+    const fc = cr.forecast || {};
+    const alerts = cr.alerts || [];
     content += `<div class="card"><div class="section-head"><div><h3 class="card-title">积分状态与有效期</h3>
-      <p class="card-sub">可用 ${fmtNum(cr.credits ?? s.user.credits)} 积分 · 按最早到期优先扣减；签到 7 天 / 邀请 90 天 / 注册 90 天 / 套餐及其他 30 天</p></div>
+      <p class="card-sub">可用 ${fmtNum(cr.credits ?? s.user.credits)} 积分 · 按最早到期优先扣减；签到 ${ttl.checkinDays ?? 7} 天 / 邀请 ${ttl.inviteDays ?? 90} 天 / 注册 ${ttl.registerDays ?? 90} 天 / 套餐 ${ttl.planDays ?? 30} 天 / 其他 ${ttl.otherDays ?? 30} 天</p></div>
       <span class="chip builtin">${activeLots.length} 笔有效</span></div>
+      ${alerts.length ? `<div class="warn-box" style="margin:12px 0">${alerts.map((a) => `<div>⏰ 您有 <strong>${fmtNum(a.amount)}</strong> 积分将在 <strong>${a.days} 天内</strong>到期（${fmtTime(a.expireAt)}），来源：${esc((a.sources || []).map((x) => CREDIT_SOURCE_LABEL[x] || x).join('、'))}。</div>`).join('')}</div>` : ''}
+      ${fc.lowCredit ? `<div class="warn-box" style="margin:12px 0">⚠️ 当前积分低于预警阈值 ${fmtNum(fc.threshold)}，请联系管理员充值或开通套餐。</div>` : ''}
       <div class="grid-stats">
+        <div class="stat-card"><small>近 7 天消耗 / 日均</small><strong>${fmtNum(fc.spent7d ?? 0)} / ${fmtNum(fc.avgDaily ?? 0)}</strong><small>按积分流水统计</small></div>
+        <div class="stat-card"><small>预计可用天数</small><strong>${fc.estimatedDaysLeft === null || fc.estimatedDaysLeft === undefined ? '—' : fmtNum(fc.estimatedDaysLeft) + ' 天'}</strong><small>基于近 7 天日均消耗</small></div>
+
         <div class="stat-card"><small>当前套餐</small><strong style="font-size:16px">${esc(plan?.name || '免费套餐')}</strong><small>${plan?.expiresAt ? `至 ${fmtTime(plan.expiresAt)}` : '默认 0 元免费套餐'}</small></div>
         <div class="stat-card"><small>每月套餐积分</small><strong>${fmtNum(plan?.creditsPerMonth ?? 0)}</strong><small>每月月初重置</small></div>
         <div class="stat-card"><small>即将到期积分</small><strong>${fmtNum(activeLots.length ? Math.min(...activeLots.map((l) => l.remaining)) : 0)}</strong><small>最早 ${activeLots.length ? activeLots[0].daysLeft + ' 天后' : '—'}</small></div>
@@ -1482,6 +1510,18 @@ function renderAdminGroups() {
         <div class="field"><label>缓存命中系数（自动，随实时价更新）</label><input class="input" id="autoCacheFactor" value="${fmtNum(st.cacheCostFactor ?? 0.05)}（当前缓存价 ${fmtNum(roundCredits((state.publicSettings?.pricing?.apiPrices?.['media.parse']?.listedCost ?? 0) * (st.cacheCostFactor ?? 0.05)))} 积分/次）" disabled /></div>
       </div>
       <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="save-pricing">保存计费设置</button></div>
+    </div>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">积分有效期与到期策略</h3><p class="card-sub">按来源自由调整有效天数（1-3650），修改后对新入账积分生效；套餐到期策略与低余额预警可实时调整</p></div>
+        <button type="button" class="btn btn-primary btn-sm" data-action="save-ttl-policy">保存有效期策略</button></div>
+      <div class="form-grid">
+        ${[['checkin', '签到积分（天）'], ['invite', '邀请积分（天）'], ['register', '注册赠送（天）'], ['plan', '套餐积分（天）'], ['other', '其他积分（天）']].map(([k, label]) => `<div class="field"><label>${label}</label><input class="input" type="number" min="1" max="3650" data-ttl="${k}" value="${Number(st.creditTtlDays?.[k] ?? ({ checkin: 7, invite: 90, register: 90, plan: 30, other: 30 })[k])}" /></div>`).join('')}
+        <div class="field"><label>套餐到期策略</label><select class="input" id="planExpirePolicy">
+          <option value="downgrade" ${(st.planExpirePolicy || 'downgrade') === 'downgrade' ? 'selected' : ''}>到期降级免费套餐</option>
+          <option value="extend_free" ${st.planExpirePolicy === 'extend_free' ? 'selected' : ''}>到期自动免费续期 1 个月</option>
+          <option value="notify_only" ${st.planExpirePolicy === 'notify_only' ? 'selected' : ''}>仅提醒，不自动变更</option>
+        </select></div>
+        <div class="field"><label>低余额预警阈值（积分）</label><input class="input" type="number" min="0" step="0.0001" id="lowCreditAlert" value="${Number(st.lowCreditAlert ?? 50)}" /></div>
+      </div>
     </div>
     <div class="card"><h3 class="card-title">IP 自动封禁（1 小时后自动解除）</h3><p class="card-sub">连续登录失败达阈值自动封禁 1 小时，管理员可在此提前解除</p>
       ${banned.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>IP</th><th>类型</th><th>到期时间</th><th>操作</th></tr></thead><tbody>
@@ -2723,6 +2763,18 @@ document.addEventListener('click', async (e) => {
     if (!res.ok) return toast(res.message, true);
     toast('套餐已删除，用户权限已清除并回退免费套餐'); return refreshState();
   }
+  if (action === 'export-ledger') {
+    const rows = state.filteredLedger || [];
+    const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = '\uFEFF' + [['时间', '变动', '余额', '说明'], ...rows.map((l) => [fmtTime(l.at), l.delta >= 0 ? '+' + l.delta : l.delta, l.balance, l.reason || ''])]
+      .map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `parseflow-credits-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    return toast(`已导出 ${rows.length} 条流水`);
+  }
   if (action === 'clear-user-perms') {
     if (!confirm(translateText('确认清除该用户的自定义 QPS、用户组与套餐权限？积分余额不受影响。', getLang()))) return;
     const res = await api(`/admin/api/users/${value}/clear-perms`, { method: 'POST', body: {} });
@@ -2931,6 +2983,18 @@ document.addEventListener('click', async (e) => {
     if (!res.ok) return toast(res.message, true);
     toast('计费设置已保存'); return refreshState();
   }
+  if (action === 'save-ttl-policy') {
+    const creditTtlDays = {};
+    document.querySelectorAll('[data-ttl]').forEach((el) => { creditTtlDays[el.dataset.ttl] = Math.max(1, Math.floor(Number(el.value) || 1)); });
+    const body = {
+      creditTtlDays,
+      planExpirePolicy: $('#planExpirePolicy')?.value || 'downgrade',
+      lowCreditAlert: Math.max(0, Number($('#lowCreditAlert')?.value) || 0),
+    };
+    const res = await api('/admin/api/settings', { method: 'POST', body });
+    if (!res.ok) return toast(res.message, true);
+    toast('有效期与到期策略已保存'); return refreshState();
+  }
   if (action === 'unban-ip') {
     const res = await api('/admin/api/security/unban-ip', { method: 'POST', body: { ip: value } });
     if (!res.ok) return toast(res.message, true);
@@ -3065,6 +3129,13 @@ setInterval(tickUptime, 1000);
 document.addEventListener('change', (e) => {
   if (e.target?.id === 'tryApi') {
     state.tryApi = e.target.value;
+    renderView();
+    return;
+  }
+  if (e.target?.id === 'ledgerFilter' || e.target?.id === 'ledgerType') {
+    state.ledgerFilter = $('#ledgerFilter')?.value.trim() || '';
+    state.ledgerType = $('#ledgerType')?.value || 'all';
+    state.pages = {};
     renderView();
     return;
   }

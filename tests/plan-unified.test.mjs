@@ -69,5 +69,5 @@ test('前端统一套餐源、权限清除与天气在线体验', () => {
   assert.match(app, /data-action="delete-plan"/);
   assert.match(app, /tryApi === 'weather'/);
   assert.match(app, /\/api\/weather\?\$\{qs\}/);
-  assert.match(app, /注册 90 天/);
+  assert.match(app, /registerDays \?\? 90/);
 });

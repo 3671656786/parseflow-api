@@ -158,6 +158,15 @@ if (process.env.PF_UI_SESSION) {
   checks++;
   const gd = grp.result?.result?.value || {};
   if (!gd.txt.includes('按用户设置') || !gd.txt.includes('默认并发') || gd.hasDate || gd.sw > gd.vw + 1) { failures++; console.log(`✗ 默认用户组展示 @390px -> ${JSON.stringify(gd)}`); }
+  const tl = await send('Runtime.evaluate', {
+    expression: `(() => ({ txt: document.getElementById('app')?.innerText || '', inputs: document.querySelectorAll('[data-ttl]').length, sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+    returnByValue: true,
+  });
+  const tld = tl.result?.result?.value || {};
+  checks++;
+  if (!tld.txt.includes('积分有效期与到期策略') || tld.inputs !== 5 || tld.sw > tld.vw + 1) {
+    failures++; console.log(`✗ 积分有效期可视化配置 @390px -> ${JSON.stringify({ inputs: tld.inputs, sw: tld.sw, vw: tld.vw })}`);
+  }
 }
 
 // 首页累计运行时间卡片 + 插件完整文档展示（手机视口）
@@ -280,7 +289,7 @@ if (process.env.PF_UI_SESSION) {
   });
   checks++;
   const crd = cr.result?.result?.value || {};
-  if (!crd.txt.includes('积分状态与有效期') || !crd.txt.includes('签到') || crd.sw > crd.vw + 1) {
+  if (!crd.txt.includes('积分状态与有效期') || !crd.txt.includes('签到') || !crd.txt.includes('导出 CSV') || !crd.txt.includes('预计可用天数') || crd.sw > crd.vw + 1) {
     failures++; console.log(`✗ 积分状态与有效期 @390px -> ${JSON.stringify(crd).slice(0, 180)}`);
   }
 

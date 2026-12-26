@@ -6,12 +6,13 @@ import {
   listKeys, publicKeyView, createKey, getKeyById, revealKey, updateKey, deleteKey,
   listLogs, clearLogs, getSettings, chargeCredits, apiCost, effectiveCost, minApiCost,
   publicUserView, ensureInviteCode, listUsers, appendLog, usableCredits, getUserById, roundCredits,
-  creditLotsView, ensurePlanReset,
+  creditLotsView, ensurePlanReset, checkCreditExpiryAlerts,
 } from '../store.mjs';
 import { audit } from '../audit.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
 import { publicApiList, getApiByPath } from '../registry/index.mjs';
-import { publicBilling, redeemInvite, recordLedgerEntry, billing } from '../billing.mjs';
+import { publicBilling, redeemInvite, recordLedgerEntry, billing, usageForecast } from '../billing.mjs';
+import { sendMail, smtpConfig } from '../mailer.mjs';
 import { checkinStatus, performCheckin } from '../checkin.mjs';
 import { listWebhooks, addWebhook, deleteWebhook } from '../webhooks.mjs';
 import { listTasks, addTask, deleteTask, runTaskNow } from '../scheduler.mjs';
@@ -296,13 +297,26 @@ export async function handleUserApi(req, res, url) {
   if (path === '/api/user/credits' && method === 'GET') {
     ensurePlanReset(user);
     const fresh = getUserById(user.id) || user;
+    const alerts = checkCreditExpiryAlerts(fresh);
+    const st = getSettings();
+    const tc = st.creditTtlDays || {};
+    if (alerts.length && smtpConfig().enabled && fresh.email) {
+      for (const a of alerts) {
+        void sendMail(fresh.email, `ParseFlow 积分即将到期提醒（${a.days} 天）`,
+          `您好 ${fresh.username}，您有 ${a.amount} 积分将在 ${a.days} 天内到期（${new Date(a.expireAt).toLocaleString('zh-CN')}），来源：${a.sources.join('、')}。请及时使用。`
+        ).catch(() => {});
+      }
+    }
     return send(200, okEnvelope({
       data: {
         credits: usableCredits(fresh),
         lots: creditLotsView(fresh),
         plan: fresh.plan || null,
-        plans: (getSettings().plans || []).filter((p) => p.enabled !== false),
-        ttlRules: { checkinDays: 7, inviteDays: 90, registerDays: 60, planDays: 30, otherDays: 30 },
+        plans: (billing().plans || []).filter((p) => p.enabled !== false),
+        ttlRules: { checkinDays: tc.checkin ?? 7, inviteDays: tc.invite ?? 90, registerDays: tc.register ?? 90, planDays: tc.plan ?? 30, otherDays: tc.other ?? 30 },
+        alerts,
+        forecast: usageForecast(fresh.id),
+        ledger: publicBilling(fresh.id, false).ledger,
       },
       api: 'user.credits', version: '1.0', elapsedMs: 0, rid,
     }));

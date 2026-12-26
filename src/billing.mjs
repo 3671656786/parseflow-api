@@ -475,3 +475,31 @@ export function publicBilling(userId = null, isAdmin = false) {
     ledger: userId ? b.ledger.filter((l) => l.userId === userId).slice(0, 100) : b.ledger.slice(0, 200),
   };
 }
+
+/** 近 7 天用量预测与低余额告警 */
+export function usageForecast(userId, now = Date.now()) {
+  const b = billing();
+  const start = now - 7 * 86400_000;
+  let spent = 0;
+  const byDay = new Map();
+  for (const l of b.ledger || []) {
+    if (l.userId !== userId || Number(l.delta) >= 0 || Number(l.at || 0) < start) continue;
+    const v = Math.abs(Number(l.delta) || 0);
+    spent += v;
+    const day = new Date(l.at).toISOString().slice(0, 10);
+    byDay.set(day, (byDay.get(day) || 0) + v);
+  }
+  const avgDaily = roundCredits(spent / 7);
+  const user = getUserById(userId);
+  const balance = user ? usableCredits(user) : 0;
+  const threshold = Math.max(0, Number(getSettings().lowCreditAlert) || 0);
+  return {
+    spent7d: roundCredits(spent),
+    avgDaily,
+    days: [...byDay.entries()].sort((a, c) => a[0].localeCompare(c[0])).map(([day, cost]) => ({ day, cost: roundCredits(cost) })),
+    balance,
+    estimatedDaysLeft: avgDaily > 0 ? Math.round((balance / avgDaily) * 10) / 10 : null,
+    lowCredit: balance <= threshold,
+    threshold,
+  };
+}
