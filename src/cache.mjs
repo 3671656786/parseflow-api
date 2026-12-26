@@ -51,6 +51,32 @@ export async function withPlatformSlot(platform, fn) {
   }
 }
 
+/** 用户组并发上限（limit<=0 表示不限） */
+const userActive = new Map();
+const userWaiters = new Map();
+
+export async function withUserSlot(userId, limit, fn) {
+  const max = Number(limit) || 0;
+  if (max <= 0) return fn();
+  const key = String(userId || 'anonymous');
+  const cur = userActive.get(key) || 0;
+  if (cur >= max) {
+    await new Promise((resolve) => {
+      const q = userWaiters.get(key) || [];
+      q.push(resolve);
+      userWaiters.set(key, q);
+    });
+  }
+  userActive.set(key, (userActive.get(key) || 0) + 1);
+  try {
+    return await fn();
+  } finally {
+    userActive.set(key, Math.max(0, (userActive.get(key) || 0) - 1));
+    const q = userWaiters.get(key);
+    if (q?.length) q.shift()();
+  }
+}
+
 export function concurrencyStats() {
-  return { maxPerPlatform: MAX_CONCURRENCY, active: Object.fromEntries(active) };
+  return { maxPerPlatform: MAX_CONCURRENCY, active: Object.fromEntries(active), users: Object.fromEntries(userActive) };
 }

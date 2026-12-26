@@ -1,6 +1,6 @@
 /** 安全与审计：TOTP 2FA、登录/操作审计、风险 IP 自动封禁 */
 import { createHmac, randomBytes } from 'node:crypto';
-import { db, saveDb, appendLog, getSettings, updateSettings } from './store.mjs';
+import { db, saveDb, appendLog, getSettings, updateSettings, isIpBanned, addTempIpBan } from './store.mjs';
 
 const AUDIT_MAX = 1000;
 
@@ -84,11 +84,13 @@ export function recordFailedLogin(ip) {
   failures.set(ip, rec);
   const settings = getSettings();
   const threshold = Number(settings.autoBanThreshold) || 10;
-  if (rec.count >= threshold && !settings.ipBlacklist.includes(ip)) {
-    updateSettings({ ipBlacklist: [...settings.ipBlacklist, ip] });
+  if (rec.count >= threshold && !isIpBanned(ip, settings)) {
+    const durationMs = Number(settings.autoBanDurationMs) || 3600_000;
+    addTempIpBan(ip, durationMs, `连续登录失败 ${rec.count} 次`);
     appendLog({
       id: randomBytes(6).toString('hex'), at: now, userId: '', username: '', api: 'security.auto-ban',
-      method: 'LOGIN', status: 403, ok: false, code: 40300, message: `连续登录失败 ${rec.count} 次，自动封禁 IP`,
+      method: 'LOGIN', status: 403, ok: false, code: 40300,
+      message: `连续登录失败 ${rec.count} 次，自动封禁 IP（${Math.round(durationMs / 60000)} 分钟后自动解除）`,
       elapsedMs: 0, creditsCost: 0, ip,
     });
     audit({ action: 'security.auto-ban', target: ip, result: 'blocked' });

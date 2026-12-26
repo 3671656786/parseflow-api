@@ -1,7 +1,9 @@
 /** 开放接口分发：/api/v1/* —— 总开关 → 鉴权 → 三级限流 → 积分 → 注册表路由 → 统一信封 → 日志 */
 import { config } from '../config.mjs';
 import { extractBearer } from '../auth.mjs';
-import { findKeyBySecretAsync, getUserById, touchKey, appendLog, chargeCredits, getSettings, effectiveCost, minApiCost, usableCredits } from '../store.mjs';
+import { findKeyBySecretAsync, getUserById, touchKey, appendLog, chargeCredits, getSettings, usableCredits, isIpBanned } from '../store.mjs';
+import { resolveUserGroup, priceBreakdown } from '../pricing.mjs';
+import { withUserSlot } from '../cache.mjs';
 import { recordLedgerEntry } from '../billing.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
 import { corsHeaders, sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp } from '../http.mjs';
@@ -51,7 +53,7 @@ export async function handleOpenApi(req, res, url) {
   if (!settings.apiEnabled) {
     return finish(503, errEnvelope({ code: 50300, message: 'API 服务已由管理员暂停', rid }));
   }
-  if (Array.isArray(settings.ipBlacklist) && settings.ipBlacklist.includes(ip)) {
+  if (isIpBanned(ip, settings)) {
     return finish(403, errEnvelope({ code: 40300, message: '来源 IP 已被拉黑', rid }));
   }
 
@@ -84,9 +86,10 @@ export async function handleOpenApi(req, res, url) {
     return finish(403, errEnvelope({ code: 40304, message: '来源 IP 不在该密钥白名单内', rid }));
   }
 
-  // 2) 三级限流：全局 QPS → 用户 QPS → Key QPS
+  // 2) 三级限流：全局 QPS → 用户/用户组 QPS → Key QPS
+  const group = resolveUserGroup(settings, user);
   const globalLimit = takeRateToken('global', settings.globalQps);
-  const userQps = user.role === 'admin' && !user.qps ? 0 : (user.qps || settings.defaultQps);
+  const userQps = user.role === 'admin' && !user.qps ? 0 : (user.qps || group.rateLimit || settings.defaultQps);
   const userLimit = takeRateToken(`user:${user.id}`, userQps);
   const keyLimit = takeRateToken(`key:${key.id}`, key.rateLimit || user.defaultKeyRateLimit || config.defaultRateLimit);
   const rateHeaders = {
@@ -120,8 +123,8 @@ export async function handleOpenApi(req, res, url) {
     return finish(405, errEnvelope({ code: 40501, message: `方法不允许：${api.path} 仅支持 ${api.methods.join(' / ')}`, rid }), rateHeaders);
   }
 
-  // 4) 积分预检（管理员账号不计积分；解析接口先按最低可能价格预检，成功后按平台定价扣费）
-  const minCost = user.role === 'admin' ? 0 : minApiCost(settings, api.id);
+  // 4) 积分预检（按最低可能价格：缓存命中 5% + 最优折扣）
+  const minCost = user.role === 'admin' ? 0 : priceBreakdown(settings, user, api.id, null, { cached: true }).cost;
   const availableCredits = usableCredits(user);
   if (minCost > 0 && settings.strictCredits && availableCredits < minCost) {
     return finish(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: availableCredits, cost: minCost }, meta: { creditsCost: 0, creditsRemaining: availableCredits } }), rateHeaders);
@@ -143,20 +146,22 @@ export async function handleOpenApi(req, res, url) {
     return finish(e.status || 400, errEnvelope({ code: 40003, message: e.message || '参数解析失败', rid }), rateHeaders);
   }
 
-  // 6) 执行 & 成功后扣积分（解析接口按平台定价，其余按接口定价）
+  // 6) 执行（受用户组并发上限约束）& 成功后按实时价/缓存价扣费
   try {
-    const result = await api.handler({ params, req, key, user, method });
+    const result = await withUserSlot(user.id, group.concurrency, () => api.handler({ params, req, key, user, method }));
     const status = result.status || 200;
     const elapsedMs = Date.now() - started;
     const success = status >= 200 && status < 300;
-    const cost = user.role === 'admin' ? 0 : effectiveCost(settings, api.id, result.data || null);
+    const cached = api.id === 'media.parse' && result.data?.cached === true;
+    const pricing = priceBreakdown(settings, user, api.id, result.data || null, { cached });
+    const cost = pricing.cost;
     let charged = 0;
     if (success && cost > 0) {
       const charge = chargeCredits(user.id, cost);
       if (!charge.ok) {
         return finish(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: user.credits, cost }, meta: { creditsCost: 0, creditsRemaining: usableCredits(getUserById(user.id) || user) } }), rateHeaders);
       }
-      recordLedgerEntry(user.id, -cost, `API 调用：${api.id}`, key.name);
+      recordLedgerEntry(user.id, -cost, `API 调用：${api.id}${cached ? '（缓存）' : ''}`, key.name);
       charged = cost;
       finish._creditsCost = cost;
     }
@@ -174,6 +179,7 @@ export async function handleOpenApi(req, res, url) {
         message: result.message,
         creditsCost: charged,
         creditsRemaining: remainingCredits,
+        pricing,
       });
     } else {
       body = errEnvelope({

@@ -15,6 +15,18 @@ import { listWebhooks, addWebhook, deleteWebhook } from '../webhooks.mjs';
 import { listTasks, addTask, deleteTask, runTaskNow } from '../scheduler.mjs';
 import { buildAnalytics } from '../analytics.mjs';
 import { cacheStats, cacheClear } from '../cache.mjs';
+import { resolveUserGroup, bestDiscount, proxyCharge } from '../pricing.mjs';
+
+const PROXY_REFERERS = {
+  blbl: 'https://www.bilibili.com/',
+  dy: 'https://www.douyin.com/',
+  xhs: 'https://www.xiaohongshu.com/',
+  ks: 'https://www.kuaishou.com/',
+  toutiao: 'https://www.toutiao.com/',
+  tt: 'https://www.tiktok.com/',
+  x: 'https://x.com/',
+  tg: 'https://t.me/',
+};
 
 export async function handleUserApi(req, res, url) {
   const rid = requestId();
@@ -23,6 +35,86 @@ export async function handleUserApi(req, res, url) {
   const send = (status, body) => sendJson(res, status, body, { 'X-Request-Id': rid });
   const user = currentSessionUser(req);
   if (!user) return send(401, errEnvelope({ code: 40101, message: '请先登录', rid }));
+
+  // 代理下载：按实际传输字节数扣费（不预扣、不多扣、精确到 0.0001）
+  if (path === '/api/user/proxy-download' && method === 'GET') {
+    const st = getSettings();
+    const group = resolveUserGroup(st, user);
+    if (st.proxyEnabled === false || group.proxyEnabled === false) {
+      return send(403, errEnvelope({ code: 40305, message: '当前用户组或站点未开启代理下载', rid }));
+    }
+    const rawUrl = String(url.searchParams.get('url') || '').trim();
+    const platform = String(url.searchParams.get('platform') || '').trim();
+    let target;
+    try { target = new URL(rawUrl); } catch { return send(400, errEnvelope({ code: 40001, message: '无效的下载链接', rid })); }
+    if (!/^https?:$/i.test(target.protocol)) return send(400, errEnvelope({ code: 40001, message: '仅支持 http(s) 直链', rid }));
+    const isPrivate = (h) => /^(localhost|::1|0\.0\.0\.0)$/i.test(h) || h.endsWith('.local')
+      || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+    if (isPrivate(target.hostname)) return send(403, errEnvelope({ code: 40300, message: '不允许代理访问内网地址', rid }));
+
+    const available = usableCredits(user);
+    if (available < 0.0001) return send(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid }));
+
+    const referer = PROXY_REFERERS[platform] || '';
+    const headers = { 'User-Agent': 'Mozilla/5.0' };
+    if (referer) headers.Referer = referer;
+    let upstream = null;
+    for (let hop = 0; hop < 4; hop++) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 30000);
+      try {
+        upstream = await fetch(target, { headers, redirect: 'manual', signal: ctrl.signal });
+      } finally { clearTimeout(timer); }
+      if ([301, 302, 303, 307, 308].includes(upstream.status) && upstream.headers.get('location')) {
+        target = new URL(upstream.headers.get('location'), target);
+        if (!/^https?:$/i.test(target.protocol) || isPrivate(target.hostname)) {
+          return send(403, errEnvelope({ code: 40300, message: '跳转目标不在允许范围', rid }));
+        }
+        continue;
+      }
+      break;
+    }
+    if (!upstream || !upstream.ok || !upstream.body) {
+      return send(422, errEnvelope({ code: 42203, message: `上游直链不可用（HTTP ${upstream?.status || 0}）`, rid }));
+    }
+    const maxBytes = Math.max(1, Number(st.proxyMaxMB) || 500) * 1024 * 1024;
+    const contentLen = Number(upstream.headers.get('content-length') || 0);
+    if (contentLen > maxBytes) return send(413, errEnvelope({ code: 41301, message: `文件超过代理上限 ${st.proxyMaxMB || 500} MB`, rid }));
+
+    const outHeaders = {
+      'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
+      'Content-Disposition': `attachment; filename="parseflow-${Date.now()}"`,
+      'Cache-Control': 'no-store',
+      'X-Request-Id': rid,
+    };
+    if (contentLen > 0) outHeaders['Content-Length'] = String(contentLen);
+    res.writeHead(200, outHeaders);
+    let sent = 0;
+    try {
+      const reader = upstream.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (sent + value.length > maxBytes) { try { await reader.cancel(); } catch {} break; }
+        if (!res.write(Buffer.from(value))) {
+          await new Promise((r) => res.once('drain', r));
+        }
+        sent += value.length;
+      }
+    } catch { /* 客户端中断时按已发送字节结算 */ }
+    finally {
+      try { res.end(); } catch {}
+      const cost = proxyCharge(sent, st, user);
+      if (cost > 0) {
+        const actual = Math.min(cost, available);
+        const charge = chargeCredits(user.id, actual);
+        if (charge.ok) {
+          recordLedgerEntry(user.id, -actual, `代理下载 ${(sent / 1048576).toFixed(2)} MB`, `proxy:${rid}`);
+        }
+      }
+    }
+    return;
+  }
 
   let body = {};
   if (method === 'POST') {
@@ -41,6 +133,7 @@ export async function handleUserApi(req, res, url) {
         apis: publicApiList(),
         baseUrl: baseUrlOf(req),
         settings: getSettings(),
+        group: resolveUserGroup(getSettings(), user),
         stats: {
           totalCalls: keys.reduce((a, k) => a + (k.calls || 0), 0),
           successCalls: logs.filter((l) => l.ok).length,

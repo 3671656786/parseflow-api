@@ -2,7 +2,7 @@
  * 高并发压力测试（零依赖）：
  * 多用户注册/登录、并发 Key 创建、高并发开放 API 调用、并发积分扣减一致性、
  * 并发兑换码防超发、教程 ZIP 限流与恢复能力。
- * 运行：node scripts/stress-test.mjs [并发数=200]
+ * 运行：node scripts/stress-test.mjs [并发数=10000]
  */
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -13,7 +13,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const TOTAL = Math.max(100, Number(process.argv[2] || 200));
+const TOTAL = Math.max(100, Number(process.argv[2] || 10000));
+const BATCH = Math.max(50, Number(process.env.STRESS_BATCH || 500));
+async function runBatched(total, batch, fn) {
+  const out = [];
+  for (let i = 0; i < total; i += batch) {
+    const part = await Promise.all(Array.from({ length: Math.min(batch, total - i) }, (_, j) => fn(i + j)));
+    out.push(...part);
+  }
+  return out;
+}
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-stress-'));
 
 function freePort() {
@@ -100,7 +109,7 @@ try {
   // 放开限流阈值，让压测聚焦并发一致性而非业务 QPS 上限
   const cfg = await req('/admin/api/settings', {
     method: 'POST', token: adminToken,
-    body: { globalQps: 100000, defaultQps: 100000, dailyRegisterLimit: 5000, strictCredits: true },
+    body: { globalQps: 100000, defaultQps: 100000, defaultCredits: 100000, dailyRegisterLimit: 5000, strictCredits: true },
   });
   assert.equal(cfg.status, 200);
   log('启动与配置', { startupMs, port: PORT, targetConcurrency: TOTAL });
@@ -132,11 +141,11 @@ try {
   // 3) 高并发开放 API 调用（成功扣费路径 + 失败不扣费路径混合）
   const inspectUrl = `http://127.0.0.1:${cdnPort}/demo.mp4`;
   const tApi = Date.now();
-  const apiCalls = await Promise.all(Array.from({ length: TOTAL }, (_, i) =>
+  const apiCalls = await runBatched(TOTAL, BATCH, (i) =>
     req('/api/v1/media/inspect', {
       method: 'POST', key: secrets[i % secrets.length],
       body: { url: inspectUrl, platform: 'blbl' },
-    })));
+    }));
   const apiMs = Date.now() - tApi;
   const okCalls = apiCalls.filter((r) => r.status === 200);
   const serverErrors = apiCalls.filter((r) => r.status >= 500);
@@ -195,13 +204,13 @@ try {
 
   // 7) 混合压力：随机用户并发调用 + 读取用户中心 + 公开接口
   const tMix = Date.now();
-  const mix = await Promise.all(Array.from({ length: TOTAL }, (_, i) => {
+  const mix = await runBatched(TOTAL, BATCH, (i) => {
     const kind = i % 4;
     if (kind === 0) return req('/api/v1/media/inspect', { method: 'POST', key: secrets[i % secrets.length], body: { url: inspectUrl, platform: 'dy' } });
     if (kind === 1) return req('/api/auth/public');
     if (kind === 2) return req('/api/user/state', { token: tokens[i % tokens.length] });
     return req('/api/v1/media/parse', { method: 'POST', key: secrets[i % secrets.length], body: { text: 'https://unknown.invalid/stress' } });
-  }));
+  });
   const mix5xx = mix.filter((r) => r.status >= 500);
   assert.equal(mix5xx.length, 0, '混合压力下不应出现 5xx');
   const health = await fetch(`${BASE}/health`);

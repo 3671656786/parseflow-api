@@ -127,8 +127,15 @@ curl -G "$API_BASE_URL/api/v1/media/parse" \
 | `version` | string | 接口版本 |
 | `elapsedMs` | number | 本次请求耗时（毫秒） |
 | `rateLimit` | object | 当前密钥限流信息（`limit` / `remaining`） |
-| `creditsCost` | number | 本次调用消耗积分（失败为 0） |
+| `creditsCost` | number | 本次调用消耗积分（现价，失败为 0，精确到 0.0001） |
 | `creditsRemaining` | number | 本次调用后账号剩余可用积分 |
+| `cached` | boolean | 是否命中 5 分钟热点缓存 |
+| `originalCost` | number | 原价消耗（未打折前） |
+| `listedCost` | number | 折后实时价（缓存命中前） |
+| `discount` | number | 生效折扣乘数（如 0.5 = 5 折） |
+| `discountSource` | string | `global`（全局活动）/ `group`（用户组）/ `none` / `admin` |
+| `groupId` / `groupName` | string | 生效用户组 |
+| `pricing` | object | 完整价格明细（含 `cacheFactor`） |
 
 ## 三、HTTP 状态码与错误码
 
@@ -153,7 +160,10 @@ curl -G "$API_BASE_URL/api/v1/media/parse" \
 - **三级 QPS 限流**：全局 QPS → 账号 QPS → 单密钥 QPS；响应头 `X-RateLimit-Limit`、`X-RateLimit-Remaining` 与 `X-Request-Id`。遇 429 请做指数退避重试。
 - **计费**：仅成功扣费，失败/限流/鉴权错误 `creditsCost = 0`。媒体解析优先按「平台单独定价」，未配置则按接口基础价；可在「实时价格」页逐项查看。
 - **Webhook**：每条成功推送消耗积分（默认 1 积分/条，以实时价格为准；推送失败不扣费、积分不足不推送）。
-- **缓存**：相同链接默认缓存 5 分钟，`skipCache: true` 可跳过。
+- **缓存**：相同链接默认缓存 5 分钟，`skipCache: true` 可跳过；**命中缓存按实时价格的 5% 扣费**（精确到 0.0001）。
+- **折扣与用户组**：全局折扣活动与用户组专属折扣**不叠加，取折扣更高者**；管理员可在「管理后台 → 用户组与折扣」设置折扣、限流、并发、到期时间并手动调整用户归属。
+- **代理下载**：网站解析结果提供「代理下载」，按实际传输字节数扣费（默认 1 积分/MB，管理员可调），不预扣、不多扣、精确到 0.0001。
+- **并发提升**：如需更高并发 / QPS，可联系管理员按需调整用户组。
 - **安全建议**：密钥只放服务端；按业务创建多个密钥分别设置 QPS/单日额度/IP 白名单/有效期；开启账号 2FA；不要把密钥提交到 Git。
 
 ## 五、完整可以直接使用的示例

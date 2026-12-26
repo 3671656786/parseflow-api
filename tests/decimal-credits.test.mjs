@@ -18,11 +18,15 @@ function isolated(code, tmp, extra = {}) {
   });
 }
 
-test('积分精度统一为 0.01 且消除浮点误差', () => {
+test('积分精度统一为 0.0001 且消除浮点误差', () => {
   assert.equal(roundCredits(0.1 + 0.2), 0.3);
-  assert.equal(roundCredits(1.005), 1.01);
-  assert.equal(roundCredits('0.01'), 0.01);
-  assert.equal(roundCredits(-0.001), 0);
+  assert.equal(roundCredits(1.005), 1.005);
+  assert.equal(roundCredits(0.0001 * 3), 0.0003);
+  assert.equal(roundCredits(0.00005), 0.0001);
+  assert.equal(roundCredits('0.0001'), 0.0001);
+  assert.equal(roundCredits(-0.001), -0.001);
+  assert.equal(roundCredits(-0.00001), 0);
+  assert.equal(roundCredits(-3), -3);
   assert.equal(roundCredits('abc'), 0);
 });
 
@@ -98,5 +102,5 @@ test('前端批量填充支持勾选指定项与 0.01 精度', () => {
   assert.match(app, /data-batch-all="api"/);
   assert.match(app, /data-batch-all="platform"/);
   assert.match(app, /clear-selected-platform-cost/);
-  assert.match(app, /step="0\.01"/);
+  assert.match(app, /step="0\.0001"/);
 });

@@ -33,8 +33,17 @@ export const DEFAULT_SETTINGS = {
   // Webhook 推送：每条成功推送消耗的积分（管理员可修改，0 = 免费）
   webhookCostPerDelivery: 1,
   strictCredits: true,
+  // 用户组 / 折扣 / 缓存价 / 代理下载
+  groups: [],
+  discounts: [],
+  cacheCostFactor: 0.05, // 缓存命中按实时价 5% 扣费
+  proxyEnabled: true,
+  proxyCreditPerMB: 1,   // 每 1MB 实际下载消耗 1 积分（按实际字节扣，不预扣、不多扣）
+  proxyMaxMB: 500,
   ipBlacklist: [],
+  ipBanExpires: {}, // 自动封禁 IP → 到期时间戳（默认 1 小时后自动解除）
   autoBanThreshold: 10,
+  autoBanDurationMs: 3600_000,
   // 邮箱验证码安全策略（发送节流 + 校验防爆破）
   emailCooldownSeconds: 60,
   emailHourlyLimit: 5,
@@ -63,22 +72,24 @@ export const DEFAULT_SETTINGS = {
   ],
 };
 
-/** 积分统一保留 2 位小数（精确到 0.01），消除浮点误差 */
+/** 积分统一保留 4 位小数（精确到 0.0001），消除浮点误差 */
 export function roundCredits(n) {
   const v = Number(n);
   if (!Number.isFinite(v)) return 0;
-  const r = Math.round((v + Number.EPSILON) * 100) / 100;
-  return r === 0 ? 0 : r;
+  const r = Math.round((v + Number.EPSILON) * 10000) / 10000;
+  return Math.abs(r) < 0.0001 ? 0 : r;
 }
 
 const CREDIT_SETTINGS = new Set([
   'defaultCredits', 'creditCostPerCall', 'webhookCostPerDelivery',
   'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax',
+  'cacheCostFactor', 'proxyCreditPerMB',
 ]);
 const NUMERIC_SETTINGS = new Set([
   'dailyRegisterLimit', 'defaultCredits', 'defaultQps', 'globalQps', 'creditCostPerCall', 'webhookCostPerDelivery',
   'autoBanThreshold', 'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax',
   'emailCooldownSeconds', 'emailHourlyLimit', 'ipEmailHourlyLimit', 'emailCodeTtlMinutes', 'emailCodeMaxAttempts',
+  'autoBanDurationMs', 'proxyMaxMB',
 ]);
 const BOOLEAN_SETTINGS = new Set([
   'apiEnabled', 'homepageEnabled', 'demoEnabled', 'registrationEnabled', 'strictCredits', 'checkinEnabled',
@@ -796,10 +807,59 @@ export function updateSettings(patch) {
       next.platformCosts = cur;
       continue;
     }
+    if (k === 'groups') {
+      const list = Array.isArray(v) ? v : [];
+      const ids = new Set(['default']);
+      next.groups = list.filter((g) => g && typeof g === 'object').map((g) => {
+        const id = String(g.id || '').trim().slice(0, 40);
+        if (!id || id === 'default' || ids.has(id)) return null;
+        ids.add(id);
+        return {
+          id,
+          name: String(g.name || id).trim().slice(0, 60),
+          discount: Math.min(1, Math.max(0.0001, roundCredits(Number(g.discount) || 1))),
+          rateLimit: Math.max(0, Math.floor(Number(g.rateLimit) || 0)),
+          concurrency: Math.max(0, Math.floor(Number(g.concurrency) || 0)),
+          dailyCalls: Math.max(0, Math.floor(Number(g.dailyCalls) || 0)),
+          dailyCredits: roundCredits(Math.max(0, Number(g.dailyCredits) || 0)),
+          maxKeys: Math.max(0, Math.floor(Number(g.maxKeys) || 0)),
+          cacheFactor: Math.min(1, Math.max(0.0001, roundCredits(Number(g.cacheFactor) || 0.05))),
+          proxyEnabled: g.proxyEnabled !== false,
+          expiresAt: Math.max(0, Math.floor(Number(g.expiresAt) || 0)),
+          note: String(g.note || '').slice(0, 200),
+          createdAt: Number(g.createdAt) || Date.now(),
+        };
+      }).filter(Boolean);
+      continue;
+    }
+    if (k === 'discounts') {
+      const list = Array.isArray(v) ? v : [];
+      next.discounts = list.filter((d) => d && typeof d === 'object').map((d) => ({
+        id: String(d.id || randomBytes(5).toString('hex')).slice(0, 40),
+        name: String(d.name || '').trim().slice(0, 60),
+        multiplier: Math.min(1, Math.max(0.0001, roundCredits(Number(d.multiplier) || 1))),
+        apiIds: Array.isArray(d.apiIds) ? [...new Set(d.apiIds.map((x) => String(x || '').trim()).filter(Boolean))] : [],
+        startsAt: Math.max(0, Math.floor(Number(d.startsAt) || 0)),
+        endsAt: Math.max(0, Math.floor(Number(d.endsAt) || 0)),
+        enabled: d.enabled !== false,
+        note: String(d.note || '').slice(0, 200),
+        createdAt: Number(d.createdAt) || Date.now(),
+      }));
+      continue;
+    }
     if (k === 'ipBlacklist') {
       next.ipBlacklist = Array.isArray(v)
         ? v.map((s) => String(s).trim()).filter(Boolean)
         : String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+      continue;
+    }
+    if (k === 'ipBanExpires') {
+      const clean = {};
+      for (const [ip, until] of Object.entries(v && typeof v === 'object' ? v : {})) {
+        const t = Number(until);
+        if (ip && Number.isFinite(t) && t > Date.now()) clean[String(ip).trim()] = t;
+      }
+      next.ipBanExpires = clean;
       continue;
     }
     if (k === 'announcement') {
@@ -850,6 +910,66 @@ export function updateSettings(patch) {
   d.settings = next;
   saveDb();
   return next;
+}
+
+/** 自动封禁 1 小时后到期，返回是否仍被封禁（同时清理过期项） */
+export function isIpBanned(ip, settings = null) {
+  const key = String(ip || '').trim();
+  if (!key) return false;
+  const st = settings || getSettings();
+  if (Array.isArray(st.ipBlacklist) && st.ipBlacklist.includes(key)) return true;
+  const expires = st.ipBanExpires || {};
+  const until = Number(expires[key]);
+  if (!until) return false;
+  if (until <= Date.now()) {
+    const d = db();
+    if (d.settings?.ipBanExpires?.[key]) {
+      delete d.settings.ipBanExpires[key];
+      saveDb();
+    }
+    return false;
+  }
+  return true;
+}
+
+export function addTempIpBan(ip, durationMs = 3600_000, reason = '连续登录失败') {
+  const key = String(ip || '').trim();
+  if (!key) return null;
+  const d = db();
+  if (!d.settings.ipBanExpires) d.settings.ipBanExpires = {};
+  const until = Date.now() + Math.max(60_000, Number(durationMs) || 3600_000);
+  d.settings.ipBanExpires[key] = until;
+  saveDb();
+  return { ip: key, until, reason };
+}
+
+export function unbanIp(ip) {
+  const key = String(ip || '').trim();
+  if (!key) return { ok: false, removed: 0 };
+  const d = db();
+  let removed = 0;
+  if (Array.isArray(d.settings.ipBlacklist) && d.settings.ipBlacklist.includes(key)) {
+    d.settings.ipBlacklist = d.settings.ipBlacklist.filter((x) => x !== key);
+    removed += 1;
+  }
+  if (d.settings.ipBanExpires?.[key]) {
+    delete d.settings.ipBanExpires[key];
+    removed += 1;
+  }
+  if (removed) saveDb();
+  return { ok: removed > 0, removed };
+}
+
+export function listBannedIps() {
+  const st = getSettings();
+  const now = Date.now();
+  const manual = new Set((st.ipBlacklist || []).map(String));
+  const expires = { ...(st.ipBanExpires || {}) };
+  const all = new Set([...manual, ...Object.keys(expires)]);
+  return [...all].map((ip) => {
+    const until = Number(expires[ip]) || 0;
+    return { ip, manual: manual.has(ip), until: until > now ? until : 0, remainingMs: until > now ? until - now : 0 };
+  }).sort((a, b) => (b.until || 1e15) - (a.until || 1e15) || a.ip.localeCompare(b.ip));
 }
 
 /** 按 API 取单次消耗积分；未单独配置时回退全局 creditCostPerCall */

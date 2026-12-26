@@ -3,7 +3,7 @@ import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp } 
 import { signSessionToken, currentSessionUser } from '../auth.mjs';
 import {
   getUserByName, getUserById, createUser, verifySecret, updateUser, takeSignupSlot, getSettings, publicUserView,
-  ensureInviteCode, findUserByInviteCode, roundCredits,
+  ensureInviteCode, findUserByInviteCode, roundCredits, isIpBanned,
 } from '../store.mjs';
 import { checkEmailSendRules, saveEmailCode, verifyEmailCode, consumeEmailCode, recordEmailSend } from '../otp-store.mjs';
 import { smtpConfig, sendMail, makeVerifyCode } from '../mailer.mjs';
@@ -11,6 +11,7 @@ import { audit, recordFailedLogin, clearFailedLogin, generateTotpSecret, totpUri
 import { ledger } from '../billing.mjs';
 import { publicApiList } from '../registry/index.mjs';
 import { getUptimeMs } from '../uptime.mjs';
+import { activeDiscounts, bestDiscount, priceBreakdown } from '../pricing.mjs';
 
 function setSessionCookie(res, token) {
   res.setHeader('Set-Cookie', `ap_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
@@ -52,6 +53,14 @@ export async function handleAuthApi(req, res, url) {
         smtpConfigured: smtpConfig().enabled,
         apis: publicApiList(),
         uptimeSeconds: Math.floor(getUptimeMs() / 1000),
+        pricing: {
+          cacheCostFactor: s.cacheCostFactor ?? 0.05,
+          proxyEnabled: s.proxyEnabled !== false,
+          proxyCreditPerMB: s.proxyCreditPerMB ?? 1,
+          proxyMaxMB: s.proxyMaxMB ?? 500,
+          discounts: activeDiscounts(s),
+          apiPrices: Object.fromEntries(publicApiList().map((a) => [a.id, priceBreakdown(s, null, a.id)])),
+        },
       },
       api: 'auth.public', version: '1.0', elapsedMs: 0, rid,
     }));
@@ -143,6 +152,7 @@ export async function handleAuthApi(req, res, url) {
 
   if (path === '/api/auth/login' && method === 'POST') {
     const ip = clientIp(req);
+    if (isIpBanned(ip)) return send(403, errEnvelope({ code: 40300, message: '来源 IP 已被临时封禁，请稍后再试或联系管理员解除', rid }));
     const user = getUserByName(body.username);
     if (!user || !verifySecret(body.password || '', user.passwordSalt, user.passwordHash)) {
       const banned = recordFailedLogin(ip);

@@ -111,7 +111,7 @@ for (const [route, expect] of routes) {
 // 逐一切换页面内标签页，检查溢出与渲染异常
 const tabCases = [
   ['/user', 'utab', ['overview', 'checkin', 'analytics', 'logs', 'keys', 'examples', 'cache', 'billing', 'webhooks', 'tasks', 'profile']],
-  ['/admin', 'atab', ['overview', 'analytics', 'logs', 'users', 'invites', 'settings', 'system']],
+  ['/admin', 'atab', ['overview', 'analytics', 'logs', 'users', 'groups', 'invites', 'settings', 'system']],
   ['/#/docs', 'dtab', ['spec', 'examples', 'try', 'faq']],
   ['/#/prices', 'price-filter', ['all', 'custom', 'builtin', 'ext']],
   ['/#/rankings', 'rank-range', ['today', 'week', 'month', 'year']],

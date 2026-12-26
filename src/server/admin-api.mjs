@@ -6,6 +6,7 @@ import {
   listUsers, publicUserView, createUser, updateUser, getUserById,
   listKeys, publicKeyView, getKeyById, updateKey, deleteKey,
   listLogs, clearLogs, getSettings, updateSettings, appendLog, roundCredits,
+  listBannedIps, unbanIp,
 } from '../store.mjs';
 import { publicApiList, getApiByPath } from '../registry/index.mjs';
 import { LOCAL_EXT_PLATFORMS } from '../engines/local-platforms.mjs';
@@ -23,6 +24,7 @@ import {
 } from '../maintenance.mjs';
 import { smtpConfig, sendMail } from '../mailer.mjs';
 import { reloadEnvFile } from '../config.mjs';
+import { normalizeGroups, activeDiscounts, bestDiscount, priceBreakdown } from '../pricing.mjs';
 import { otpBackendInfo } from '../otp-store.mjs';
 
 function csvCell(v) {
@@ -227,6 +229,38 @@ export async function handleAdminApi(req, res, url) {
   }
 
   // 系统维护：版本信息 / 备份 / 检查更新 / 安全更新 / 重启 / 导出
+  if (path === '/admin/api/groups' && method === 'GET') {
+    const st = getSettings();
+    return send(200, okEnvelope({ data: { groups: normalizeGroups(st), discounts: activeDiscounts(st), settings: { cacheCostFactor: st.cacheCostFactor, proxyEnabled: st.proxyEnabled, proxyCreditPerMB: st.proxyCreditPerMB, proxyMaxMB: st.proxyMaxMB } }, api: 'admin.groups', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/groups' && method === 'POST') {
+    const res = updateSettings({ groups: Array.isArray(body.groups) ? body.groups : [] });
+    audit({ action: 'system.groups.save', target: String(res.groups?.length || 0), ip: 'console' });
+    return send(200, okEnvelope({ data: { groups: normalizeGroups(res) }, api: 'admin.groups.save', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/groups/assign' && method === 'POST') {
+    const target = getUserById(String(body.userId || ''));
+    if (!target) return send(404, errEnvelope({ code: 40401, message: '用户不存在', rid }));
+    const gid = String(body.groupId || 'default').trim();
+    const valid = normalizeGroups(getSettings()).some((g) => g.id === gid);
+    if (!valid) return send(400, errEnvelope({ code: 40001, message: '用户组不存在或已过期', rid }));
+    updateUser(target.id, { groupId: gid });
+    audit({ action: 'system.groups.assign', target: target.username, result: gid, ip: 'console' });
+    return send(200, okEnvelope({ data: { userId: target.id, groupId: gid }, api: 'admin.groups.assign', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/discounts' && method === 'POST') {
+    const res = updateSettings({ discounts: Array.isArray(body.discounts) ? body.discounts : [] });
+    audit({ action: 'system.discounts.save', target: String(res.discounts?.length || 0), ip: 'console' });
+    return send(200, okEnvelope({ data: { discounts: activeDiscounts(res) }, api: 'admin.discounts.save', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/security/banned-ips' && method === 'GET') {
+    return send(200, okEnvelope({ data: { items: listBannedIps() }, api: 'admin.security.bannedIps', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/security/unban-ip' && method === 'POST') {
+    const r = unbanIp(String(body.ip || ''));
+    audit({ action: 'security.unbanIp', target: String(body.ip || ''), result: r.ok ? 'ok' : 'missing', ip: 'console' });
+    return send(200, okEnvelope({ data: r, api: 'admin.security.unbanIp', version: VERSION, elapsedMs: 0, rid }));
+  }
   if (path === '/admin/api/system' && method === 'GET') {
     return send(200, okEnvelope({
       data: {
@@ -247,6 +281,7 @@ export async function handleAdminApi(req, res, url) {
           return { configured: c.enabled, host: c.host, port: c.port, secure: c.secure, authMethod: c.authMethod || 'auto' };
         })(),
         otp: await otpBackendInfo(),
+        bannedIps: listBannedIps(),
       },
       api: 'admin.system', version: VERSION, elapsedMs: 0, rid,
     }));
