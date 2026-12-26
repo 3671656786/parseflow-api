@@ -25,8 +25,12 @@ test('用户唯一 8 位数字 UID：历史数据补齐、冲突修复、新建�
   assert.equal(new Set(uids).size, 4, 'UID 不重复');
   assert.equal(d.users.find((u) => u.id === 'a4').uid, '87654321', '已有合法 UID 保持不变');
 
-  const persisted = JSON.parse(fs.readFileSync(path.join(TMP, 'db.json'), 'utf8'));
-  assert.deepEqual(persisted.users.map((u) => u.uid), uids, '补齐结果已持久化');
+  const persistedUsers = [];
+  for (let i = 0; i < 16; i++) {
+    const f = path.join(TMP, `db.users.${i}.json`);
+    if (fs.existsSync(f)) persistedUsers.push(...JSON.parse(fs.readFileSync(f, 'utf8')));
+  }
+  assert.deepEqual(persistedUsers.map((u) => u.uid), uids, '补齐结果已持久化到用户分片');
 
   for (let i = 0; i < 20; i++) {
     const created = store.createUser({ username: `uiduser_${i}`, password: 'secret123' });

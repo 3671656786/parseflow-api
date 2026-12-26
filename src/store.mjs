@@ -12,10 +12,42 @@ const scryptAsync = promisify(scrypt);
 import { DATA_DIR, ensureDataDir, config } from './config.mjs';
 
 const FILES = {
-  db: path.join(DATA_DIR, 'db.json'),
+  db: path.join(DATA_DIR, 'db.json'),       // 元数据（settings / signups / checkins 等小字段）
+  logs: path.join(DATA_DIR, 'db.logs.json'),
+  audit: path.join(DATA_DIR, 'db.audit.json'),
   secret: path.join(DATA_DIR, 'secret.json'),
 };
+const USER_BUCKETS = 16;  // 用户按 ID 哈希分 16 桶，几万用户下扣费只重写 1/16 数据
+const KEY_BUCKETS = 8;    // 密钥分 8 桶
 const MAX_LOGS = 2000;
+const FULL_SYNC_MS = 5 * 60_000;
+const userBucketFile = (i) => path.join(DATA_DIR, `db.users.${i}.json`);
+const keyBucketFile = (i) => path.join(DATA_DIR, `db.keys.${i}.json`);
+
+function bucketOf(id, total) {
+  const s = String(id || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h % total;
+}
+
+const dirtyShards = new Set();
+/** 标记变更的数据分片，saveDb 仅重写脏分片，避免几万用户全量落盘 */
+export function markDirty(kind, item = null) {
+  if (kind === 'users') {
+    if (item?.id) dirtyShards.add('users:' + bucketOf(item.id, USER_BUCKETS));
+    else for (let i = 0; i < USER_BUCKETS; i++) dirtyShards.add('users:' + i);
+  } else if (kind === 'keys') {
+    if (item?.id) dirtyShards.add('keys:' + bucketOf(item.id, KEY_BUCKETS));
+    else for (let i = 0; i < KEY_BUCKETS; i++) dirtyShards.add('keys:' + i);
+  } else {
+    dirtyShards.add(kind);
+  }
+}
+function markAllDirty() {
+  markDirty('users'); markDirty('keys');
+  dirtyShards.add('logs'); dirtyShards.add('audit'); dirtyShards.add('meta');
+}
 
 export const DEFAULT_SETTINGS = {
   apiEnabled: true,
@@ -153,18 +185,110 @@ function ensureUserUids(d) {
   return changed;
 }
 
+function loadDb() {
+  if (fs.existsSync(userBucketFile(0))) {
+    // 分片模式：加载各分片并合并为内存视图（兼容所有现有读写代码）
+    const meta = readJson(FILES.db, {});
+    const users = [];
+    const keys = [];
+    for (let i = 0; i < USER_BUCKETS; i++) {
+      const part = readJson(userBucketFile(i), []);
+      if (Array.isArray(part)) users.push(...part);
+    }
+    for (let i = 0; i < KEY_BUCKETS; i++) {
+      const part = readJson(keyBucketFile(i), []);
+      if (Array.isArray(part)) keys.push(...part);
+    }
+    return { ...emptyDb(), ...meta, users, keys, logs: readJson(FILES.logs, []), audit: readJson(FILES.audit, []) };
+  }
+  const legacy = readJson(FILES.db, emptyDb());
+  return legacy;
+}
+
 export function db() {
   if (!cache) {
-    cache = readJson(FILES.db, emptyDb());
-    if (ensureUserUids(cache)) writeJson(FILES.db, cache);
+    cache = loadDb();
+    const changed = ensureUserUids(cache);
+    if (!fs.existsSync(userBucketFile(0))) {
+      // 首次启动自动从旧单文件平滑迁移到分片存储
+      writeAllShards(cache);
+      dirtyShards.clear();
+    } else if (changed) {
+      markDirty('users');
+    }
+    buildIndexes(cache);
+    ensureFullSync();
   }
   return cache;
+}
+
+let idxUserById = new Map();
+let idxUserByName = new Map();
+let idxKeyByIndex = new Map();
+let idxKeyById = new Map();
+
+function buildIndexes(d) {
+  idxUserById = new Map();
+  idxUserByName = new Map();
+  idxKeyByIndex = new Map();
+  idxKeyById = new Map();
+  for (const u of d.users || []) {
+    if (u.id) idxUserById.set(u.id, u);
+    if (u.username) idxUserByName.set(String(u.username).toLowerCase(), u);
+  }
+  for (const k of d.keys || []) {
+    if (k.id) idxKeyById.set(k.id, k);
+    if (k.index) {
+      let arr = idxKeyByIndex.get(k.index);
+      if (!arr) idxKeyByIndex.set(k.index, arr = []);
+      arr.push(k);
+    }
+  }
+}
+
+/** 创建/删除用户或密钥后重建内存索引，保证查询 O(1) 且结果准确 */
+export function rebuildIndexes() {
+  buildIndexes(db());
+}
+
+function writeMeta(d) {
+  const meta = { ...d };
+  delete meta.users; delete meta.keys; delete meta.logs; delete meta.audit;
+  writeJson(FILES.db, meta);
+}
+
+function writeAllShards(d) {
+  for (let i = 0; i < USER_BUCKETS; i++) {
+    writeJson(userBucketFile(i), (d.users || []).filter((u) => bucketOf(u.id, USER_BUCKETS) === i));
+  }
+  for (let i = 0; i < KEY_BUCKETS; i++) {
+    writeJson(keyBucketFile(i), (d.keys || []).filter((k) => bucketOf(k.id, KEY_BUCKETS) === i));
+  }
+  writeJson(FILES.logs, d.logs || []);
+  writeJson(FILES.audit, d.audit || []);
+  writeMeta(d);
 }
 
 export function saveDb() {
   const d = db();
   d.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}) };
-  writeJson(FILES.db, d);
+  if (dirtyShards.size === 0) { writeAllShards(d); return; }
+  for (const shard of [...dirtyShards]) {
+    if (shard.startsWith('users:')) {
+      const i = Number(shard.slice(6));
+      writeJson(userBucketFile(i), (d.users || []).filter((u) => bucketOf(u.id, USER_BUCKETS) === i));
+    } else if (shard.startsWith('keys:')) {
+      const i = Number(shard.slice(5));
+      writeJson(keyBucketFile(i), (d.keys || []).filter((k) => bucketOf(k.id, KEY_BUCKETS) === i));
+    } else if (shard === 'logs') {
+      writeJson(FILES.logs, d.logs || []);
+    } else if (shard === 'audit') {
+      writeJson(FILES.audit, d.audit || []);
+    } else if (shard === 'meta') {
+      writeMeta(d);
+    }
+  }
+  dirtyShards.clear();
 }
 
 export function hashSecret(secret, salt = randomBytes(16).toString('hex'), algo = 'scrypt') {
@@ -250,7 +374,7 @@ export function ensureAdmin() {
       admin.passwordHash = hash;
       synced = true;
     }
-    if (synced) saveDb();
+    if (synced) { markDirty('users', admin); rebuildIndexes(); saveDb(); }
     return { admin, generated: false, username: admin.username, synced };
   }
 
@@ -270,6 +394,8 @@ export function ensureAdmin() {
     lastLoginAt: null,
   };
   d.users.unshift(user);
+  markDirty('users', user);
+  rebuildIndexes();
   saveDb();
   return { admin: user, generated: true, password, username: user.username };
 }
@@ -281,12 +407,20 @@ export function listUsers() {
 }
 
 export function getUserById(id) {
-  return db().users.find((u) => u.id === id) || null;
+  db();
+  const hit = idxUserById.get(id);
+  if (hit && hit.id === id) return hit;
+  rebuildIndexes();
+  return idxUserById.get(id) || null;
 }
 
 export function getUserByName(username) {
+  db();
   const name = String(username || '').trim().toLowerCase();
-  return db().users.find((u) => u.username.toLowerCase() === name) || null;
+  const hit = idxUserByName.get(name);
+  if (hit && String(hit.username).toLowerCase() === name) return hit;
+  rebuildIndexes();
+  return idxUserByName.get(name) || null;
 }
 
 /* ───────────── 用户邀请码 ───────────── */
@@ -311,6 +445,7 @@ export function ensureInviteCode(user) {
   if (!user) return '';
   if (user.inviteCode) return user.inviteCode;
   user.inviteCode = generateInviteCode();
+  markDirty('users', user);
   saveDb();
   return user.inviteCode;
 }
@@ -361,6 +496,8 @@ export function createUser({ username, password, role = 'user', email = '', emai
     lastLoginAt: null,
   };
   d.users.push(user);
+  markDirty('users', user);
+  rebuildIndexes();
   saveDb();
   return user;
 }
@@ -378,6 +515,7 @@ export function updateUser(id, patch) {
       hit[k] = v;
     }
   }
+  markDirty('users', hit);
   saveDb();
   return hit;
 }
@@ -417,6 +555,7 @@ export function takeSignupSlot(ip) {
   if (!d.signups) d.signups = {};
   const count = d.signups[key] || 0;
   if (count >= limit) return false;
+  markDirty('meta');
   d.signups[key] = count + 1;
   // 只保留最近 7 天
   for (const k of Object.keys(d.signups)) {
@@ -430,13 +569,14 @@ export function takeSignupSlot(ip) {
 
 /** 可用积分：套餐积分过期后视为 0（creditsExpireAt 为空表示永久有效） */
 export function usableCredits(userOrId, persist = false) {
-  const d = db();
-  const user = typeof userOrId === 'string' ? d.users.find((u) => u.id === userOrId) : userOrId;
+  db();
+  const user = typeof userOrId === 'string' ? getUserById(userOrId) : userOrId;
   if (!user) return 0;
   if (user.creditsExpireAt && Number(user.creditsExpireAt) <= Date.now()) {
     if (persist) {
       user.credits = 0;
       user.creditsExpireAt = 0;
+      markDirty('users', user);
       saveDb();
     }
     return 0;
@@ -445,14 +585,15 @@ export function usableCredits(userOrId, persist = false) {
 }
 
 export function chargeCredits(userId, cost) {
-  const d = db();
-  const user = d.users.find((u) => u.id === userId);
+  db();
+  const user = getUserById(userId);
   if (!user) return { ok: false, reason: '用户不存在' };
   const available = usableCredits(user, true);
   const amount = roundCredits(cost);
   if (amount <= 0) return { ok: true, balance: available };
   if (available < amount) return { ok: false, reason: '积分不足', balance: available };
   user.credits = roundCredits(available - amount);
+  markDirty('users', user);
   scheduleDbSave();
   return { ok: true, balance: user.credits };
 }
@@ -495,6 +636,8 @@ export function createKey({ userId, name, note = '', rateLimit = 0, platforms = 
     calls: 0,
   };
   d.keys.unshift(record);
+  markDirty('keys', record);
+  rebuildIndexes();
   saveDb();
   return { record, secret };
 }
@@ -503,8 +646,13 @@ export function findKeyBySecret(secret) {
   const s = String(secret || '');
   if (!s.startsWith(KEY_PREFIX) || s.length < KEY_INDEX_LEN + 8) return null;
   const index = s.slice(0, KEY_INDEX_LEN);
-  const hit = (db().keys || []).find((k) => k.index === index && verifySecret(s, k.salt, k.hash, k.algo));
-  return hit || null;
+  db();
+  let list = idxKeyByIndex.get(index);
+  if (!list) { rebuildIndexes(); list = idxKeyByIndex.get(index); }
+  for (const k of list || []) {
+    if (verifySecret(s, k.salt, k.hash, k.algo)) return k;
+  }
+  return null;
 }
 
 /** 异步版 Key 鉴权：开放接口高并发路径使用，不阻塞事件循环 */
@@ -512,14 +660,21 @@ export async function findKeyBySecretAsync(secret) {
   const s = String(secret || '');
   if (!s.startsWith(KEY_PREFIX) || s.length < KEY_INDEX_LEN + 8) return null;
   const index = s.slice(0, KEY_INDEX_LEN);
-  for (const k of (db().keys || [])) {
-    if (k.index === index && await verifySecretAsync(s, k.salt, k.hash, k.algo)) return k;
+  db();
+  let list = idxKeyByIndex.get(index);
+  if (!list) { rebuildIndexes(); list = idxKeyByIndex.get(index); }
+  for (const k of list || []) {
+    if (await verifySecretAsync(s, k.salt, k.hash, k.algo)) return k;
   }
   return null;
 }
 
 export function getKeyById(id) {
-  return (db().keys || []).find((k) => k.id === id) || null;
+  db();
+  const hit = idxKeyById.get(id);
+  if (hit && hit.id === id) return hit;
+  rebuildIndexes();
+  return idxKeyById.get(id) || null;
 }
 
 /** 校验本人密码后解密返回密钥明文；历史无密文副本的密钥无法找回 */
@@ -539,6 +694,7 @@ export function updateKey(id, patch) {
   const hit = d.keys.find((k) => k.id === id);
   if (!hit) return null;
   Object.assign(hit, patch);
+  markDirty('keys', hit);
   saveDb();
   return hit;
 }
@@ -549,6 +705,7 @@ export function touchKey(id) {
   if (!hit) return;
   hit.calls = (hit.calls || 0) + 1;
   hit.lastUsedAt = Date.now();
+  markDirty('keys', hit);
   scheduleDbSave();
 }
 
@@ -557,6 +714,8 @@ export function deleteKey(id) {
   const next = d.keys.filter((k) => k.id !== id);
   if (next.length === d.keys.length) return false;
   d.keys = next;
+  markDirty('keys');
+  rebuildIndexes();
   saveDb();
   return true;
 }
@@ -638,6 +797,7 @@ export function recordEmailSend(email, ip = '') {
   d.emailSends.email[key] = [...pruneHours(d.emailSends.email[key], now), now];
   const ipKey = String(ip || '').trim();
   if (ipKey) d.emailSends.ip[ipKey] = [...pruneHours(d.emailSends.ip[ipKey], now), now];
+  markDirty('meta');
   saveDb();
 }
 
@@ -651,6 +811,7 @@ export function saveEmailCode(email, code, ttlMs = 10 * 60_000, scene = 'registe
     salt, hash, scene: String(scene || 'register'),
     attempts: 0, expireAt: Date.now() + ttlMs, sentAt: Date.now(),
   };
+  markDirty('meta');
   saveDb();
 }
 
@@ -667,6 +828,7 @@ export function verifyEmailCode(email, code, scene = 'register') {
   const maxAttempts = Math.max(1, Number(d.settings?.emailCodeMaxAttempts) || 3);
   if ((rec.attempts || 0) >= maxAttempts) {
     delete d.emailCodes[key];
+    markDirty('meta');
     saveDb();
     return false;
   }
@@ -676,6 +838,7 @@ export function verifyEmailCode(email, code, scene = 'register') {
     // 达到错误上限：直接作废该验证码（同时清除冷却，允许用户立即重新获取）
     delete d.emailCodes[key];
   }
+  markDirty('meta');
   saveDb();
   return false;
 }
@@ -684,6 +847,7 @@ export function verifyEmailCode(email, code, scene = 'register') {
 export function consumeEmailCode(email) {
   const d = db();
   if (d.emailCodes) delete d.emailCodes[emailCodeKey(email)];
+  markDirty('meta');
   saveDb();
 }
 
@@ -722,7 +886,7 @@ export function cleanupExpiredEmailCodes(now = Date.now()) {
       }
     }
   }
-  if (changed) saveDb();
+  if (changed) { markDirty('meta'); saveDb(); }
   return removed;
 }
 
@@ -735,6 +899,19 @@ export function listLogs({ userId = null, limit = 100 } = {}) {
 }
 
 let dbSaveTimer = null;
+let fullSyncTimer = null;
+
+/** 定期全量同步兜底：防止任何未标记脏分片的数据长期滞留内存 */
+function ensureFullSync() {
+  if (fullSyncTimer) return;
+  fullSyncTimer = setInterval(() => {
+    try {
+      writeAllShards(db());
+      dirtyShards.clear();
+    } catch (e) { console.error('[全量同步失败]', e); }
+  }, FULL_SYNC_MS);
+  fullSyncTimer.unref?.();
+}
 
 /** 高并发热路径合并落盘：内存状态立即生效，磁盘写入在 15ms 内合并为一次 */
 export function scheduleDbSave() {
@@ -751,7 +928,8 @@ export function flushDbSave() {
     clearTimeout(dbSaveTimer);
     dbSaveTimer = null;
   }
-  saveDb();
+  writeAllShards(db());
+  dirtyShards.clear();
 }
 
 export function appendLog(entry) {
@@ -759,6 +937,7 @@ export function appendLog(entry) {
   if (!d.logs) d.logs = [];
   d.logs.unshift(entry);
   if (d.logs.length > MAX_LOGS) d.logs.length = MAX_LOGS;
+  markDirty('logs');
   scheduleDbSave();
 }
 
@@ -772,6 +951,7 @@ process.on('exit', () => {
 export function clearLogs(userId = null) {
   const d = db();
   d.logs = userId ? (d.logs || []).filter((l) => l.userId !== userId) : [];
+  markDirty('logs');
   flushDbSave();
 }
 
@@ -912,6 +1092,7 @@ export function updateSettings(patch) {
   }
   if (next.checkinMax < next.checkinMin) next.checkinMax = next.checkinMin;
   d.settings = next;
+  markDirty('meta');
   saveDb();
   return next;
 }
@@ -929,6 +1110,7 @@ export function isIpBanned(ip, settings = null) {
     const d = db();
     if (d.settings?.ipBanExpires?.[key]) {
       delete d.settings.ipBanExpires[key];
+      markDirty('meta');
       saveDb();
     }
     return false;
@@ -943,6 +1125,7 @@ export function addTempIpBan(ip, durationMs = 3600_000, reason = '连续登录�
   if (!d.settings.ipBanExpires) d.settings.ipBanExpires = {};
   const until = Date.now() + Math.max(60_000, Number(durationMs) || 3600_000);
   d.settings.ipBanExpires[key] = until;
+  markDirty('meta');
   saveDb();
   return { ip: key, until, reason };
 }
@@ -960,7 +1143,7 @@ export function unbanIp(ip) {
     delete d.settings.ipBanExpires[key];
     removed += 1;
   }
-  if (removed) saveDb();
+  if (removed) { markDirty('meta'); saveDb(); }
   return { ok: removed > 0, removed };
 }
 
@@ -1030,6 +1213,6 @@ export function migrateLegacyUserQps() {
       count++;
     }
   }
-  if (count) saveDb();
+  if (count) { markDirty('users'); saveDb(); }
   return count;
 }
