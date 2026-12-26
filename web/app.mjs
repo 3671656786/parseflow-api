@@ -1079,7 +1079,7 @@ function groupRowHtml(g, readonly = false, globalSettings = {}) {
       <td><strong>默认用户组</strong></td>
       <td>1（不打折）</td>
       <td>${esc(globalSettings.defaultQps ?? 30)} <span class="muted">（跟随全局）</span></td>
-      <td class="muted">不限</td>
+      <td>5 <span class="muted">（默认并发）</span></td>
       <td class="muted">不限</td>
       <td class="muted">不限</td>
       <td class="muted">跟随全局</td>
@@ -1122,7 +1122,7 @@ function discountRowHtml(d) {
 function renderAdminGroups() {
   const s = state.adminState;
   const st = s.settings || {};
-  const groups = [{ id: 'default', name: '默认用户组', discount: 1, rateLimit: 0, concurrency: 0, dailyCalls: 0, dailyCredits: 0, maxKeys: 0, cacheFactor: st.cacheCostFactor ?? 0.05, expiresAt: 0 }, ...(Array.isArray(st.groups) ? st.groups : [])];
+  const groups = [{ id: 'default', name: '默认用户组', discount: 1, rateLimit: 0, concurrency: 5, dailyCalls: 0, dailyCredits: 0, maxKeys: 0, cacheFactor: st.cacheCostFactor ?? 0.05, expiresAt: 0 }, ...(Array.isArray(st.groups) ? st.groups : [])];
   const discounts = Array.isArray(st.discounts) ? st.discounts : [];
   const users = Array.isArray(s.users) ? s.users : [];
   const banned = Array.isArray(s.bannedIps) ? s.bannedIps : [];

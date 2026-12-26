@@ -263,6 +263,15 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => { cleanupPid(); process.exit(0); });
 }
 
+server.on('error', (err) => {
+  if (err?.code === 'EADDRINUSE') {
+    console.error(`\n[启动失败] 端口 ${config.host}:${config.port} 已被占用，请先停止旧进程：apikzt restart（或 ss -ltnp | grep ${config.port}）\n`);
+  } else {
+    console.error('[启动失败]', err);
+  }
+  process.exit(1);
+});
+
 server.listen(config.port, config.host, () => {
   const shownHost = config.host === '0.0.0.0' ? '127.0.0.1' : config.host;
   console.log('');

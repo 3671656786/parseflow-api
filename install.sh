@@ -131,6 +131,8 @@ if command -v ss >/dev/null 2>&1; then
   ss -ltn 2>/dev/null | grep -q ":${PORT_NUM} " && PORT_BUSY=1
 elif command -v netstat >/dev/null 2>&1; then
   netstat -ltn 2>/dev/null | grep -q ":${PORT_NUM} " && PORT_BUSY=1
+elif command -v fuser >/dev/null 2>&1; then
+  fuser -n tcp "${PORT_NUM}" >/dev/null 2>&1 && PORT_BUSY=1
 elif curl -fsS --max-time 2 "http://127.0.0.1:${PORT_NUM}/health" >/dev/null 2>&1; then
   PORT_BUSY=1
 fi
@@ -151,10 +153,9 @@ if [ "$PORT_BUSY" = "1" ] || systemctl is-active --quiet parseflow 2>/dev/null |
       ;;
   esac
 elif command -v pm2 >/dev/null 2>&1; then
-  info "检测到 pm2，直接调用 pm2 启动"
+  info "检测到 pm2，通过统一启动入口接入（自动清理端口冲突）"
   cd "$TARGET"
-  pm2 start ecosystem.config.cjs --update-env 2>/dev/null || pm2 restart parseflow-api
-  pm2 save >/dev/null 2>&1 || true
+  node "$TARGET/scripts/control.js" start-pm2
 else
   node "$TARGET/scripts/control.js" start
 fi

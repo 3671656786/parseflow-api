@@ -157,7 +157,7 @@ if (process.env.PF_UI_SESSION) {
   });
   checks++;
   const gd = grp.result?.result?.value || {};
-  if (!gd.txt.includes('永久有效') || gd.hasDate || gd.sw > gd.vw + 1) { failures++; console.log(`✗ 默认用户组展示 @390px -> ${JSON.stringify(gd)}`); }
+  if (!gd.txt.includes('永久有效') || !gd.txt.includes('默认并发') || gd.hasDate || gd.sw > gd.vw + 1) { failures++; console.log(`✗ 默认用户组展示 @390px -> ${JSON.stringify(gd)}`); }
 }
 
 // 首页累计运行时间卡片 + 插件完整文档展示（手机视口）

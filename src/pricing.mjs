@@ -3,7 +3,7 @@ import { roundCredits, effectiveCost } from './store.mjs';
 
 export const DEFAULT_GROUP_ID = 'default';
 export const DEFAULT_GROUP = Object.freeze({
-  id: DEFAULT_GROUP_ID, name: '默认用户组', discount: 1, rateLimit: 0, concurrency: 0,
+  id: DEFAULT_GROUP_ID, name: '默认用户组', discount: 1, rateLimit: 0, concurrency: 5,
   dailyCalls: 0, dailyCredits: 0, maxKeys: 0, cacheFactor: 0.05, proxyEnabled: true,
   expiresAt: 0, note: '',
 });

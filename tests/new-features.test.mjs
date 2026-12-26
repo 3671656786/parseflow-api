@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { updateSettings, createUser, addTempIpBan, unbanIp, isIpBanned, listBannedIps, roundCredits } from '../src/store.mjs';
-import { normalizeGroups, resolveUserGroup, bestDiscount, priceBreakdown, proxyCharge } from '../src/pricing.mjs';
+import { DEFAULT_GROUP, normalizeGroups, resolveUserGroup, bestDiscount, priceBreakdown, proxyCharge } from '../src/pricing.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STORE = pathToFileURL(path.join(ROOT, 'src', 'store.mjs')).href;
@@ -57,6 +57,8 @@ test('用户组：专属折扣/限流/并发/到期时间，到期自动回退�
   assert.equal(resolveUserGroup(settings, vip).concurrency, 5);
   assert.equal(resolveUserGroup(settings, { id: 'u2', groupId: 'expired' }).id, 'default');
   assert.equal(resolveUserGroup(settings, { id: 'u3' }).id, 'default');
+  assert.equal(resolveUserGroup(settings, { id: 'u3' }).concurrency, 5);
+  assert.equal(DEFAULT_GROUP.concurrency, 5);
   assert.ok(normalizeGroups(settings).length === 2);
 });
 

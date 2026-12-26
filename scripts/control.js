@@ -190,6 +190,8 @@ async function waitHealth(times = 30) {
 
 async function startPm2() {
   if (!installDeps()) return;
+  const app = pm2AppInfo();
+  if (killPortConflict({ keepPid: app?.pid || 0 })) info('已清理占用端口的残留进程');
   if (!pm2StartApp()) return;
   const r = await waitHealth(40);
   if (r) {
@@ -209,7 +211,9 @@ async function start(usePm2 = false) {
   const stale = readPid();
   if (stale && pidAlive(stale)) { warn(`进程 ${stale} 存在但健康检查未通过，请先 stop`); }
   // 已被 PM2 托管（含 stopped）或显式要求时，统一走 PM2，避免双开抢端口
-  if (usePm2 || pm2AppInfo()) return startPm2();
+  const pm2App = pm2AppInfo();
+  if (usePm2 || pm2App) return startPm2();
+  if (killPortConflict()) info('已清理占用端口的残留进程');
   if (!installDeps()) return;
   fs.mkdirSync(DATA, { recursive: true });
   fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -258,19 +262,51 @@ function findPidByPort(port) {
     const m = /(\d+)/.exec(String(fuser.stdout || fuser.stderr || ''));
     if (m) return Number(m[1]);
   }
+  const lsof = spawnCmd('lsof', ['-nP', '-ti', `TCP:${port}`], { encoding: 'utf8', timeout: 5000 });
+  if (lsof.status === 0) {
+    const m = /(\d+)/.exec(String(lsof.stdout || ''));
+    if (m) return Number(m[1]);
+  }
   return null;
+}
+
+/** 清理占用 PORT 的残留进程（systemd / detached / 非 PM2 旧实例），避免启动新进程 EADDRINUSE */
+function killPortConflict({ keepPid = 0 } = {}) {
+  if (!IS_WIN && spawnCmd('systemctl', ['is-active', '--quiet', 'parseflow'], { timeout: 3000 }).status === 0) {
+    spawnCmd('systemctl', ['stop', 'parseflow'], { timeout: 10000 });
+  }
+  const portPid = findPidByPort(PORT);
+  if (!portPid || portPid === keepPid) return false;
+  const r = IS_WIN
+    ? spawnCmd('taskkill', ['/PID', String(portPid), '/T', '/F'], { timeout: 10000 })
+    : spawnCmd('kill', [String(portPid)], { timeout: 8000 });
+  if (r.status !== 0 && !IS_WIN && pidAlive(portPid)) {
+    spawnCmd('kill', ['-9', String(portPid)], { timeout: 8000 });
+  }
+  fs.rmSync(PID_FILE, { force: true });
+  return true;
 }
 
 async function stop() {
   if (pm2AppInfo()) {
     const r = runCapture('pm2', ['stop', PM2_APP], { timeout: 15000 });
     clearPm2Cache();
-    if (r.status === 0) { ok('已通过 PM2 停止服务'); fs.rmSync(PID_FILE, { force: true }); return; }
+    if (r.status === 0) {
+      ok('已通过 PM2 停止服务');
+      if (killPortConflict()) info('已清理占用端口的残留进程');
+      fs.rmSync(PID_FILE, { force: true });
+      return;
+    }
     warn('PM2 停止失败，尝试按 PID 停止...');
   }
   if (!IS_WIN && spawnCmd('systemctl', ['is-active', '--quiet', 'parseflow'], { timeout: 3000 }).status === 0) {
     const r = spawnCmd('systemctl', ['stop', 'parseflow'], { timeout: 10000 });
-    if (r.status === 0) { ok('已通过 systemd 停止服务'); fs.rmSync(PID_FILE, { force: true }); return; }
+    if (r.status === 0) {
+      ok('已通过 systemd 停止服务');
+      if (killPortConflict()) info('已清理占用端口的残留进程');
+      fs.rmSync(PID_FILE, { force: true });
+      return;
+    }
     warn('systemd 停止失败，尝试按端口/PID 停止...');
   }
   let pid = readPid();
@@ -294,6 +330,10 @@ async function stop() {
 async function restart() {
   if (pm2AppInfo()) {
     if (!installDeps()) return;
+    // 先停 PM2 自动重启循环，再清理非 PM2 旧进程，避免 pm2 restart 触发 EADDRINUSE 无限重启
+    runCapture('pm2', ['stop', PM2_APP], { timeout: 15000 });
+    clearPm2Cache();
+    if (killPortConflict()) info('已清理占用端口的残留进程');
     const r = runCapture('pm2', ['restart', PM2_APP, '--update-env'], { timeout: 20000 });
     clearPm2Cache();
     if (r.status === 0) {
@@ -306,6 +346,7 @@ async function restart() {
     warn('PM2 重启失败，回退为按 PID 重启');
   }
   await stop();
+  if (killPortConflict()) info('已清理占用端口的残留进程');
   await new Promise((r) => setTimeout(r, 400));
   await start(false);
 }
