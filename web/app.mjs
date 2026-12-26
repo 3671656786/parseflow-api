@@ -26,6 +26,7 @@ const state = {
   exampleBase: PUBLIC_API_BASE,
   platformFilter: 'builtin',
   parseResult: null,
+  pages: {},
   proxyTask: null,
   parseInput: '',
   parsing: false,
@@ -64,6 +65,21 @@ function fmtNum(n) {
 function fmtDiscount(m) {
   const v = Number(m);
   return Number.isFinite(v) ? `${fmtNum(Number((v * 10).toFixed(4)))} 折` : '—';
+}
+
+/* 约 50 项自动分页：所有长列表统一使用 */
+const PAGE_SIZE = 50;
+function pageSlice(list, key) {
+  const arr = Array.isArray(list) ? list : [];
+  const total = Math.max(1, Math.ceil(arr.length / PAGE_SIZE));
+  const page = Math.min(Math.max(1, Number(state.pages?.[key]) || 1), total);
+  return { items: arr.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), page, total, count: arr.length };
+}
+function pagerHtml(key, p) {
+  if (p.total <= 1) return '';
+  return `<div class="pager"><button type="button" class="btn btn-soft btn-sm" data-action="page" data-key="${esc(key)}" data-value="${p.page - 1}" ${p.page <= 1 ? 'disabled' : ''}>上一页</button>
+    <span class="muted">第 ${p.page} / ${p.total} 页 · 共 ${fmtNum(p.count)} 项</span>
+    <button type="button" class="btn btn-soft btn-sm" data-action="page" data-key="${esc(key)}" data-value="${p.page + 1}" ${p.page >= p.total ? 'disabled' : ''}>下一页</button></div>`;
 }
 function roundCredits(n) {
   const v = Number(n);
@@ -427,7 +443,7 @@ async function loadExtras() {
   if (state.user && (PAGE === 'user' || PAGE === 'admin')) {
     const paths = PAGE === 'admin'
       ? ['/admin/api/analytics', '/admin/api/invites', '/admin/api/system', '/admin/api/system/update-sources', '/api/user/billing', '/api/user/cache']
-      : ['/api/user/analytics', '/api/user/billing', '/api/user/webhooks', '/api/user/tasks', '/api/user/cache', '/api/user/checkin'];
+      : ['/api/user/analytics', '/api/user/billing', '/api/user/credits', '/api/user/webhooks', '/api/user/tasks', '/api/user/cache', '/api/user/checkin'];
     const results = await Promise.all(paths.map((p) => api(p).catch(() => null)));
     for (let i = 0; i < paths.length; i++) {
       if (results[i]?.ok) state.userExtras[paths[i].split('/').pop()] = results[i].data;
@@ -542,6 +558,26 @@ function openProxyConfirm(info) {
     const r = await api(`/api/user/proxy-download/info?url=${encodeURIComponent(raw.url || '')}&platform=${encodeURIComponent(raw.platform || '')}&threads=${Number(e.target.value) || 1}`);
     if (r.ok) openProxyConfirm(r.data);
   });
+  applyI18n(box, getLang());
+}
+
+function openPlanModal(userId, username) {
+  const plans = (state.adminState?.settings?.plans || []).filter((p) => p.enabled !== false);
+  const opts = plans.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} · ¥${fmtNum(p.price ?? 0)} · ${fmtNum(p.creditsPerMonth ?? 0)} 积分/月</option>`).join('');
+  const box = document.createElement('div');
+  box.id = 'planBackdrop';
+  box.className = 'modal-backdrop';
+  box.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="planTitle">
+    <div class="modal-head"><h3 id="planTitle">为 ${esc(username)} 开通套餐</h3>
+      <button type="button" class="icon-btn" data-action="close-plan" aria-label="关闭">✕</button></div>
+    <div class="field"><label>套餐（默认 0 元免费套餐）</label><select class="input" id="planId">${opts}</select></div>
+    <div class="field"><label>持续月数（1-120）</label><input class="input" id="planMonths" type="number" min="1" max="120" value="1" /></div>
+    <p class="card-sub" style="margin:10px 0">每月月初自动重置套餐积分（有效期 30 天），即时生效；历史积分按 90 天有效期继续扣减。</p>
+    <div class="btn-row"><button type="button" class="btn btn-primary" data-action="save-plan" data-value="${esc(userId)}">确认开通</button>
+      <button type="button" class="btn btn-soft" data-action="close-plan">取消</button></div>
+  </div>`;
+  document.body.appendChild(box);
+  box.addEventListener('click', (e) => { if (e.target === box) box.remove(); });
   applyI18n(box, getLang());
 }
 
@@ -1164,6 +1200,11 @@ function renderUserCheckin() {
     </div>`;
 }
 
+const CREDIT_SOURCE_LABEL = {
+  checkin: '每日签到', invite: '邀请奖励', register: '注册赠送',
+  plan: '套餐积分', legacy: '历史积分迁移', other: '其他入账',
+};
+
 function renderUserCenter() {
   if (!state.user) return app.innerHTML = `<div class="section-head"><div><h1>用户中心</h1><p>请先登录以查看个人信息与 API 密钥</p></div></div>
     <div class="card"><div class="empty">尚未登录<button type="button" class="btn btn-primary btn-sm" style="margin-left:12px" data-action="open-auth">登录 / 注册</button></div></div>`;
@@ -1233,8 +1274,28 @@ function renderUserCenter() {
         <button type="button" class="btn btn-soft" data-action="utab" data-value="checkin">每日签到领积分</button></div>
     </div>
     <div class="card"><h3 class="card-title">积分流水</h3>${(b.ledger || []).length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>变动</th><th>余额</th><th>说明</th></tr></thead><tbody>
-      ${b.ledger.slice(0, 50).map((l) => `<tr><td>${fmtTime(l.at)}</td><td class="${l.delta >= 0 ? 'tag ok' : ''}">${l.delta >= 0 ? '+' : ''}${l.delta}</td><td>${fmtNum(l.balance)}</td><td>${esc(l.reason)}</td></tr>`).join('')}
-    </tbody></table></div>` : '<div class="empty">暂无流水</div>'}</div>`;
+      ${pageSlice(b.ledger, 'user-ledger').items.map((l) => `<tr><td>${fmtTime(l.at)}</td><td class="${l.delta >= 0 ? 'tag ok' : ''}">${l.delta >= 0 ? '+' : ''}${l.delta}</td><td>${fmtNum(l.balance)}</td><td>${esc(l.reason)}</td></tr>`).join('')}
+    </tbody></table></div>${pagerHtml('user-ledger', pageSlice(b.ledger, 'user-ledger'))}` : '<div class="empty">暂无流水</div>'}</div>`;
+    const cr = state.userExtras.credits || {};
+    const lots = cr.lots || [];
+    const plan = cr.plan;
+    const activeLots = lots.filter((l) => l.status === 'active');
+    content += `<div class="card"><div class="section-head"><div><h3 class="card-title">积分状态与有效期</h3>
+      <p class="card-sub">可用 ${fmtNum(cr.credits ?? s.user.credits)} 积分 · 按最早到期优先扣减；签到 7 天 / 邀请 90 天 / 注册 60 天 / 套餐及其他 30 天</p></div>
+      <span class="chip builtin">${activeLots.length} 笔有效</span></div>
+      <div class="grid-stats">
+        <div class="stat-card"><small>当前套餐</small><strong style="font-size:16px">${esc(plan?.name || '免费套餐')}</strong><small>${plan?.expiresAt ? `至 ${fmtTime(plan.expiresAt)}` : '默认 0 元免费套餐'}</small></div>
+        <div class="stat-card"><small>每月套餐积分</small><strong>${fmtNum(plan?.creditsPerMonth ?? 0)}</strong><small>每月月初重置</small></div>
+        <div class="stat-card"><small>即将到期积分</small><strong>${fmtNum(activeLots.length ? Math.min(...activeLots.map((l) => l.remaining)) : 0)}</strong><small>最早 ${activeLots.length ? activeLots[0].daysLeft + ' 天后' : '—'}</small></div>
+        <div class="stat-card"><small>已过期 / 已用完</small><strong>${fmtNum(lots.filter((l) => l.status !== 'active').length)} 笔</strong><small>不再计入可用余额</small></div>
+      </div>
+      ${lots.length ? `<div class="table-wrap table-scroll" style="margin-top:14px"><table class="data"><thead><tr><th>来源</th><th>剩余 / 总额</th><th>到期时间</th><th>剩余天数</th><th>状态</th></tr></thead><tbody>
+        ${pageSlice(lots, 'user-lots').items.map((l) => `<tr><td>${esc(CREDIT_SOURCE_LABEL[l.source] || l.source)}${l.note ? `<br><span class="muted" style="font-size:10.5px">${esc(l.note)}</span>` : ''}</td>
+          <td class="mono">${fmtNum(l.remaining)} / ${fmtNum(l.amount)}</td>
+          <td>${fmtTime(l.expireAt)}</td>
+          <td>${l.daysLeft} 天</td>
+          <td><span class="tag ${l.status === 'active' ? 'ok' : 'off'}">${l.status === 'active' ? '有效' : l.status === 'expired' ? '已过期' : '已用完'}</span></td></tr>`).join('')}
+      </tbody></table></div>${pagerHtml('user-lots', pageSlice(lots, 'user-lots'))}` : '<div class="empty">暂无积分批次</div>'}</div>`;
   } else if (state.userTab === 'webhooks') {
     const wh = state.userExtras.webhooks?.webhooks || [];
     const whCost = Math.max(0, Number(state.publicSettings.webhookCostPerDelivery ?? 1) || 0);
@@ -1249,10 +1310,10 @@ function renderUserCenter() {
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-webhook">添加 Webhook</button></div>
     </div>
     <div class="card"><h3 class="card-title">我的 Webhook（${wh.length}）</h3>${wh.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>地址</th><th>事件</th><th>状态</th><th>最近推送</th><th>操作</th></tr></thead><tbody>
-      ${wh.map((w) => `<tr><td class="mono">${esc(w.url)}</td><td>${esc((w.events || []).join(', '))}</td><td><span class="tag ${w.enabled ? 'ok' : 'off'}">${w.enabled ? '启用' : '禁用'}</span></td>
+      ${pageSlice(wh, 'user-webhooks').items.map((w) => `<tr><td class="mono">${esc(w.url)}</td><td>${esc((w.events || []).join(', '))}</td><td><span class="tag ${w.enabled ? 'ok' : 'off'}">${w.enabled ? '启用' : '禁用'}</span></td>
         <td>${whStatus(w)}${w.lastAt ? `<br><span class="muted" style="font-size:10.5px">${fmtTime(w.lastAt)}</span>` : ''}</td>
         <td><button type="button" class="btn btn-danger btn-sm" data-action="delete-webhook" data-value="${esc(w.id)}">删除</button></td></tr>`).join('')}
-    </tbody></table></div>` : '<div class="empty">暂无 Webhook</div>'}</div>`;
+    </tbody></table></div>${pagerHtml('user-webhooks', pageSlice(wh, 'user-webhooks'))}` : '<div class="empty">暂无 Webhook</div>'}</div>`;
   } else if (state.userTab === 'tasks') {
     const tasks = state.userExtras.tasks?.tasks || [];
     content = `<div class="card"><h3 class="card-title">新增定时监控任务</h3><p class="card-sub">定时解析订阅链接并按 Webhook 推送变更</p>
@@ -1262,10 +1323,10 @@ function renderUserCenter() {
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-task">创建任务</button></div>
     </div>
     <div class="card"><h3 class="card-title">我的任务（${tasks.length}）</h3>${tasks.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>间隔</th><th>上次运行</th><th>操作</th></tr></thead><tbody>
-      ${tasks.map((t) => `<tr><td>${esc(t.name)}</td><td>${t.intervalMinutes} 分钟</td><td>${fmtTime(t.lastRunAt)}</td>
+      ${pageSlice(tasks, 'user-tasks').items.map((t) => `<tr><td>${esc(t.name)}</td><td>${t.intervalMinutes} 分钟</td><td>${fmtTime(t.lastRunAt)}</td>
         <td><button type="button" class="btn btn-soft btn-sm" data-action="run-task" data-value="${esc(t.id)}">立即运行</button>
         <button type="button" class="btn btn-danger btn-sm" data-action="delete-task" data-value="${esc(t.id)}">删除</button></td></tr>`).join('')}
-    </tbody></table></div>` : '<div class="empty">暂无定时任务</div>'}</div>`;
+    </tbody></table></div>${pagerHtml('user-tasks', pageSlice(tasks, 'user-tasks'))}` : '<div class="empty">暂无定时任务</div>'}</div>`;
   } else if (state.userTab === 'cache') {
     const c = state.userExtras.cache || {};
     const entries = c.entries ?? c.size ?? 0;
@@ -1299,13 +1360,14 @@ function renderUserCenter() {
       <div id="twoFaSlot"></div>
     </div>`;
   } else {
-    content = `<div class="card"><div class="section-head"><div><h2 class="card-title">调用日志</h2><p class="card-sub">最近 100 条个人调用记录</p></div>
+    const logsP = pageSlice(s.logs, 'user-logs');
+    content = `<div class="card"><div class="section-head"><div><h2 class="card-title">调用日志</h2><p class="card-sub">最近 ${fmtNum(s.logs.length)} 条个人调用记录 · 每页 ${PAGE_SIZE} 条</p></div>
       <button type="button" class="btn btn-danger btn-sm" data-action="clear-user-logs">清空日志</button></div>
       ${s.logs.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>接口</th><th>状态</th><th>积分</th><th>耗时</th><th>说明</th></tr></thead><tbody>
-      ${s.logs.map((l) => `<tr><td>${fmtTime(l.at)}</td><td class="mono">${esc(l.api)}</td>
+      ${logsP.items.map((l) => `<tr><td>${fmtTime(l.at)}</td><td class="mono">${esc(l.api)}</td>
         <td><span class="tag ${l.ok ? 'ok' : 'fail'}">${l.status} ${esc(l.code)}</span></td><td>${l.creditsCost || 0}</td><td>${l.elapsedMs || 0}ms</td>
         <td title="${esc(l.message)}">${esc((l.message || '').slice(0, 40))}</td></tr>`).join('')}
-      </tbody></table></div>` : '<div class="empty">暂无调用记录</div>'}</div>`;
+      </tbody></table></div>${pagerHtml('user-logs', logsP)}` : '<div class="empty">暂无调用记录</div>'}</div>`;
   }
 
   return content;
@@ -1459,7 +1521,7 @@ function renderAdmin() {
     </div>
     <div class="card"><h3 class="card-title">用户列表（${s.users.length}）</h3>
       <div class="table-wrap"><table class="data"><thead><tr><th>用户名 / 邀请码</th><th>UID</th><th>角色</th><th>积分</th><th>QPS/分</th><th>状态</th><th>积分操作</th><th>操作</th></tr></thead><tbody>
-      ${s.users.map((u) => `<tr><td>${esc(u.username)}${u.invitedCount ? ` <span class="muted">（已邀 ${u.invitedCount}）</span>` : ''}<br><span class="muted mono" style="font-size:10.5px">${esc(u.inviteCode || '—')}</span></td>
+      ${pageSlice(s.users, 'admin-users').items.map((u) => `<tr><td>${esc(u.username)}${u.invitedCount ? ` <span class="muted">（已邀 ${u.invitedCount}）</span>` : ''}<br><span class="muted mono" style="font-size:10.5px">${esc(u.inviteCode || '—')}</span></td>
         <td class="mono">${esc(u.uid || '—')}</td>
         <td>${u.role === 'admin' ? '<span class="tag admin">管理员</span>' : '<span class="tag">用户</span>'}</td>
         <td class="mono">${fmtNum(u.credits)}</td><td>${u.qpsCustom ? `${fmtNum(u.qps)}（单独）` : `${fmtNum(s.settings?.defaultQps ?? 30)}（跟随全局）`}</td>
@@ -1467,8 +1529,9 @@ function renderAdmin() {
         <td><input class="input" style="width:92px;padding:4px 8px" type="number" step="0.0001" id="creditDelta-${esc(u.id)}" placeholder="+100 / -50" />
           <button type="button" class="btn btn-soft btn-sm" data-action="adjust-credits" data-value="${esc(u.id)}">调整</button></td>
         <td><button type="button" class="btn btn-soft btn-sm" data-action="toggle-user" data-value="${esc(u.id)}">${u.enabled ? '禁用' : '启用'}</button>
-          <button type="button" class="btn btn-soft btn-sm" data-action="admin-reset-pass" data-value="${esc(u.id)}" data-name="${esc(u.username)}">改密</button></td></tr>`).join('')}
-      </tbody></table></div>
+          <button type="button" class="btn btn-soft btn-sm" data-action="admin-reset-pass" data-value="${esc(u.id)}" data-name="${esc(u.username)}">改密</button>
+          <button type="button" class="btn btn-soft btn-sm" data-action="open-plan" data-value="${esc(u.id)}" data-name="${esc(u.username)}">开通套餐</button></td></tr>`).join('')}
+      </tbody></table></div>${pagerHtml('admin-users', pageSlice(s.users, 'admin-users'))}
     </div>`;
   } else if (state.adminTab === 'groups') {
     content = renderAdminGroups();
@@ -1535,7 +1598,7 @@ function renderAdmin() {
     </div>
     <div class="card"><h3 class="card-title">兑换码列表（${inv.length}）</h3>
       ${inv.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>兑换码</th><th>规则</th><th>奖励</th><th>已用</th><th>有效期</th><th>适用人群</th><th>状态</th><th>操作</th></tr></thead><tbody>
-      ${inv.map((i) => `<tr><td class="mono">${esc(i.code)}<br><span class="muted" style="font-size:10.5px">${esc(i.note || '')}</span></td>
+      ${pageSlice(inv, 'admin-invites').items.map((i) => `<tr><td class="mono">${esc(i.code)}<br><span class="muted" style="font-size:10.5px">${esc(i.note || '')}</span></td>
         <td>${esc(ruleText(i))}</td><td>${esc(rewardText(i))}</td>
         <td>${fmtNum(i.used || 0)}${i.maxUses ? ' / ' + fmtNum(i.maxUses) : ' / ∞'}</td>
         <td style="font-size:11px">${esc(periodText(i))}</td>
@@ -1545,7 +1608,7 @@ function renderAdmin() {
           <button type="button" class="btn btn-soft btn-sm" data-action="view-invite" data-value="${esc(i.code)}">明细</button>
           <button type="button" class="btn btn-soft btn-sm" data-action="toggle-invite" data-value="${esc(i.code)}">${i.enabled ? '禁用' : '启用'}</button>
           <button type="button" class="btn btn-danger btn-sm" data-action="delete-invite" data-value="${esc(i.code)}">删除</button></td></tr>`).join('')}
-      </tbody></table></div>` : '<div class="empty">还没有兑换码，先在上方生成一批吧</div>'}
+      </tbody></table></div>${pagerHtml('admin-invites', pageSlice(inv, 'admin-invites'))}` : '<div class="empty">还没有兑换码，先在上方生成一批吧</div>'}
     </div>
     ${detail ? `<div class="card"><h3 class="card-title">兑换明细${detail.code ? ` · <span class="mono">${esc(detail.code)}</span>` : ''}</h3>
       <p class="card-sub">共 ${fmtNum(detail.redemptions?.length || 0)} 条 · 合计发放 ${fmtNum(detail.totalCredits || 0)} 积分</p>
@@ -1700,10 +1763,10 @@ function renderAdmin() {
     content = `<div class="card"><div class="section-head"><div><h2 class="card-title">全站调用日志</h2><p class="card-sub">最近 200 条</p></div>
       <button type="button" class="btn btn-danger btn-sm" data-action="clear-all-logs">清空全部</button></div>
       ${s.logs.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>用户</th><th>接口</th><th>状态</th><th>积分</th><th>耗时</th><th>IP</th><th>说明</th></tr></thead><tbody>
-      ${s.logs.map((l) => `<tr><td>${fmtTime(l.at)}</td><td>${esc(l.username || '—')}</td><td class="mono">${esc(l.api)}</td>
+      ${pageSlice(s.logs, 'admin-logs').items.map((l) => `<tr><td>${fmtTime(l.at)}</td><td>${esc(l.username || '—')}</td><td class="mono">${esc(l.api)}</td>
         <td><span class="tag ${l.ok ? 'ok' : 'fail'}">${l.status} ${esc(l.code)}</span></td><td>${l.creditsCost || 0}</td><td>${l.elapsedMs || 0}ms</td>
         <td class="mono">${esc(l.ip || '')}</td><td title="${esc(l.message)}">${esc((l.message || '').slice(0, 36))}</td></tr>`).join('')}
-      </tbody></table></div>` : '<div class="empty">暂无调用记录</div>'}</div>`;
+      </tbody></table></div>${pagerHtml('admin-logs', pageSlice(s.logs, 'admin-logs'))}` : '<div class="empty">暂无调用记录</div>'}</div>`;
   }
   return content;
 }
@@ -2203,6 +2266,10 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'proxy-dismiss') { state.proxyTask = null; updateProxyProgress(); return; }
 
+  if (action === 'page') {
+    state.pages[el.dataset.key || ''] = Math.max(1, Number(value) || 1);
+    return renderView();
+  }
   if (action === 'open-auth') return openAuth('login');
   if (action === 'auth-mode') return openAuth(value);
   if (action === 'auth-submit') return submitAuth(value);
@@ -2367,6 +2434,16 @@ document.addEventListener('click', async (e) => {
     const res = await api('/admin/api/users', { method: 'POST', body: { username: $('#newUserName')?.value, password: $('#newUserPass')?.value } });
     if (!res.ok) return toast(res.message, true);
     toast('用户创建成功'); return refreshState();
+  }
+  if (action === 'open-plan') return openPlanModal(value, el.dataset.name || value);
+  if (action === 'close-plan') { $('#planBackdrop')?.remove(); return; }
+  if (action === 'save-plan') {
+    const res = await api(`/admin/api/users/${value}/plan`, {
+      method: 'POST', body: { planId: $('#planId')?.value, months: Number($('#planMonths')?.value) || 1 },
+    });
+    if (!res.ok) return toast(res.message, true);
+    $('#planBackdrop')?.remove();
+    toast('套餐已开通，月初自动重置积分'); return refreshState();
   }
   if (action === 'adjust-credits') {
     const delta = Number($(`#creditDelta-${value}`)?.value);

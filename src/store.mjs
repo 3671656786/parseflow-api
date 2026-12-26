@@ -68,6 +68,11 @@ export const DEFAULT_SETTINGS = {
   // 用户组 / 折扣 / 缓存价 / 代理下载
   groups: [],
   discounts: [],
+  plans: [
+    { id: 'free', name: '免费套餐', price: 0, creditsPerMonth: 0, enabled: true },
+    { id: 'basic', name: '基础套餐', price: 0, creditsPerMonth: 100, enabled: true },
+    { id: 'pro', name: '专业套餐', price: 0, creditsPerMonth: 1000, enabled: true },
+  ],
   cacheCostFactor: 0.05, // 缓存命中按实时价 5% 扣费
   proxyEnabled: true,
   proxyCreditPerMB: 1,   // 每 1MB 实际下载消耗 1 积分（按实际字节扣，不预扣、不多扣）
@@ -386,7 +391,9 @@ export function ensureAdmin() {
     passwordSalt: salt,
     passwordHash: hash,
     role: 'admin',
-    credits: 1000000,
+    credits: 0,
+    creditLots: [],
+    creditsMigrated: true,
     qps: 0,
     enabled: true,
     defaultKeyRateLimit: 0,
@@ -396,6 +403,7 @@ export function ensureAdmin() {
   d.users.unshift(user);
   markDirty('users', user);
   rebuildIndexes();
+  grantCredits(user.id, 1000000, 'other', '管理员初始积分');
   saveDb();
   return { admin: user, generated: true, password, username: user.username };
 }
@@ -484,7 +492,9 @@ export function createUser({ username, password, role = 'user', email = '', emai
     emailVerified: Boolean(emailVerified),
     totpSecret: '',
     totpEnabled: false,
-    credits: roundCredits(d.settings.defaultCredits),
+    credits: 0,
+    creditLots: [],
+    creditsMigrated: true,
     qps: 0,
     qpsCustom: false,
     enabled: true,
@@ -498,6 +508,8 @@ export function createUser({ username, password, role = 'user', email = '', emai
   d.users.push(user);
   markDirty('users', user);
   rebuildIndexes();
+  const bonus = roundCredits(d.settings.defaultCredits);
+  if (bonus > 0) grantCredits(user.id, bonus, 'register', '注册赠送');
   saveDb();
   return user;
 }
@@ -565,37 +577,189 @@ export function takeSignupSlot(ip) {
   return true;
 }
 
-/* ───────────── 积分 ───────────── */
+/* ───────────── 积分（分批有效期，FIFO 优先扣最早到期） ───────────── */
 
-/** 可用积分：套餐积分过期后视为 0（creditsExpireAt 为空表示永久有效） */
+export const CREDIT_TTL_MS = Object.freeze({
+  checkin: 7 * 86400_000,
+  invite: 90 * 86400_000,
+  register: 60 * 86400_000,
+  plan: 30 * 86400_000,
+  other: 30 * 86400_000,
+  legacy: 90 * 86400_000,
+});
+
+function creditTtlMs(source) {
+  if (source === 'checkin') return CREDIT_TTL_MS.checkin;
+  if (source === 'invite' || source === 'inviteInviter' || source === 'inviteInvitee' || source === 'legacy') return CREDIT_TTL_MS.invite;
+  if (source === 'register') return CREDIT_TTL_MS.register;
+  if (source === 'plan') return CREDIT_TTL_MS.plan;
+  return CREDIT_TTL_MS.other;
+}
+
+/** 兼容旧数据库：历史永久积分统一迁移为 90 天有效期批次，只执行一次 */
+export function migrateLegacyCredits(now = Date.now()) {
+  const d = db();
+  let count = 0;
+  for (const u of d.users || []) {
+    if (u.creditsMigrated) continue;
+    const bal = roundCredits(Math.max(0, Number(u.credits) || 0));
+    u.creditLots = bal > 0 ? [{
+      id: randomBytes(6).toString('hex'), amount: bal, remaining: bal,
+      expireAt: now + CREDIT_TTL_MS.legacy, source: 'legacy', note: '历史积分迁移（90 天有效）', createdAt: now,
+    }] : [];
+    u.creditsMigrated = true;
+    u.credits = bal;
+    markDirty('users', u);
+    count++;
+  }
+  if (count) saveDb();
+  return count;
+}
+
+function pruneCreditLots(user, now = Date.now()) {
+  if (!Array.isArray(user.creditLots)) return 0;
+  let expired = 0;
+  for (const lot of user.creditLots) {
+    if (lot.expireAt <= now && lot.remaining > 0) {
+      expired += lot.remaining;
+      lot.remaining = 0;
+    }
+  }
+  return roundCredits(expired);
+}
+
+export function sumCreditLots(user, now = Date.now()) {
+  if (!user) return 0;
+  if (!Array.isArray(user.creditLots)) return roundCredits(Math.max(0, Number(user.credits) || 0));
+  let total = 0;
+  for (const lot of user.creditLots) {
+    if (lot.expireAt > now && lot.remaining > 0) total += lot.remaining;
+  }
+  return roundCredits(total);
+}
+
+/** 积分批次明细（按有效优先、最早到期排序） */
+export function creditLotsView(user, now = Date.now()) {
+  if (!user || !Array.isArray(user.creditLots)) return [];
+  return user.creditLots.map((l) => ({
+    id: l.id, amount: roundCredits(l.amount), remaining: roundCredits(l.remaining),
+    expireAt: l.expireAt, source: l.source || 'other', note: l.note || '', createdAt: l.createdAt || 0,
+    daysLeft: Math.max(0, Math.ceil((l.expireAt - now) / 86400_000)),
+    status: l.expireAt <= now ? 'expired' : (l.remaining <= 0 ? 'used' : 'active'),
+  })).sort((a, b) => (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1) || a.expireAt - b.expireAt);
+}
+
+/** 入账积分：按来源设置有效期（签到 7 天 / 邀请 90 天 / 注册 60 天 / 套餐及其他 30 天） */
+export function grantCredits(userId, amount, source = 'other', note = '', now = Date.now()) {
+  db();
+  const user = getUserById(userId);
+  if (!user) return null;
+  const v = roundCredits(amount);
+  if (!(v > 0)) return sumCreditLots(user, now);
+  if (!Array.isArray(user.creditLots)) user.creditLots = [];
+  pruneCreditLots(user, now);
+  user.creditLots.push({
+    id: randomBytes(6).toString('hex'), amount: v, remaining: v,
+    expireAt: now + creditTtlMs(source), source, note: String(note || '').slice(0, 120), createdAt: now,
+  });
+  user.credits = sumCreditLots(user, now);
+  user.creditsMigrated = true;
+  markDirty('users', user);
+  scheduleDbSave();
+  return user.credits;
+}
+
+/** 东八区每月 1 日 00:00 时间戳 */
+function shanghaiMonthStart(ts, offsetMonths = 0) {
+  const d = new Date(ts + 8 * 3600_000);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + offsetMonths, 1) - 8 * 3600_000;
+}
+
+/** 套餐月初重置：作废上期套餐批次，发放本月套餐积分（30 天有效） */
+export function ensurePlanReset(user, now = Date.now()) {
+  if (!user?.plan) return false;
+  const p = user.plan;
+  if (now < Number(p.nextResetAt || Infinity)) return false;
+  if (p.expiresAt && now >= p.expiresAt) {
+    user.plan = {
+      id: 'free', name: '免费套餐', price: 0, creditsPerMonth: 0,
+      startedAt: now, expiresAt: 0, nextResetAt: shanghaiMonthStart(now, 1),
+    };
+    markDirty('users', user);
+    saveDb();
+    return true;
+  }
+  if (Array.isArray(user.creditLots)) {
+    for (const lot of user.creditLots) if (lot.source === 'plan') lot.remaining = 0;
+  }
+  const monthly = roundCredits(Math.max(0, Number(p.creditsPerMonth) || 0));
+  if (monthly > 0) {
+    if (!Array.isArray(user.creditLots)) user.creditLots = [];
+    user.creditLots.push({
+      id: randomBytes(6).toString('hex'), amount: monthly, remaining: monthly,
+      expireAt: now + CREDIT_TTL_MS.plan, source: 'plan', note: `${p.name} 月度积分`, createdAt: now,
+    });
+  }
+  user.credits = sumCreditLots(user, now);
+  p.nextResetAt = shanghaiMonthStart(now, 1);
+  markDirty('users', user);
+  saveDb();
+  return true;
+}
+
+/** 可用积分：过期批次自动清零，月初自动重置套餐积分 */
 export function usableCredits(userOrId, persist = false) {
   db();
   const user = typeof userOrId === 'string' ? getUserById(userOrId) : userOrId;
   if (!user) return 0;
-  if (user.creditsExpireAt && Number(user.creditsExpireAt) <= Date.now()) {
-    if (persist) {
-      user.credits = 0;
-      user.creditsExpireAt = 0;
-      markDirty('users', user);
-      saveDb();
-    }
-    return 0;
+  ensurePlanReset(user);
+  const now = Date.now();
+  const expired = pruneCreditLots(user, now);
+  const bal = sumCreditLots(user, now);
+  if ((expired > 0 || bal !== roundCredits(user.credits)) && persist) {
+    user.credits = bal;
+    markDirty('users', user);
+    saveDb();
   }
-  return roundCredits(Math.max(0, Number(user.credits) || 0));
+  return bal;
 }
 
+/** 扣费：FIFO 优先扣最早到期的批次 */
 export function chargeCredits(userId, cost) {
   db();
   const user = getUserById(userId);
   if (!user) return { ok: false, reason: '用户不存在' };
-  const available = usableCredits(user, true);
+  const now = Date.now();
+  pruneCreditLots(user, now);
+  const available = sumCreditLots(user, now);
   const amount = roundCredits(cost);
   if (amount <= 0) return { ok: true, balance: available };
   if (available < amount) return { ok: false, reason: '积分不足', balance: available };
+  let left = amount;
+  const lots = (user.creditLots || []).filter((l) => l.expireAt > now && l.remaining > 0).sort((a, b) => a.expireAt - b.expireAt);
+  for (const lot of lots) {
+    if (left <= 0) break;
+    const take = Math.min(lot.remaining, left);
+    lot.remaining = roundCredits(lot.remaining - take);
+    left = roundCredits(left - take);
+  }
   user.credits = roundCredits(available - amount);
   markDirty('users', user);
   scheduleDbSave();
   return { ok: true, balance: user.credits };
+}
+
+/** 管理员调整积分到指定值（增额按 other 30 天，减额按 FIFO） */
+export function setUserCredits(userId, value) {
+  db();
+  const user = getUserById(userId);
+  if (!user) return null;
+  const target = roundCredits(Math.max(0, Number(value) || 0));
+  const current = usableCredits(user, true);
+  if (target > current) grantCredits(userId, roundCredits(target - current), 'other', '管理员调整');
+  else if (target < current) chargeCredits(userId, roundCredits(current - target));
+  user.credits = usableCredits(user, true);
+  return user.credits;
 }
 
 /* ───────────── API Key ───────────── */
@@ -1076,6 +1240,20 @@ export function updateSettings(patch) {
         }))
         .filter((x) => x.number || x.link)
         .slice(0, 10);
+      continue;
+    }
+    if (k === 'plans') {
+      const list = Array.isArray(v) ? v : [];
+      next.plans = list.filter((x) => x && typeof x === 'object').map((x) => ({
+        id: String(x.id || randomBytes(4).toString('hex')).slice(0, 40),
+        name: String(x.name || '套餐').trim().slice(0, 60),
+        price: roundCredits(Math.max(0, Number(x.price) || 0)),
+        creditsPerMonth: roundCredits(Math.max(0, Number(x.creditsPerMonth) || 0)),
+        enabled: x.enabled !== false,
+      })).slice(0, 30);
+      if (!next.plans.some((p) => p.id === 'free')) {
+        next.plans.unshift({ id: 'free', name: '免费套餐', price: 0, creditsPerMonth: 0, enabled: true });
+      }
       continue;
     }
     if (NUMERIC_SETTINGS.has(k)) {

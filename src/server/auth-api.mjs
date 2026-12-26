@@ -122,7 +122,7 @@ export async function handleAuthApi(req, res, url) {
       await consumeEmailCode(email, 'register');
       // 新用户初始积分重置为 0 后按「注册赠送」入账，避免与 createUser 默认值重复叠加
       const baseCredits = roundCredits(Math.max(0, Number(s.defaultCredits) || 0));
-      updateUser(user.id, { credits: 0 });
+      updateUser(user.id, { credits: 0, creditLots: [] });
       ledger(user.id, baseCredits, '注册赠送');
       let inviteExtra = 0;
       if (inviter) {

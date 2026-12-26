@@ -6,6 +6,7 @@ import {
   listKeys, publicKeyView, createKey, getKeyById, revealKey, updateKey, deleteKey,
   listLogs, clearLogs, getSettings, chargeCredits, apiCost, effectiveCost, minApiCost,
   publicUserView, ensureInviteCode, listUsers, appendLog, usableCredits, getUserById, roundCredits,
+  creditLotsView, ensurePlanReset,
 } from '../store.mjs';
 import { audit } from '../audit.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
@@ -290,6 +291,21 @@ export async function handleUserApi(req, res, url) {
   let body = {};
   if (method === 'POST') {
     try { body = await readJsonBody(req); } catch (e) { return send(e.status || 400, errEnvelope({ code: 40003, message: e.message, rid })); }
+  }
+
+  if (path === '/api/user/credits' && method === 'GET') {
+    ensurePlanReset(user);
+    const fresh = getUserById(user.id) || user;
+    return send(200, okEnvelope({
+      data: {
+        credits: usableCredits(fresh),
+        lots: creditLotsView(fresh),
+        plan: fresh.plan || null,
+        plans: (getSettings().plans || []).filter((p) => p.enabled !== false),
+        ttlRules: { checkinDays: 7, inviteDays: 90, registerDays: 60, planDays: 30, otherDays: 30 },
+      },
+      api: 'user.credits', version: '1.0', elapsedMs: 0, rid,
+    }));
   }
 
   if (path === '/api/user/state' && method === 'GET') {

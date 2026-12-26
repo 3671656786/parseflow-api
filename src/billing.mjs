@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
 import { DATA_DIR } from './config.mjs';
 import { writeJsonAtomic } from './fs-util.mjs';
-import { db, saveDb, getUserById, updateUser, roundCredits } from './store.mjs';
+import { db, saveDb, getUserById, updateUser, roundCredits, grantCredits, chargeCredits, usableCredits } from './store.mjs';
 
 const FILE = path.join(DATA_DIR, 'billing.json');
 const MAX_REDEMPTIONS = 5000;
@@ -78,12 +78,24 @@ process.on('exit', () => {
   }
 });
 
+function creditSourceOf(reason) {
+  const s = String(reason || '');
+  if (s.includes('签到')) return 'checkin';
+  if (s.includes('邀请')) return 'invite';
+  if (s.includes('注册赠送')) return 'register';
+  if (s.includes('套餐')) return 'plan';
+  if (s.includes('历史积分迁移')) return 'legacy';
+  return 'other';
+}
+
 export function ledger(userId, delta, reason, ref = '') {
   const user = getUserById(userId);
   if (!user) return null;
   const d = roundCredits(delta);
-  const balance = roundCredits(Math.max(0, (user.credits || 0) + d));
-  updateUser(userId, { credits: balance });
+  let balance;
+  if (d > 0) balance = grantCredits(userId, d, creditSourceOf(reason), reason);
+  else if (d < 0) balance = chargeCredits(userId, -d).balance;
+  else balance = usableCredits(user);
   const b = billing();
   b.ledger.unshift({
     id: randomBytes(6).toString('hex'),

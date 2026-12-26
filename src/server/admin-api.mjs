@@ -6,6 +6,7 @@ import {
   listUsers, publicUserView, createUser, updateUser, getUserById,
   listKeys, publicKeyView, getKeyById, updateKey, deleteKey,
   listLogs, clearLogs, getSettings, updateSettings, appendLog, roundCredits,
+  usableCredits, setUserCredits, creditLotsView, ensurePlanReset, markDirty,
   listBannedIps, unbanIp,
 } from '../store.mjs';
 import { publicApiList, getApiByPath } from '../registry/index.mjs';
@@ -100,13 +101,13 @@ export async function handleAdminApi(req, res, url) {
     const target = getUserById(userMatch[1]);
     if (!target) return send(404, errEnvelope({ code: 40401, message: '用户不存在', rid }));
     const patch = {};
+    let creditTarget = null;
     if (body.credits !== undefined || body.creditsDelta !== undefined) {
-      const delta = body.creditsDelta !== undefined ? Number(body.creditsDelta) : NaN;
+      const delta = Number(body.creditsDelta);
       const val = Number(body.credits);
-      if (Number.isFinite(delta) && delta !== 0) patch.credits = roundCredits(Math.max(0, (target.credits || 0) + delta));
-      else if (Number.isFinite(val)) patch.credits = roundCredits(Math.max(0, val));
-      // 管理员调整积分视为永久有效，清除过期标记
-      if (patch.credits !== undefined) patch.creditsExpireAt = null;
+      const cur = usableCredits(target);
+      if (Number.isFinite(delta) && delta !== 0) creditTarget = roundCredits(Math.max(0, cur + delta));
+      else if (Number.isFinite(val)) creditTarget = roundCredits(Math.max(0, val));
     }
     if (body.qps !== undefined) {
       patch.qps = Math.max(0, Math.floor(Number(body.qps) || 0));
@@ -115,13 +116,38 @@ export async function handleAdminApi(req, res, url) {
     if (body.defaultKeyRateLimit !== undefined) patch.defaultKeyRateLimit = Math.max(0, Math.floor(Number(body.defaultKeyRateLimit) || 0));
     if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
     if (body.password) patch.password = String(body.password);
-    const oldCredits = target.credits || 0;
+    const oldCredits = usableCredits(target);
     updateUser(target.id, patch);
-    if (patch.credits !== undefined && patch.credits !== oldCredits) {
-      recordLedgerEntry(target.id, patch.credits - oldCredits, '管理员调整', user.username);
+    if (creditTarget !== null) {
+      const nowCredits = setUserCredits(target.id, creditTarget);
+      if (nowCredits !== oldCredits) recordLedgerEntry(target.id, roundCredits(nowCredits - oldCredits), '管理员调整', user.username);
     }
     audit({ action: 'admin.user.update', target: target.username, ip: 'console' });
     return send(200, okEnvelope({ data: publicUserView(getUserById(target.id)), api: 'admin.user.update', version: VERSION, elapsedMs: 0, rid }));
+  }
+
+  const planMatch = /^\/admin\/api\/users\/([a-f0-9]+)\/plan$/.exec(path);
+  if (planMatch && method === 'POST') {
+    const target = getUserById(planMatch[1]);
+    if (!target) return send(404, errEnvelope({ code: 40401, message: '用户不存在', rid }));
+    const s = getSettings();
+    const plan = (s.plans || []).find((p) => p.id === body.planId) || { id: 'free', name: '免费套餐', price: 0, creditsPerMonth: 0 };
+    const months = Math.min(120, Math.max(1, Math.floor(Number(body.months) || 1)));
+    const now = Date.now();
+    const d = new Date(now + 8 * 3600_000);
+    const expiresAt = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, 1) - 8 * 3600_000;
+    target.plan = {
+      id: plan.id, name: plan.name, price: Number(plan.price) || 0,
+      creditsPerMonth: Number(plan.creditsPerMonth) || 0,
+      startedAt: now, expiresAt, nextResetAt: now,
+    };
+    markDirty('users', target);
+    ensurePlanReset(target, now);
+    audit({ action: 'admin.user.plan', target: target.username, result: plan.id, ip: 'console' });
+    return send(200, okEnvelope({
+      data: { user: publicUserView(target), plan: target.plan, lots: creditLotsView(target) },
+      api: 'admin.user.plan', version: VERSION, elapsedMs: 0, rid,
+    }));
   }
 
   if (path === '/admin/api/settings' && method === 'POST') {

@@ -269,6 +269,34 @@ if (process.env.PF_UI_SESSION) {
   const wd = await send('Runtime.evaluate', { expression: `document.getElementById('app')?.innerText || ''`, returnByValue: true });
   checks++;
   if (!wd.result?.result?.value?.includes('/api/weather')) { failures++; console.log('✗ 天气接口文档未展示'); }
+
+  await send('Page.navigate', { url: BASE + '/user' });
+  await sleep(1100);
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="utab"][data-value="billing"]')?.click()` });
+  await sleep(400);
+  const cr = await send('Runtime.evaluate', {
+    expression: `(() => ({ txt: document.getElementById('app')?.innerText || '', sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+    returnByValue: true,
+  });
+  checks++;
+  const crd = cr.result?.result?.value || {};
+  if (!crd.txt.includes('积分状态与有效期') || !crd.txt.includes('签到') || crd.sw > crd.vw + 1) {
+    failures++; console.log(`✗ 积分状态与有效期 @390px -> ${JSON.stringify(crd).slice(0, 180)}`);
+  }
+
+  await send('Page.navigate', { url: BASE + '/admin' });
+  await sleep(1100);
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="atab"][data-value="users"]')?.click()` });
+  await sleep(400);
+  const ps = await send('Runtime.evaluate', {
+    expression: `(() => ({ txt: document.getElementById('app')?.innerText || '', sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+    returnByValue: true,
+  });
+  checks++;
+  const prd = ps.result?.result?.value || {};
+  if (!prd.txt.includes('开通套餐') || prd.sw > prd.vw + 1) {
+    failures++; console.log(`✗ 后台开通套餐入口 @390px -> ${JSON.stringify(prd).slice(0, 180)}`);
+  }
 }
 
 console.log(`界面巡检：${checks - failures}/${checks} 通过，控制台错误 ${errors.length} 条`);

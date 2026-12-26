@@ -693,3 +693,12 @@ pre, pre.code { max-width: 100%; overflow-x: auto; }
   .proxy-progress { padding: 10px; }
   .proxy-progress-meta { flex-direction: column; }
 }
+
+/* ───────── 列表自动分页（约 50 项/页） ───────── */
+.pager {
+  display: flex; align-items: center; justify-content: flex-end;
+  gap: 10px; flex-wrap: wrap; margin-top: 12px; font-size: 12px;
+}
+@media (max-width: 480px) {
+  .pager { justify-content: center; }
+}
