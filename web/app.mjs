@@ -369,7 +369,7 @@ function renderNav() {
       { key: 'home', label: '返回前台', icon: '←', href: '/' },
       ...(state.user?.role === 'admin' ? [{ key: 'admin', label: '管理后台', icon: '⚙', href: '/admin' }] : []),
     ], tab);
-    crumb = '控制台 / 用户中心 / ' + ({ overview: '概览', checkin: '每日签到', analytics: '调用统计', keys: 'API 密钥', examples: '调用示例', logs: '调用日志', billing: '套餐与积分', webhooks: 'Webhook', tasks: '定时任务', cache: '缓存管理', profile: '个人资料' }[tab] || '概览');
+    crumb = '控制台 / 用户中心 / ' + ({ overview: '概览', checkin: '每日签到', analytics: '调用统计', keys: 'API 密钥', examples: '调用示例', logs: '调用日志', billing: '套餐与积分', webhooks: 'Webhook', tasks: '定时任务', cache: '缓存管理', downloads: '下载任务', profile: '个人资料' }[tab] || '概览');
   } else if (PAGE === 'admin') {
     const tab = state.adminTab;
     groups = sidebarGroup('管理', [
@@ -1886,7 +1886,7 @@ function renderAdmin() {
   } else if (state.adminTab === 'analytics') {
     content = `<div class="section-head"><div><h1>全站统计</h1><p>按平台、密钥与日期聚合的全站调用分析</p></div></div>${renderAnalyticsBlocks(state.userExtras.analytics || {})}`;
   } else {
-    content = `<div class="card"><div class="section-head"><div><h2 class="card-title">全站调用日志</h2><p class="card-sub">最近 200 条</p></div>
+    content = `<div class="card"><div class="section-head"><div><h2 class="card-title">全站调用日志</h2><p class="card-sub">最近 ${fmtNum(s.logs.length)} 条（上限 2000 条 · 每文件 200 条分片，超出整文件删除）· 每页 ${PAGE_SIZE} 条</p></div>
       <button type="button" class="btn btn-danger btn-sm" data-action="clear-all-logs">清空全部</button></div>
       ${s.logs.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>用户</th><th>接口</th><th>状态</th><th>积分</th><th>耗时</th><th>IP</th><th>说明</th></tr></thead><tbody>
       ${pageSlice(s.logs, 'admin-logs').items.map((l) => `<tr><td>${fmtTime(l.at)}</td><td>${esc(l.username || '—')}</td><td class="mono">${esc(l.api)}</td>

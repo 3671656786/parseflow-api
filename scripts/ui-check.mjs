@@ -185,6 +185,17 @@ if (process.env.PF_UI_SESSION) {
   if (!ovd.txt.includes('非法路径访问记录') || !ovd.txt.includes('实时流量看板') || !ovd.txt.includes('60 分钟前') || ovd.sw > ovd.vw + 1) {
     failures++; console.log(`✗ 后台概览板块 @390px -> ${JSON.stringify({ sw: ovd.sw, vw: ovd.vw, hasIllegal: ovd.txt.includes('非法路径访问记录'), hasRealtime: ovd.txt.includes('实时流量看板') })}`);
   }
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="atab"][data-value="logs"]')?.click()` });
+  await sleep(400);
+  const lg = await send('Runtime.evaluate', {
+    expression: `(() => ({ txt: document.getElementById('app')?.innerText || '', sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+    returnByValue: true,
+  });
+  checks++;
+  const lgd = lg.result?.result?.value || {};
+  if (!lgd.txt.includes('上限 2000 条') || lgd.txt.includes('最近 200 条') || lgd.sw > lgd.vw + 1) {
+    failures++; console.log(`✗ 全站调用日志条数展示 @390px -> ${JSON.stringify(lgd.txt.slice(0, 160))}`);
+  }
   await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="atab"][data-value="groups"]')?.click()` });
   await sleep(400);
   const grp = await send('Runtime.evaluate', {

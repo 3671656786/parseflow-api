@@ -1195,6 +1195,7 @@ const EN_PHRASES = [
   ["30 分钟前", "30 min ago"],
   ["现在", "Now"],
   ["当前进程暂无实时请求（重启后从 0 开始累计，产生调用后自动刷新）", "No live requests in this process yet (counter resets on restart and refreshes automatically)"],
+  ["（上限 2000 条 · 每文件 200 条分片，超出整文件删除）", "(up to 2000 entries · 200 per shard file, oldest full file deleted)"],
 ];
 
 
