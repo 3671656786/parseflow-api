@@ -21,6 +21,7 @@
 - 🌏 **跨系統與反向代理**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真實 IP 辨識（防偽造）
 - 🌐 **多語言介面**：網站一鍵切換簡體中文 / 繁體中文 / English，所有介面同步適配
 - 🖥️ **獨立控制台頁面**：`/user` 使用者中心、`/admin` 管理後台各自獨立，左側邊欄工作台＋概覽 KPI、呼叫統計、套餐積分、Webhook、定時任務、快取與 2FA，桌面／平板／手機全適配
+- 💾 **遠端自動備份**：每天凌晨 04:00 自動備份 1 次（時間／保留份數可改，預設保留 14 份），支援遠端目錄／WebDAV／S3 相容儲存／SSH 金鑰同步，後台可一鍵測試與修改；2FA 為自願開啟，不強制啟用
 
 ## 架構
 
@@ -111,13 +112,15 @@ Windows 可雙擊 `onekey.bat`，Linux 可執行 `apikzt` 開啟彩色運維選�
 | 開啟運維選單 | `onekey.bat` | `apikzt` |
 | 啟動 / 停止 / 重啟 | `onekey.bat` → 1/2/3 | `apikzt start\|stop\|restart` |
 | 狀態 / 日誌 | `onekey.bat` → 4/9 | `apikzt status` / `apikzt logs` |
-| 備份 / 還原 / 更新 | `onekey.bat` → 6/7/8 | `apikzt backup\|restore\|update` |
+| 備份 / 還原 / 更新 | `onekey.bat` → 6/7/8/10 | `apikzt backup\|restore\|update\|backup-status\|backup-test` |
 
 手動註冊 Linux 系統指令：
 
 ```bash
 sudo bash scripts/register-cli.sh /opt/parseflow-api
 ```
+
+**遠端自動備份**：預設每天 04:00 自動備份 1 次並保留最新 14 份（可在「管理後台 → 系統維護 → 遠端自動備份」或 `.env` 修改 `BACKUP_TIME`、`BACKUP_MAX_COUNT`、`REMOTE_BACKUP_*`）；遠端支援 `dir`／`webdav`／`s3`／`ssh`，預設僅本機。2FA 為自願開啟，平台不強制啟用。
 
 ---
 

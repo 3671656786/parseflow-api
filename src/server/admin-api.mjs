@@ -28,6 +28,7 @@ import { smtpConfig, sendMail } from '../mailer.mjs';
 import { reloadEnvFile } from '../config.mjs';
 import { normalizeGroups, activeDiscounts, bestDiscount, priceBreakdown } from '../pricing.mjs';
 import { otpBackendInfo, resetRedisClient } from '../otp-store.mjs';
+import { publicBackupConfig, runAutoBackup, saveBackupConfig, testRemoteBackup, pruneRemoteNow } from '../remote-backup.mjs';
 
 function csvCell(v) {
   let s = v === null || v === undefined ? '' : String(v);
@@ -370,6 +371,7 @@ export async function handleAdminApi(req, res, url) {
         publicBaseUrl: config.publicBaseUrl,
         git: gitInfo(),
         backups: listBackups(),
+        backup: publicBackupConfig(),
         updateLog: null,
         smtp: (() => {
           const c = smtpConfig();
@@ -470,9 +472,34 @@ export async function handleAdminApi(req, res, url) {
     return send(200, okEnvelope({ data: r, api: 'admin.system.update', version: VERSION, elapsedMs: 0, rid }));
   }
   if (path === '/admin/api/system/backup' && method === 'POST') {
-    const r = backupData();
-    audit({ action: 'system.backup', target: r.name, ip: 'console' });
-    return send(200, okEnvelope({ data: r, api: 'admin.system.backup', version: VERSION, elapsedMs: 0, rid }));
+    const r = await runAutoBackup({ manual: true });
+    audit({ action: 'system.backup', target: r.name || '', result: r.ok ? 'ok' : 'failed', ip: 'console' });
+    return send(r.ok ? 200 : 502, okEnvelope({ data: r, api: 'admin.system.backup', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/system/backup/config' && method === 'GET') {
+    return send(200, okEnvelope({ data: publicBackupConfig(), api: 'admin.system.backup.config', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/system/backup/config' && method === 'POST') {
+    try {
+      const data = saveBackupConfig(body);
+      audit({ action: 'system.backup.config', target: `${data.time}/${data.maxCount}/${data.remoteType}`, ip: 'console' });
+      return send(200, okEnvelope({ data, api: 'admin.system.backup.config.save', version: VERSION, elapsedMs: 0, rid }));
+    } catch (e) {
+      return send(400, errEnvelope({ code: 40001, message: e.message, rid }));
+    }
+  }
+  if (path === '/admin/api/system/backup/test' && method === 'POST') {
+    const r = await testRemoteBackup(body);
+    audit({ action: 'system.backup.test', target: r.type || '', result: r.ok ? 'ok' : 'failed', ip: 'console' });
+    return send(r.ok ? 200 : 502, okEnvelope({ data: r, api: 'admin.system.backup.test', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/system/backup/prune' && method === 'POST') {
+    try {
+      const r = await pruneRemoteNow();
+      return send(200, okEnvelope({ data: r, api: 'admin.system.backup.prune', version: VERSION, elapsedMs: 0, rid }));
+    } catch (e) {
+      return send(502, errEnvelope({ code: 50201, message: e.message, rid }));
+    }
   }
   if (path === '/admin/api/export' && method === 'GET') {
     const type = String(url.searchParams.get('type') || 'users');
@@ -481,8 +508,8 @@ export async function handleAdminApi(req, res, url) {
     if (type === 'users') {
       name = 'users.csv';
       csv = toCsv(
-        ['id', 'uid', 'username', 'role', 'email', 'credits', 'qps', 'enabled', 'inviteCode', 'invitedCount', 'createdAt'],
-        listUsers().map((u) => [u.id, u.uid || '', u.username, u.role, u.email || '', u.credits, u.qps, u.enabled, u.inviteCode || '', u.invitedCount || 0, new Date(u.createdAt || 0).toISOString()]),
+        ['no', 'id', 'uid', 'username', 'role', 'email', 'credits', 'qps', 'enabled', 'inviteCode', 'invitedCount', 'createdAt'],
+        listUsers().map((u) => [u.no || '', u.id, u.uid || '', u.username, u.role, u.email || '', u.credits, u.qps, u.enabled, u.inviteCode || '', u.invitedCount || 0, new Date(u.createdAt || 0).toISOString()]),
       );
     } else if (type === 'logs') {
       name = 'logs.csv';

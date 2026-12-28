@@ -19,7 +19,8 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 - 🤖 **Complete QQ Official Bot plugin**: `integrations/kakake-plugin/GF-plugin-parseflow` drops straight into kakake's `plugins/`; full documentation is displayed on the website Tutorials page
 - ⬆️ **One-click scripts**: `install.*` and `onekey.*` for Windows and Linux; Linux system command `apikzt`
 - 🌏 **Cross-platform & reverse proxy**: Ubuntu 22.04 systemd / Docker Compose; trusted Nginx real-IP detection
-- 🖥️ **Separate console pages**: `/user` and `/admin` as dedicated pages with a sidebar dashboard, KPI cards, analytics, plans/credits, webhooks, scheduled tasks, cache, and 2FA — responsive on desktop, tablet, and mobile
+- 🖥️ **Separate console pages**: `/user` and `/admin` as dedicated pages with a sidebar dashboard, KPI cards, analytics, plans/credits, webhooks, scheduled tasks, cache, and optional 2FA — responsive on desktop, tablet, and mobile
+- 💾 **Scheduled remote backups**: automatic daily backup at 04:00 (configurable time and retention, 14 copies by default) with remote sync to a mounted directory, WebDAV, S3-compatible storage, or SSH/SCP; 2FA is strictly opt-in, never enforced
 
 ## Architecture
 
@@ -110,13 +111,15 @@ On Windows run `onekey.bat`; on Linux run `apikzt` for the colored ops menu.
 | Ops menu | `onekey.bat` | `apikzt` |
 | Start / Stop / Restart | `onekey.bat` → 1/2/3 | `apikzt start\|stop\|restart` |
 | Status / Logs | `onekey.bat` → 4/9 | `apikzt status` / `apikzt logs` |
-| Backup / Restore / Update | `onekey.bat` → 6/7/8 | `apikzt backup\|restore\|update` |
+| Backup / Restore / Update | `onekey.bat` → 6/7/8/10 | `apikzt backup\|restore\|update\|backup-status\|backup-test` |
 
 Register the Linux command manually:
 
 ```bash
 sudo bash scripts/register-cli.sh /opt/parseflow-api
 ```
+
+**Scheduled remote backups**: by default, data is backed up once daily at 04:00 and the latest 14 copies are kept. Change `BACKUP_TIME`, `BACKUP_MAX_COUNT`, and `REMOTE_BACKUP_*` in `.env` or in **Admin → System → Remote Auto Backup** (takes effect immediately). Remote types: `dir`, `webdav`, `s3`, `ssh` (default `none` = local only). 2FA is optional and never forced.
 
 ---
 

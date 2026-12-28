@@ -23,7 +23,13 @@ export {
 };
 
 export const BACKUP_DIR = path.join(DATA_DIR, 'backup');
-export const MAX_BACKUPS = 5;
+export const DEFAULT_MAX_BACKUPS = 14;
+/** 兼容旧引用；实际保留份数由 BACKUP_MAX_COUNT 控制（默认 14，可在后台或 .env 修改） */
+export const MAX_BACKUPS = DEFAULT_MAX_BACKUPS;
+export function getBackupMaxCount() {
+  const n = Number(process.env.BACKUP_MAX_COUNT);
+  return Number.isInteger(n) && n >= 1 && n <= 100 ? n : DEFAULT_MAX_BACKUPS;
+}
 const BACKUP_NAME_RE = /^\d{4}-\d{2}-\d{2}T/;
 const IS_WIN = process.platform === 'win32';
 
@@ -47,10 +53,15 @@ function run(cmd, args, { cwd = ROOT, timeout = 60000 } = {}) {
   };
 }
 
-export function backupData() {
+export function backupData({ maxBackups = getBackupMaxCount() } = {}) {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  const ts = new Date().toISOString().replace(/[:.]/g, '-');
-  const dest = path.join(BACKUP_DIR, ts);
+  const baseTs = new Date().toISOString().replace(/[:.]/g, '-');
+  let ts = baseTs;
+  let dest = path.join(BACKUP_DIR, ts);
+  for (let i = 1; fs.existsSync(dest); i++) {
+    ts = `${baseTs}-${i}`;
+    dest = path.join(BACKUP_DIR, ts);
+  }
   const dataDest = path.join(dest, 'data');
   fs.mkdirSync(dataDest, { recursive: true });
   let files = 0;
@@ -65,19 +76,19 @@ export function backupData() {
   if (fs.existsSync(env)) { fs.copyFileSync(env, path.join(dest, '.env')); files += 1; }
   const cfg = path.join(ROOT, 'config.json');
   if (fs.existsSync(cfg)) { fs.copyFileSync(cfg, path.join(dest, 'config.json')); files += 1; }
-  // 只保留最新 5 份备份，超出自动删除（scripts-* 脚本备份不占用配额）
+  // 只保留最新 N 份备份，超出自动删除（scripts-* 脚本备份不占用配额）
   try {
     const dirs = fs.readdirSync(BACKUP_DIR)
       .filter((d) => BACKUP_NAME_RE.test(d) && fs.statSync(path.join(BACKUP_DIR, d)).isDirectory())
       .sort();
-    for (const old of dirs.slice(0, Math.max(0, dirs.length - MAX_BACKUPS))) {
+    for (const old of dirs.slice(0, Math.max(0, dirs.length - maxBackups))) {
       fs.rmSync(path.join(BACKUP_DIR, old), { recursive: true, force: true });
     }
   } catch { /* ignore */ }
-  return { dir: dest, name: ts, files, maxBackups: MAX_BACKUPS };
+  return { dir: dest, name: ts, files, maxBackups };
 }
 
-export function listBackups() {
+export function listBackups({ maxBackups = getBackupMaxCount() } = {}) {
   if (!fs.existsSync(BACKUP_DIR)) return [];
   return fs.readdirSync(BACKUP_DIR)
     .filter((d) => {
@@ -86,7 +97,7 @@ export function listBackups() {
     })
     .sort()
     .reverse()
-    .slice(0, MAX_BACKUPS);
+    .slice(0, maxBackups);
 }
 
 /** 从指定备份恢复数据（兼容旧版扁平备份结构） */

@@ -1,6 +1,6 @@
 /**
  * ParseFlow 运维控制中心（Windows / Linux / macOS 通用，零依赖）
- * 用法：node scripts/control.js <start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|env|update [--reset-scripts]|sources [auto|github|githubapi|ghproxy]>
+ * 用法：node scripts/control.js <start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|backup-status|backup-test|restore|logs|env|update [--reset-scripts]|sources [auto|github|githubapi|ghproxy]>
  * - 若应用已由 PM2 托管（pm2 start ecosystem.config.cjs），start/stop/restart/update 自动走 PM2
  * - 未使用 PM2 时使用 detached 后台进程 + data/parseflow.pid（双系统一致）
  */
@@ -9,10 +9,11 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  backupData, restoreBackup, safeUpdate, listBackups, UPDATE_SOURCE, UPDATE_SOURCES,
+  restoreBackup, safeUpdate, listBackups, UPDATE_SOURCE, UPDATE_SOURCES,
   pingUpdateSources, assertAllowedUpdateSource, assertAllowedUpdateRepo, UPDATE_REPO,
 } from '../src/maintenance.mjs';
 import { LOG_DIR } from '../src/config.mjs';
+import { runAutoBackup, publicBackupConfig, testRemoteBackup } from '../src/remote-backup.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA = path.join(ROOT, 'data');
@@ -369,13 +370,30 @@ async function status() {
   console.log('');
 }
 
-function backup() {
+async function backup() {
   try {
-    const r = backupData();
-    ok(`已备份 ${r.files} 个文件到 ${r.dir}`);
+    const r = await runAutoBackup({ manual: true });
+    if (!r.ok) { fail(r.message || '备份失败'); return; }
+    ok(`已备份 ${r.files} 个文件到 ${r.dir}${r.remote?.uploaded ? `，并同步远端（${r.archive}）` : ''}`);
+    if (r.remote?.error) warn(`远端同步失败：${r.remote.error}`);
   } catch (e) {
     fail(`备份失败：${e.message}`);
   }
+}
+
+function backupStatus() {
+  const b = publicBackupConfig();
+  const s = b.state || {};
+  console.log(`  自动备份：${b.enabled ? '开启' : '关闭'} · 每天 ${b.time} · 保留 ${b.maxCount} 份 · 远端 ${b.remoteType}`);
+  console.log(`  下次执行：${b.nextRunAt}`);
+  console.log(`  上次执行：${s.lastRunAt ? new Date(s.lastRunAt).toLocaleString('zh-CN', { hour12: false }) : '—'} · 状态 ${s.lastStatus || '尚未执行'}${s.lastError ? ` · ${s.lastError}` : ''}`);
+  console.log(`  本地备份：${listBackups().length} 份${s.lastArchive ? ` · 最近归档 ${s.lastArchive}` : ''}`);
+}
+
+async function backupTest() {
+  const r = await testRemoteBackup();
+  if (r.ok) ok(r.message);
+  else fail(r.message);
 }
 
 function restore() {
@@ -459,11 +477,13 @@ switch (cmd) {
   case 'status': await status(); break;
   case 'version': console.log(pkg.version); break;
   case 'deps': installDeps(); break;
-  case 'backup': backup(); break;
+  case 'backup': await backup(); break;
+  case 'backup-status': backupStatus(); break;
+  case 'backup-test': await backupTest(); break;
   case 'restore': restore(); break;
   case 'logs': logs(); break;
   case 'env': ok(fs.existsSync(path.join(ROOT, '.env')) ? '.env 已存在，保留原配置' : '已生成 .env'); break;
   case 'update': await update(); break;
   case 'sources': await sources(); break;
-  default: fail(`未知命令：${cmd}（start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|env|update|sources [auto|github|githubapi|ghproxy]）`);
+  default: fail(`未知命令：${cmd}（start|start-pm2|stop|restart|status|pm2-status|version|deps|backup|backup-status|backup-test|restore|logs|env|update|sources [auto|github|githubapi|ghproxy]）`);
 }

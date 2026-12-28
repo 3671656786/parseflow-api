@@ -21,7 +21,8 @@
 - 🤖 **完整 QQ 官方机器人插件**：`integrations/kakake-plugin/GF-plugin-parseflow` 可直接装入咔咔珂 `plugins/`，完整文档在网站「使用教程」直接展示
 - ⬆️ **一键脚本**：Windows / Linux 双端 `install.*` 与 `onekey.*`，Linux 注册系统命令 `apikzt`
 - 🌏 **跨系统与反代**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真实 IP 识别（防伪造）
-- 📦 **完整运营能力**：批量解析队列、直链诊断（零流量代理）、OpenAPI / Postman / SDK、套餐与积分流水、Webhook 回调、统计看板、Key 精细化权限、热点缓存与并发控制、定时监控、2FA 与审计、注册邮箱验证码
+- 📦 **完整运营能力**：批量解析队列、直链诊断（零流量代理）、OpenAPI / Postman / SDK、套餐与积分流水、Webhook 回调、统计看板、Key 精细化权限、热点缓存与并发控制、定时监控、自愿开启的 2FA 与审计、注册邮箱验证码
+- 💾 **远程自动备份**：每天凌晨 04:00 自动备份 1 次（时间/保留份数可改，默认保留 14 份），支持远端目录 / WebDAV / S3 兼容存储 / SSH 密钥同步，后台可一键测试与修改
 - 📖 **站内教程**：7 篇简体/繁體教程 + 2 篇英文教程（含 Java/Rust 接入指南），网站「使用教程」页直接阅读
 - 🖥️ **独立控制台页面**：`/user` 用户中心、`/admin` 管理后台各自独立，左侧边栏工作台 + 概览 KPI、调用统计、套餐积分、Webhook、定时任务、缓存与 2FA，桌面/平板/手机全适配
 - ⚡ **浏览器本地缓存**：静态资源内容哈希版本化 + ETag 304，服务端未更新不重复下载，只传改动文件；图片/附件永久强缓存，回访零流量
@@ -119,13 +120,15 @@ Windows 也可双击 `onekey.bat`，Linux 可执行 `apikzt` 打开彩色运维�
 | 打开运维菜单 | `onekey.bat` | `apikzt` |
 | 启动 / 停止 / 重启 | `onekey.bat` → 1/2/3 | `apikzt start\|stop\|restart` |
 | 状态 / 日志 | `onekey.bat` → 4/9 | `apikzt status` / `apikzt logs` |
-| 备份 / 恢复 / 更新 | `onekey.bat` → 6/7/8 | `apikzt backup\|restore\|update` |
+| 备份 / 恢复 / 更新 | `onekey.bat` → 6/7/8/10 | `apikzt backup\|restore\|update\|backup-status\|backup-test` |
 
 Linux 手动注册系统命令：
 
 ```bash
 sudo bash scripts/register-cli.sh /opt/parseflow-api
 ```
+
+**远程自动备份**：默认每天 04:00 自动备份 1 次并保留最新 14 份（可在「管理后台 → 系统维护 → 远程自动备份」或 `.env` 修改 `BACKUP_TIME`、`BACKUP_MAX_COUNT`、`REMOTE_BACKUP_*`）；远端支持 `dir` / `webdav` / `s3` / `ssh`，默认仅本地。2FA 为自愿开启，平台不强制启用。
 
 ---
 

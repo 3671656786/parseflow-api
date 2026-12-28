@@ -1289,6 +1289,7 @@ function renderUserOverview(s) {
         <tr><td>接口地址</td><td class="mono">${esc(base)}/api/v1/media/parse</td></tr>
         <tr><td>支持方法</td><td>POST / GET</td></tr>
         <tr><td>当前价格</td><td>${parseCost} 积分/次起</td></tr>
+        <tr><td>用户编号</td><td class="mono">${esc(String(s.user.no || '—'))}</td></tr>
         <tr><td>用户 UID</td><td class="mono">${esc(s.user.uid || '—')}</td></tr>
         <tr><td>我的邀请码</td><td class="mono">${esc(s.user.inviteCode || '—')}</td></tr>
         <tr><td>密钥数量</td><td>${s.keys.filter((k) => k.enabled).length} 个启用</td></tr>
@@ -1581,6 +1582,7 @@ function renderUserCenter() {
     content = `<div class="card"><h3 class="card-title">个人资料</h3>
       <div class="kv-table"><table><tbody>
         <tr><td>用户名</td><td>${esc(state.user.username)}</td></tr>
+        <tr><td>用户编号（注册顺序，账号文件名）</td><td class="mono">#${esc(String(state.user.no || '—'))}${state.user.role === 'admin' ? '（系统账号）' : ''}</td></tr>
         <tr><td>用户 UID（8 位唯一）</td><td class="mono">${esc(state.user.uid || '—')} <button type="button" class="btn btn-soft btn-sm" style="margin-left:8px" data-action="copy" data-value="${esc(state.user.uid || '')}">复制</button></td></tr>
         <tr><td>角色</td><td>${state.user.role === 'admin' ? '管理员' : '普通用户'}</td></tr>
         <tr><td>邮箱</td><td>${esc(state.user.email || '未绑定')}</td></tr>
@@ -1597,7 +1599,7 @@ function renderUserCenter() {
     </div>`;
   } else {
     const logsP = pageSlice(s.logs, 'user-logs');
-    content = `<div class="card"><div class="section-head"><div><h2 class="card-title">调用日志</h2><p class="card-sub">最近 ${fmtNum(s.logs.length)} 条个人调用记录 · 每页 ${PAGE_SIZE} 条</p></div>
+    content = `<div class="card"><div class="section-head"><div><h2 class="card-title">调用日志</h2><p class="card-sub">最近 ${fmtNum(s.logs.length)} 条个人调用记录（上限 200 条 · 1 个分片文件，超出自动清除旧文件）· 每页 ${PAGE_SIZE} 条</p></div>
       <button type="button" class="btn btn-danger btn-sm" data-action="clear-user-logs">清空日志</button></div>
       ${s.logs.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>接口</th><th>状态</th><th>积分</th><th>耗时</th><th>说明</th></tr></thead><tbody>
       ${logsP.items.map((l) => `<tr><td>${fmtTime(l.at)}</td><td class="mono">${esc(l.api)}</td>
@@ -1676,7 +1678,7 @@ function discountRowHtml(d, platformNames = []) {
 function illegalPathsCardHtml() {
   const illegal = state.userExtras['illegal-paths'] || {};
   const ipaths = Array.isArray(illegal.paths) ? illegal.paths : [];
-  return `<div class="card"><div class="section-head"><div><h3 class="card-title">非法路径访问记录（${illegal.total || 0}）</h3><p class="card-sub">记录 404 探测与扫描行为，支持一键拉黑来源 IP；全站日志保留 2000+ 条，每文件 200 条分片</p></div></div>
+  return `<div class="card"><div class="section-head"><div><h3 class="card-title">非法路径访问记录（${illegal.total || 0}）</h3><p class="card-sub">记录 404 探测与扫描行为，支持一键拉黑来源 IP；全站日志保留 2000 条，每文件 200 条分片</p></div></div>
       ${ipaths.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>路径</th><th>次数</th><th>来源 IP</th><th>最近访问</th><th>操作</th></tr></thead><tbody>
         ${pageSlice(ipaths, 'illegal-paths').items.map((x) => `<tr><td class="mono" style="overflow-wrap:anywhere">${esc(x.path)}</td><td>${x.count}</td>
           <td class="mono" style="font-size:11px;overflow-wrap:anywhere">${esc((x.ips || []).slice(0, 3).join('、'))}${(x.ips || []).length > 3 ? ` 等 ${x.ips.length} 个` : ''}</td>
@@ -1749,6 +1751,45 @@ function renderAdminGroups() {
     ${illegalPathsCardHtml()}`;
 }
 
+function backupConfigCardHtml(b, backups) {
+  const st = b.state || {};
+  const statusLabel = { ok: '全部成功', local: '仅本地成功', partial: '远端失败', failed: '备份失败' }[st.lastStatus] || '尚未执行';
+  const statusCls = st.lastStatus === 'ok' ? 'ok' : st.lastStatus === 'failed' || st.lastStatus === 'partial' ? 'fail' : '';
+  const remoteTarget = b.remoteType === 'dir' ? (b.remoteDir || '') : (b.remoteUrl || '');
+  return `<div class="card" style="margin-top:16px"><h3 class="card-title">远程自动备份</h3>
+    <p class="card-sub">每天 ${esc(b.time || '04:00')} 自动备份 1 次（data / .env / config.json 打包为 .tar.gz），本地与远端各最多保留 ${esc(String(b.maxCount || 14))} 份，超出自动轮转删除</p>
+    <div class="grid-stats">
+      <div class="stat-card"><small>自动备份</small><strong style="font-size:17px">${b.enabled ? '已开启' : '已关闭'}</strong><small>每天 ${esc(b.time || '04:00')} · 保留 ${esc(String(b.maxCount || 14))} 份</small></div>
+      <div class="stat-card"><small>远端目标</small><strong style="font-size:17px">${esc(String(b.remoteType || 'none').toUpperCase())}</strong><small>${esc(b.remoteBucket || remoteTarget || '仅本地备份')}</small></div>
+      <div class="stat-card"><small>上次执行</small><strong style="font-size:15px">${esc(fmtTime(st.lastRunAt))}</strong><small><span class="tag ${statusCls}">${statusLabel}</span>${st.lastError ? ` · ${esc(String(st.lastError).slice(0, 60))}` : ''}</small></div>
+      <div class="stat-card"><small>下次执行</small><strong style="font-size:15px">${b.enabled ? esc(fmtTime(b.nextRunAt)) : '—'}</strong><small>累计 ${esc(String(st.runs || 0))} 次 · 失败 ${esc(String(st.failures || 0))} 次</small></div>
+    </div>
+    <div class="form-grid" style="max-width:820px;margin-top:14px">
+      <div class="field"><label>自动备份开关</label><select class="input" id="bkEnabled"><option value="true" ${b.enabled ? 'selected' : ''}>开启（每天定时）</option><option value="false" ${!b.enabled ? 'selected' : ''}>关闭</option></select></div>
+      <div class="field"><label>每天备份时间（服务器本地时间）</label><input class="input" type="time" id="bkTime" value="${esc(b.time || '04:00')}" /></div>
+      <div class="field"><label>最多保留份数（1~100）</label><input class="input" type="number" id="bkMaxCount" min="1" max="100" value="${esc(String(b.maxCount || 14))}" /></div>
+      <div class="field"><label>远端类型</label><select class="input" id="bkRemoteType">
+        ${[['none', '仅本地（不传远端）'], ['dir', '已挂载远端目录 / NAS'], ['webdav', 'WebDAV'], ['s3', 'S3 兼容对象存储（OSS/COS/MinIO/R2）'], ['ssh', 'SSH / SCP（密钥免密）']]
+          .map(([k, label]) => `<option value="${k}" ${(b.remoteType || 'none') === k ? 'selected' : ''}>${label}</option>`).join('')}
+      </select></div>
+      <div class="field" style="grid-column:1/-1"><label>远端地址 / 挂载路径（按远端类型填写）</label><input class="input" id="bkRemoteTarget" value="${esc(remoteTarget)}" placeholder="dir: /mnt/nas/backup · webdav: https://dav.example.com/ · s3: https://oss-cn-hongkong.aliyuncs.com · ssh: user@host:/backup" /></div>
+      <div class="field"><label>用户名 / AccessKey ID</label><input class="input" id="bkRemoteUser" value="${esc(b.remoteUser || '')}" placeholder="WebDAV 用户名 / S3 AccessKey" /></div>
+      <div class="field"><label>密码 / SecretAccessKey${b.hasRemotePass ? '（已配置，留空则不修改）' : ''}</label><input class="input" type="password" id="bkRemotePass" autocomplete="new-password" placeholder="${b.hasRemotePass ? '已保存，留空保持原值' : 'WebDAV 密码 / S3 SecretKey'}" /></div>
+      <div class="field"><label>存储桶（S3）</label><input class="input" id="bkRemoteBucket" value="${esc(b.remoteBucket || '')}" placeholder="my-backups" /></div>
+      <div class="field"><label>区域（S3）</label><input class="input" id="bkRemoteRegion" value="${esc(b.remoteRegion || 'us-east-1')}" /></div>
+      <div class="field"><label>SSH 私钥路径（ssh 类型必填）</label><input class="input" id="bkRemoteKey" value="${esc(b.remoteKey || '')}" placeholder="/root/.ssh/id_ed25519" /></div>
+      <div class="field"><label>SSH 端口 / 远端子目录前缀</label><div style="display:flex;gap:8px"><input class="input" id="bkRemotePort" type="number" min="1" max="65535" style="width:96px" value="${esc(String(b.remotePort || 22))}" /><input class="input" id="bkRemotePrefix" value="${esc(b.remotePrefix || 'parseflow-backups')}" /></div></div>
+    </div>
+    <div class="btn-row" style="margin-top:12px">
+      <button type="button" class="btn btn-primary btn-sm" data-action="bk-save">保存备份配置</button>
+      <button type="button" class="btn btn-soft btn-sm" data-action="bk-test">测试远端连接</button>
+      <button type="button" class="btn btn-soft btn-sm" data-action="sys-backup">立即备份并同步远端</button>
+    </div>
+    ${state.backupTest ? `<div class="sys-log ${state.backupTest.ok ? '' : 'err'}">${esc(state.backupTest.message)}</div>` : ''}
+    <div class="warn-box" style="margin-top:12px">备份包包含 .env 与 data/ 中的密钥、用户数据，请仅上传到可信的私密远端并优先使用 HTTPS / SSH 加密传输；备份时间、保留份数与远端配置保存在 .env，修改后立即生效，无需重启。${st.lastArchive ? ` 最近归档：<span class="mono">${esc(st.lastArchive)}</span>` : ''} ${backups.length ? ` 本地可恢复：<span class="mono">${esc(backups.slice(0, 3).join('、'))}</span>` : ''}</div>
+  </div>`;
+}
+
 function renderAdmin() {
   if (state.user?.role !== 'admin') return app.innerHTML = `<div class="section-head"><div><h1>管理后台</h1><p>仅管理员可访问</p></div></div>
     <div class="card"><div class="empty">无管理员权限<a class="btn btn-soft btn-sm" style="margin-left:12px" href="/">返回前台</a></div></div>`;
@@ -1808,8 +1849,8 @@ function renderAdmin() {
         <button type="button" class="btn btn-soft" data-action="export" data-value="users">导出用户 CSV</button></div>
     </div>
     <div class="card"><h3 class="card-title">用户列表（${s.users.length}）</h3>
-      <div class="table-wrap"><table class="data"><thead><tr><th>用户名 / 邀请码</th><th>UID</th><th>角色</th><th>积分</th><th>QPS/分</th><th>状态</th><th>积分操作</th><th>操作</th></tr></thead><tbody>
-      ${pageSlice(s.users, 'admin-users').items.map((u) => `<tr><td>${esc(u.username)}${u.invitedCount ? ` <span class="muted">（已邀 ${u.invitedCount}）</span>` : ''}<br><span class="muted mono" style="font-size:10.5px">${esc(u.inviteCode || '—')}</span></td>
+      <div class="table-wrap"><table class="data"><thead><tr><th>编号</th><th>用户名 / 邀请码</th><th>UID</th><th>角色</th><th>积分</th><th>QPS/分</th><th>状态</th><th>积分操作</th><th>操作</th></tr></thead><tbody>
+      ${pageSlice(s.users, 'admin-users').items.map((u) => `<tr><td class="mono">#${esc(String(u.no || '—'))}</td><td>${esc(u.username)}${u.invitedCount ? ` <span class="muted">（已邀 ${u.invitedCount}）</span>` : ''}<br><span class="muted mono" style="font-size:10.5px">${esc(u.inviteCode || '—')}</span></td>
         <td class="mono">${esc(u.uid || '—')}</td>
         <td>${u.role === 'admin' ? '<span class="tag admin">管理员</span>' : '<span class="tag">用户</span>'}</td>
         <td class="mono">${fmtNum(u.credits)}</td><td>${u.qpsCustom ? `${fmtNum(u.qps)}（单独）` : `${fmtNum(s.settings?.defaultQps ?? 30)}（跟随全局）`}</td>
@@ -2013,7 +2054,7 @@ function renderAdmin() {
       <div class="stat-card"><small>平台版本</small><strong>v${esc(sys.version || '')}</strong><small>${esc(sys.platform || '')} · ${esc(sys.arch || '')}</small></div>
       <div class="stat-card"><small>Node.js</small><strong style="font-size:17px">${esc(sys.node || '—')}</strong><small>PID ${esc(String(sys.pid ?? '—'))}</small></div>
       <div class="stat-card"><small>Git 提交</small><strong style="font-size:17px" class="mono">${git.available ? esc(git.commit) : '—'}</strong><small>${git.available ? `${esc(git.branch)}${git.dirty ? ' · 有本地修改' : ' · 工作区干净'}` : '非 git 仓库'}</small></div>
-      <div class="stat-card"><small>运行时长</small><strong>${fmtNum(Math.floor((sys.uptime || 0) / 60))} 分钟</strong><small>备份 ${(sys.backups || []).length} 份</small></div>
+      <div class="stat-card"><small>运行时长</small><strong>${fmtNum(Math.floor((sys.uptime || 0) / 60))} 分钟</strong><small>备份 ${(sys.backups || []).length} / ${sys.backup?.maxCount || 14} 份</small></div>
     </div>
     <div class="card" style="margin-top:16px"><h3 class="card-title">维护操作</h3>
       <div class="btn-row">
@@ -2041,6 +2082,7 @@ function renderAdmin() {
       <p class="muted" style="font-size:12px;margin:6px 0 0">PM2：<span class="mono">pm2 start ecosystem.config.cjs</span> · <span class="mono">pm2 logs parseflow-api</span> · <span class="mono">apikzt start-pm2</span></p>
       ${(sys.backups || []).length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">最近备份：<span class="mono">${esc((sys.backups || []).slice(0, 3).join('、'))}</span></p>` : ''}
     </div>
+    ${backupConfigCardHtml(sys.backup || {}, sys.backups || [])}
     <div class="card"><h3 class="card-title">下载源与加速</h3><p class="card-sub">支持 GitHub 直链、GitHub API、https://gh-proxy.com/ 代理加速；自动 ping 延迟选择最快可用源；无 Release 发布包的仓库将自动回退 Git 源码更新</p>
       <div class="form-grid" style="max-width:420px"><div class="field"><label>更新下载源</label><select class="input" id="updateSource">
         ${[['auto', '自动（延迟最低）'], ['github', 'GitHub 直链'], ['githubapi', 'GitHub API'], ['ghproxy', 'gh-proxy.com 代理加速']]
@@ -3132,10 +3174,57 @@ document.addEventListener('click', async (e) => {
     return renderView();
   }
   if (action === 'sys-backup') {
+    toast('正在备份并同步远端，请稍候…');
     const res = await api('/admin/api/system/backup', { method: 'POST', body: {} });
-    if (!res.ok) return toast(res.message, true);
-    toast(`备份完成（${res.data?.files ?? 0} 个文件）`);
+    const d = res.data || {};
+    if (!res.ok) return toast(d.message || res.message || '备份失败', true);
+    toast(d.remote?.uploaded ? `备份与远端同步完成（${d.archive || ''}）` : `备份完成（${d.files ?? 0} 个文件）`);
     return refreshState();
+  }
+  if (action === 'bk-save') {
+    const type = $('#bkRemoteType')?.value || 'none';
+    const targetKey = type === 'dir' ? 'REMOTE_BACKUP_DIR' : 'REMOTE_BACKUP_URL';
+    const body = {
+      BACKUP_ENABLED: $('#bkEnabled')?.value || 'true',
+      BACKUP_TIME: $('#bkTime')?.value || '04:00',
+      BACKUP_MAX_COUNT: $('#bkMaxCount')?.value || '14',
+      REMOTE_BACKUP_TYPE: type,
+      [targetKey]: $('#bkRemoteTarget')?.value || '',
+      REMOTE_BACKUP_USER: $('#bkRemoteUser')?.value || '',
+      REMOTE_BACKUP_BUCKET: $('#bkRemoteBucket')?.value || '',
+      REMOTE_BACKUP_REGION: $('#bkRemoteRegion')?.value || 'us-east-1',
+      REMOTE_BACKUP_KEY: $('#bkRemoteKey')?.value || '',
+      REMOTE_BACKUP_PORT: $('#bkRemotePort')?.value || '22',
+      REMOTE_BACKUP_PREFIX: $('#bkRemotePrefix')?.value || 'parseflow-backups',
+    };
+    const pass = $('#bkRemotePass')?.value || '';
+    if (pass) body.REMOTE_BACKUP_PASS = pass;
+    const res = await api('/admin/api/system/backup/config', { method: 'POST', body });
+    if (!res.ok) return toast(res.message || '保存备份配置失败', true);
+    toast(`备份配置已保存：每天 ${res.data?.time} · 保留 ${res.data?.maxCount} 份 · 远端 ${res.data?.remoteType}`);
+    state.backupTest = null;
+    return refreshState();
+  }
+  if (action === 'bk-test') {
+    const type = $('#bkRemoteType')?.value || 'none';
+    const targetKey = type === 'dir' ? 'REMOTE_BACKUP_DIR' : 'REMOTE_BACKUP_URL';
+    const override = {
+      remoteType: type,
+      [type === 'dir' ? 'remoteDir' : 'remoteUrl']: $('#bkRemoteTarget')?.value || '',
+      remoteUser: $('#bkRemoteUser')?.value || '',
+      remoteBucket: $('#bkRemoteBucket')?.value || '',
+      remoteRegion: $('#bkRemoteRegion')?.value || 'us-east-1',
+      remoteKey: $('#bkRemoteKey')?.value || '',
+      remotePort: Number($('#bkRemotePort')?.value) || 22,
+      remotePrefix: $('#bkRemotePrefix')?.value || 'parseflow-backups',
+    };
+    const pass = $('#bkRemotePass')?.value || '';
+    if (pass) override.remotePass = pass;
+    toast('正在测试远端连接…');
+    const res = await api('/admin/api/system/backup/test', { method: 'POST', body: override });
+    state.backupTest = res.data || { ok: false, message: res.message || '测试失败' };
+    toast(state.backupTest.message, !state.backupTest.ok);
+    return renderView();
   }
   if (action === 'sys-test-mail') {
     const to = prompt(translateText('输入接收测试邮件的邮箱地址：', getLang()));

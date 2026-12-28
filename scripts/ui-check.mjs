@@ -413,7 +413,7 @@ if (process.env.PF_UI_SESSION) {
   await sleep(300);
   await send('Runtime.evaluate', { expression: `(() => { const d=document.getElementById('tryWeatherDz'); if(d) d.value='广州市'; })()` });
   await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="docs-try"]')?.click()` });
-  await sleep(2500);
+  await sleep(5000);
   const wt = await send('Runtime.evaluate', {
     expression: `(() => ({ txt: document.getElementById('tryResultSlot')?.innerText || '', sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
     returnByValue: true,

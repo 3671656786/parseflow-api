@@ -78,23 +78,26 @@ test('在线更新白名单：仅允许官方仓库 / 白名单下载源 / 白�
   assert.throws(() => gitFetchSpec('auto', 'main', 'attacker/evil'), /更新仓库不在白名单/);
 });
 
-test('备份只保留最新 5 份，超出自动删除（独立数据目录）', () => {
+test('备份默认保留最新 14 份，超出自动删除且份数可修改（独立数据目录）', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-backups-'));
   try {
     const maint = pathToFileURL(path.join(ROOT, 'src', 'maintenance.mjs')).href;
-    const code = `import { backupData, listBackups, MAX_BACKUPS } from ${JSON.stringify(maint)};
-      for (let i = 0; i < 7; i++) backupData();
-      console.log(JSON.stringify({ max: MAX_BACKUPS, listed: listBackups().length }));`;
+    const code = `import { backupData, listBackups, DEFAULT_MAX_BACKUPS } from ${JSON.stringify(maint)};
+      for (let i = 0; i < 17; i++) backupData();
+      const def = { max: DEFAULT_MAX_BACKUPS, listed: listBackups().length };
+      for (let i = 0; i < 4; i++) backupData({ maxBackups: 3 });
+      console.log(JSON.stringify({ def, custom: listBackups().length }));`;
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
       cwd: ROOT, encoding: 'utf8',
       env: { ...process.env, API_PLATFORM_DATA_DIR: tmp },
     });
     assert.equal(r.status, 0, r.stderr);
     const d = JSON.parse(r.stdout.trim().split('\n').pop());
-    assert.equal(d.max, 5);
-    assert.equal(d.listed, 5);
+    assert.equal(d.def.max, 14);
+    assert.equal(d.def.listed, 14);
+    assert.equal(d.custom, 3);
     const dirs = fs.readdirSync(path.join(tmp, 'backup')).filter((x) => /^\d{4}-\d{2}-\d{2}T/.test(x));
-    assert.equal(dirs.length, 5);
+    assert.equal(dirs.length, 3);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -20,14 +20,32 @@ const FILES = {
 };
 const USER_BUCKETS = 16;  // 用户按 ID 哈希分 16 桶，几万用户下扣费只重写 1/16 数据
 const KEY_BUCKETS = 8;    // 密钥分 8 桶
-// 全站调用日志：每文件 200 条，最多保留 11 个文件（2200 条）；超出整文件直接删除
+// 全站调用日志：每文件 200 条，最多保留 10 个文件（2000 条）；超出 10 个文件即删除最旧整文件
 const LOG_CHUNK = 200;
-const LOG_MAX_FILES = 11;
+const LOG_MAX_FILES = 10;
 const MAX_LOGS = LOG_CHUNK * LOG_MAX_FILES;
+// 普通用户日志：每文件 200 条，最多 1 个文件（200 条）；超出 1 个文件（200）后清除旧文件
+const USER_LOG_CHUNK = 200;
+const USER_LOG_MAX_FILES = 1;
+const MAX_USER_LOGS = USER_LOG_CHUNK * USER_LOG_MAX_FILES;
 const FULL_SYNC_MS = 5 * 60_000;
+const ACCOUNT_DIR = path.join(DATA_DIR, 'accounts');
+export const ACCOUNT_DIR_GROUP_SIZE = 100;
+/** 每 100 个账号归属一个独立目录：1-100 / 101-200 / 201-300 …，文件名即账号编号 */
+export function accountDirOf(no) {
+  const n = Number(no);
+  if (!Number.isInteger(n) || n < 1) throw new Error('无效的账号编号');
+  const start = Math.floor((n - 1) / ACCOUNT_DIR_GROUP_SIZE) * ACCOUNT_DIR_GROUP_SIZE + 1;
+  return path.join(ACCOUNT_DIR, `${start}-${start + ACCOUNT_DIR_GROUP_SIZE - 1}`);
+}
+export function accountFilePath(no) {
+  return path.join(accountDirOf(no), `${Number(no)}.json`);
+}
+const USER_LOG_DIR = path.join(DATA_DIR, 'user-logs');
 const logShardFile = (i) => path.join(DATA_DIR, `logs.${String(i).padStart(3, '0')}.json`);
 const userBucketFile = (i) => path.join(DATA_DIR, `db.users.${i}.json`);
 const keyBucketFile = (i) => path.join(DATA_DIR, `db.keys.${i}.json`);
+const userLogFile = (userId) => path.join(USER_LOG_DIR, `${String(userId || '').replace(/[^a-zA-Z0-9_-]/g, '')}.json`);
 
 function bucketOf(id, total) {
   const s = String(id || '');
@@ -36,12 +54,167 @@ function bucketOf(id, total) {
   return h % total;
 }
 
+/** 批量迁移专用原子写（临时文件 + 原子替换；主存储为权威副本，可重复执行自愈） */
+function writeAccountJsonFast(file, data) {
+  const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+    renameWithRetry(tmp, file);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+    throw e;
+  }
+}
+
+/** 同步单个用户的账号文件 data/accounts/<100 个一组目录>/<编号>.json（原子替换） */
+function syncAccountFile(user) {
+  if (!user?.id || !Number.isInteger(user.no) || user.no < 1) return;
+  try {
+    fs.mkdirSync(accountDirOf(user.no), { recursive: true });
+    writeAccountJsonFast(accountFilePath(user.no), user);
+  } catch (e) {
+    console.error('[账号文件写入失败]', user.no, e?.message || e);
+  }
+}
+
+function readAccountJson(file) {
+  try {
+    const obj = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return obj && typeof obj === 'object' && !Array.isArray(obj) && obj.id ? obj : null;
+  } catch { return null; }
+}
+
+let accountReconcileTimer = null;
+
+/**
+ * 账号文件分片迁移与校准（可重复执行、无丢失、无重复）：
+ * 1) 将旧版扁平目录 data/accounts/<编号>.json 原子迁移到 data/accounts/<起-止>/<编号>.json
+ * 2) 按主存储（16 个哈希桶）校准每个用户的账号文件，补齐缺失或损坏文件
+ * 3) 清理放错目录的账号文件与中断残留 .tmp 文件
+ * 数万用户首次迁移时按每批 100 个后台分片执行，避免阻塞启动与登录（<1 秒）
+ */
+export function syncAccountFiles(users = [], { background = true } = {}) {
+  const expected = new Map();
+  for (const u of users) {
+    if (!Number.isInteger(u.no) || u.no < 1) continue;
+    expected.set(String(u.no), u);
+  }
+  try { fs.mkdirSync(ACCOUNT_DIR, { recursive: true }); } catch { return; }
+  // 清理上次异常中断遗留的根目录 .tmp 文件
+  try {
+    for (const name of fs.readdirSync(ACCOUNT_DIR)) {
+      if (name.endsWith('.tmp')) fs.rmSync(path.join(ACCOUNT_DIR, name), { force: true });
+    }
+  } catch { /* ignore */ }
+  const repairs = [];
+  // 1) 迁移扁平旧文件：仅在目标文件写入并校验成功后才删除源文件
+  try {
+    for (const name of fs.readdirSync(ACCOUNT_DIR)) {
+      if (!/^\d+\.json$/.test(name)) continue;
+      const src = path.join(ACCOUNT_DIR, name);
+      if (!fs.statSync(src).isFile()) continue;
+      const no = Number(name.slice(0, -5));
+      const authoritative = expected.get(String(no));
+      const target = accountFilePath(no);
+      try {
+        fs.mkdirSync(accountDirOf(no), { recursive: true });
+        writeAccountJsonFast(target, authoritative || readAccountJson(src));
+        if (readAccountJson(target)) fs.rmSync(src, { force: true });
+      } catch {
+        // 迁移失败保留源文件，下次启动继续重试，绝不丢失
+      }
+    }
+  } catch { /* ignore */ }
+  // 2) 校准分片目录：修复放错目录、损坏/过期文件与中断残留 .tmp
+  try {
+    for (const entry of fs.readdirSync(ACCOUNT_DIR, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      if (!/^\d+-\d+$/.test(entry.name)) continue;
+      const dir = path.join(ACCOUNT_DIR, entry.name);
+      for (const name of fs.readdirSync(dir)) {
+        const file = path.join(dir, name);
+        if (name.endsWith('.tmp')) { fs.rmSync(file, { force: true }); continue; }
+        if (!/^\d+\.json$/.test(name)) continue;
+        const no = Number(name.slice(0, -5));
+        const u = expected.get(String(no));
+        const correctDir = `${Math.floor((no - 1) / ACCOUNT_DIR_GROUP_SIZE) * ACCOUNT_DIR_GROUP_SIZE + 1}-${Math.floor((no - 1) / ACCOUNT_DIR_GROUP_SIZE) * ACCOUNT_DIR_GROUP_SIZE + ACCOUNT_DIR_GROUP_SIZE}`;
+        if (entry.name !== correctDir) {
+          const old = readAccountJson(file);
+          if (old && Number(old.no) === no && !fs.existsSync(accountFilePath(no))) {
+            fs.mkdirSync(accountDirOf(no), { recursive: true });
+            writeAccountJsonFast(accountFilePath(no), u || old);
+          }
+          fs.rmSync(file, { force: true });
+          continue;
+        }
+        if (!u) continue; // 主存储无此账号时保留账号文件，避免迁移过程丢失数据
+        const cur = readAccountJson(file);
+        if (!cur || cur.id !== u.id || cur.credits !== u.credits || cur.updatedAt !== u.updatedAt) {
+          repairs.push(u);
+        }
+      }
+    }
+  } catch { /* ignore */ }
+  // 3) 兜底补齐所有用户账号文件（具体缺失/过期检查在分批执行时进行，避免阻塞启动）
+  for (const u of expected.values()) repairs.push(u);
+  const apply = (list) => {
+    for (const u of list) {
+      try {
+        const file = accountFilePath(u.no);
+        const cur = readAccountJson(file);
+        if (cur && cur.id === u.id && cur.credits === u.credits && cur.updatedAt === u.updatedAt) continue;
+        fs.mkdirSync(accountDirOf(u.no), { recursive: true });
+        writeAccountJsonFast(file, u);
+      } catch (e) { console.error('[账号文件迁移失败]', u.no, e?.message || e); }
+    }
+  };
+  if (background && repairs.length > 100) {
+    apply(repairs.slice(0, 100));
+    const rest = repairs.slice(100);
+    let idx = 0;
+    if (accountReconcileTimer) clearInterval(accountReconcileTimer);
+    accountReconcileTimer = setInterval(() => {
+      apply(rest.slice(idx, idx + 100));
+      idx += 100;
+      if (idx >= rest.length) {
+        clearInterval(accountReconcileTimer);
+        accountReconcileTimer = null;
+      }
+    }, 10);
+    accountReconcileTimer.unref?.();
+  } else {
+    apply(repairs);
+  }
+}
+
+/** 立即完成全部账号文件迁移/校准（测试或运维脚本使用） */
+export function migrateAccountFilesNow(users = null) {
+  return syncAccountFiles(users || (cache?.users || []), { background: false });
+}
+
 const dirtyShards = new Set();
+const dirtyAccountNos = new Set();
+/** 合并同一账号在 15ms 窗口内的多次变更，避免高并发扣费重复写账号文件 */
+function flushAccountFiles() {
+  if (!dirtyAccountNos.size) return;
+  for (const no of [...dirtyAccountNos]) {
+    const user = idxUserByNo.get(no);
+    if (user) syncAccountFile(user);
+  }
+  dirtyAccountNos.clear();
+}
+
 /** 标记变更的数据分片，saveDb 仅重写脏分片，避免几万用户全量落盘 */
 export function markDirty(kind, item = null) {
   if (kind === 'users') {
-    if (item?.id) dirtyShards.add('users:' + bucketOf(item.id, USER_BUCKETS));
-    else for (let i = 0; i < USER_BUCKETS; i++) dirtyShards.add('users:' + i);
+    if (item?.id) {
+      item.updatedAt = Date.now();
+      if (Number.isInteger(item.no) && item.no >= 1) dirtyAccountNos.add(item.no);
+      dirtyShards.add('users:' + bucketOf(item.id, USER_BUCKETS));
+    } else {
+      for (let i = 0; i < USER_BUCKETS; i++) dirtyShards.add('users:' + i);
+      if (cache) syncAccountFiles(cache.users || []);
+    }
   } else if (kind === 'keys') {
     if (item?.id) dirtyShards.add('keys:' + bucketOf(item.id, KEY_BUCKETS));
     else for (let i = 0; i < KEY_BUCKETS; i++) dirtyShards.add('keys:' + i);
@@ -184,7 +357,7 @@ function readLogShards() {
   return readJson(FILES.logs, []);
 }
 
-/** 按每文件 200 条写入分片日志，删除超出 11 个文件的旧分片 */
+/** 按每文件 200 条写入分片日志，超出 10 个文件（2000 条）删除最旧整文件 */
 function writeLogShards(logs = []) {
   const list = Array.isArray(logs) ? logs.slice(0, MAX_LOGS) : [];
   const totalFiles = Math.ceil(list.length / LOG_CHUNK);
@@ -193,8 +366,42 @@ function writeLogShards(logs = []) {
     if (i < totalFiles) writeJson(file, list.slice(i * LOG_CHUNK, (i + 1) * LOG_CHUNK));
     else if (fs.existsSync(file)) { try { fs.rmSync(file, { force: true }); } catch { /* ignore */ } }
   }
+  // 清理任何编号超出上限的残留分片文件（上面的循环已覆盖，此处仅作兜底）
+  try {
+    for (const name of fs.readdirSync(DATA_DIR)) {
+      const m = /^logs\.(\d{3})\.json$/.exec(name);
+      if (m && Number(m[1]) >= LOG_MAX_FILES) fs.rmSync(path.join(DATA_DIR, name), { force: true });
+    }
+  } catch { /* ignore */ }
   // 旧单文件清空，避免重复占用与双读
   if (fs.existsSync(FILES.logs)) writeJson(FILES.logs, []);
+}
+
+/** 读取普通用户日志（单文件 200 条，超出即清除旧文件） */
+const userLogsCache = new Map();
+const dirtyUserLogs = new Set();
+function readUserLogs(userId) {
+  const key = String(userId || '');
+  if (!key) return [];
+  if (userLogsCache.has(key)) return userLogsCache.get(key);
+  const arr = readJson(userLogFile(key), []);
+  const list = Array.isArray(arr) ? arr.slice(0, MAX_USER_LOGS) : [];
+  userLogsCache.set(key, list);
+  return list;
+}
+function writeUserLogShards(userId) {
+  const key = String(userId || '');
+  if (!key) return;
+  const list = readUserLogs(key);
+  try {
+    fs.mkdirSync(USER_LOG_DIR, { recursive: true });
+    if (list.length > 0) writeAccountJsonFast(userLogFile(key), list.slice(0, MAX_USER_LOGS));
+    else fs.rmSync(userLogFile(key), { force: true });
+  } catch { /* ignore */ }
+}
+function saveDirtyUserLogs() {
+  for (const key of [...dirtyUserLogs]) writeUserLogShards(key);
+  dirtyUserLogs.clear();
 }
 
 let cache = null;
@@ -224,6 +431,45 @@ function ensureUserUids(d) {
   return changed;
 }
 
+/**
+ * 为每个用户分配注册顺序编号：
+ * - 超级管理员为系统账号，固定编号 1
+ * - 其余用户按注册时间（createdAt）升序依次编号 2、3、4…
+ * - 账号文件 data/accounts/<编号>.json 与编号一一对应
+ */
+function ensureUserNumbers(d) {
+  if (!Array.isArray(d.users)) d.users = [];
+  const used = new Set();
+  let changed = false;
+  const admins = d.users.filter((u) => u.role === 'admin')
+    .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+  for (const admin of admins) {
+    const holder = admin.no === 1 ? null : d.users.find((u) => u.id !== admin.id && u.no === 1);
+    if (holder) holder.no = admin.no > 1 && !used.has(admin.no) ? admin.no : undefined;
+    if (admin.no !== 1) { admin.no = 1; changed = true; }
+    used.add(1);
+    break; // 系统超级管理员唯一
+  }
+  const rest = d.users.filter((u) => !used.has(u.no))
+    .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0)
+      || String(a.id || '').localeCompare(String(b.id || '')));
+  let next = Math.max(2, Number(d.nextUserNo) || 2);
+  for (const u of rest) {
+    if (Number.isInteger(u.no) && u.no >= 2 && !used.has(u.no)) {
+      used.add(u.no);
+      continue;
+    }
+    while (used.has(next)) next += 1;
+    u.no = next;
+    used.add(next);
+    changed = true;
+    next += 1;
+  }
+  d.nextUserNo = Math.max(Number(d.nextUserNo) || 2, next);
+  syncAccountFiles(d.users);
+  return changed;
+}
+
 function loadDb() {
   if (fs.existsSync(userBucketFile(0))) {
     // 分片模式：加载各分片并合并为内存视图（兼容所有现有读写代码）
@@ -247,13 +493,16 @@ function loadDb() {
 export function db() {
   if (!cache) {
     cache = loadDb();
-    const changed = ensureUserUids(cache);
+    const uidChanged = ensureUserUids(cache);
+    const noChanged = ensureUserNumbers(cache);
+    const changed = uidChanged || noChanged;
     if (!fs.existsSync(userBucketFile(0))) {
       // 首次启动自动从旧单文件平滑迁移到分片存储
       writeAllShards(cache);
       dirtyShards.clear();
     } else if (changed) {
       markDirty('users');
+      saveDb();
     }
     buildIndexes(cache);
     ensureFullSync();
@@ -263,17 +512,20 @@ export function db() {
 
 let idxUserById = new Map();
 let idxUserByName = new Map();
+let idxUserByNo = new Map();
 let idxKeyByIndex = new Map();
 let idxKeyById = new Map();
 
 function buildIndexes(d) {
   idxUserById = new Map();
   idxUserByName = new Map();
+  idxUserByNo = new Map();
   idxKeyByIndex = new Map();
   idxKeyById = new Map();
   for (const u of d.users || []) {
     if (u.id) idxUserById.set(u.id, u);
     if (u.username) idxUserByName.set(String(u.username).toLowerCase(), u);
+    if (Number.isInteger(u.no) && u.no >= 1) idxUserByNo.set(u.no, u);
   }
   for (const k of d.keys || []) {
     if (k.id) idxKeyById.set(k.id, k);
@@ -304,6 +556,8 @@ function writeAllShards(d) {
     writeJson(keyBucketFile(i), (d.keys || []).filter((k) => bucketOf(k.id, KEY_BUCKETS) === i));
   }
   writeLogShards(d.logs || []);
+  saveDirtyUserLogs();
+  flushAccountFiles();
   writeJson(FILES.audit, d.audit || []);
   writeMeta(d);
 }
@@ -328,6 +582,16 @@ export function saveDb() {
     }
   }
   dirtyShards.clear();
+}
+
+/** 账号镜像与个人日志镜像按 1 秒窗口合并落盘，避免高并发扣费阻塞事件循环 */
+let mirrorTimer = null;
+function ensureMirrorFlush() {
+  if (mirrorTimer) return;
+  mirrorTimer = setInterval(() => {
+    try { saveDirtyUserLogs(); flushAccountFiles(); } catch (e) { console.error('[镜像落盘失败]', e?.message || e); }
+  }, 1000);
+  mirrorTimer.unref?.();
 }
 
 export function hashSecret(secret, salt = randomBytes(16).toString('hex'), algo = 'scrypt') {
@@ -421,6 +685,7 @@ export function ensureAdmin() {
   const { salt, hash } = hashSecret(password);
   const user = {
     id: randomBytes(8).toString('hex'),
+    no: 1,
     username: envUser || config.adminUsername,
     passwordSalt: salt,
     passwordHash: hash,
@@ -435,7 +700,9 @@ export function ensureAdmin() {
     lastLoginAt: null,
   };
   d.users.unshift(user);
+  d.nextUserNo = Math.max(Number(d.nextUserNo) || 2, 2);
   markDirty('users', user);
+  markDirty('meta');
   rebuildIndexes();
   grantCredits(user.id, 1000000, 'other', '管理员初始积分');
   saveDb();
@@ -515,8 +782,10 @@ export function createUser({ username, password, role = 'user', email = '', emai
   }
   const { salt, hash } = hashSecret(password);
   const usedUids = new Set(d.users.map((u) => String(u.uid || '')));
+  const no = Math.max(2, Number(d.nextUserNo) || 2);
   const user = {
     id: randomBytes(8).toString('hex'),
+    no,
     uid: newUid(usedUids),
     username: clean,
     passwordSalt: salt,
@@ -546,7 +815,9 @@ export function createUser({ username, password, role = 'user', email = '', emai
     lastLoginAt: null,
   };
   d.users.push(user);
+  d.nextUserNo = no + 1;
   markDirty('users', user);
+  markDirty('meta');
   rebuildIndexes();
   const bonus = roundCredits(d.settings.defaultCredits);
   if (bonus > 0) grantCredits(user.id, bonus, 'register', '注册赠送');
@@ -575,6 +846,7 @@ export function updateUser(id, patch) {
 export function publicUserView(u) {
   return {
     id: u.id,
+    no: u.no || 0,
     uid: u.uid || '',
     username: u.username,
     role: u.role,
@@ -1162,9 +1434,12 @@ export function cleanupExpiredEmailCodes(now = Date.now()) {
 /* ───────────── 调用日志 ───────────── */
 
 export function listLogs({ userId = null, limit = 100 } = {}) {
-  let logs = db().logs || [];
-  if (userId) logs = logs.filter((l) => l.userId === userId);
-  return logs.slice(0, Math.min(MAX_LOGS, Math.max(1, Number(limit) || 100)));
+  db();
+  if (userId) {
+    // 普通用户独立日志：1 个分片文件 200 条，超出后自动清除旧文件，仅保留最新 200 条
+    return readUserLogs(userId).slice(0, Math.min(MAX_USER_LOGS, Math.max(1, Number(limit) || 100)));
+  }
+  return (db().logs || []).slice(0, Math.min(MAX_LOGS, Math.max(1, Number(limit) || 100)));
 }
 
 let dbSaveTimer = null;
@@ -1184,6 +1459,7 @@ function ensureFullSync() {
 
 /** 高并发热路径合并落盘：内存状态立即生效，磁盘写入在 15ms 内合并为一次 */
 export function scheduleDbSave() {
+  ensureMirrorFlush();
   if (dbSaveTimer) return;
   dbSaveTimer = setTimeout(() => {
     dbSaveTimer = null;
@@ -1206,6 +1482,15 @@ export function appendLog(entry) {
   if (!d.logs) d.logs = [];
   d.logs.unshift(entry);
   if (d.logs.length > MAX_LOGS) d.logs.length = MAX_LOGS;
+  if (entry?.userId) {
+    const key = String(entry.userId);
+    const userLogs = readUserLogs(key);
+    userLogs.unshift(entry);
+    // 超出 1 个文件（200 条）后清除旧文件内容，仅保留最新 1 个分片
+    if (userLogs.length > MAX_USER_LOGS) userLogs.length = MAX_USER_LOGS;
+    userLogsCache.set(key, userLogs);
+    dirtyUserLogs.add(key);
+  }
   try { recordMetric(entry); } catch { /* 指标不影响日志 */ }
   markDirty('logs');
   scheduleDbSave();
@@ -1214,13 +1499,29 @@ export function appendLog(entry) {
 process.on('exit', () => {
   if (dbSaveTimer) {
     dbSaveTimer = null;
-    try { saveDb(); } catch { /* 退出阶段忽略 */ }
+    try { saveDb(); saveDirtyUserLogs(); flushAccountFiles(); } catch { /* 退出阶段忽略 */ }
   }
 });
 
 export function clearLogs(userId = null) {
   const d = db();
   d.logs = userId ? (d.logs || []).filter((l) => l.userId !== userId) : [];
+  if (userId) {
+    const key = String(userId);
+    userLogsCache.delete(key);
+    dirtyUserLogs.delete(key);
+    fs.rmSync(userLogFile(key), { force: true });
+  } else {
+    userLogsCache.clear();
+    dirtyUserLogs.clear();
+    try {
+      if (fs.existsSync(USER_LOG_DIR)) {
+        for (const name of fs.readdirSync(USER_LOG_DIR)) {
+          if (name.endsWith('.json')) fs.rmSync(path.join(USER_LOG_DIR, name), { force: true });
+        }
+      }
+    } catch { /* ignore */ }
+  }
   markDirty('logs');
   flushDbSave();
   if (!userId) writeLogShards([]);

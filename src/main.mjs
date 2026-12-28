@@ -19,6 +19,7 @@ import { openApiSpec, postmanCollection, sdkSource } from './registry/openapi.mj
 import { statusCatalog } from './status-codes.mjs';
 import { buildRankings, RANK_RANGES } from './rankings.mjs';
 import { loadTasks } from './scheduler.mjs';
+import { startAutoBackup } from './remote-backup.mjs';
 import { injectHtml, injectModule, etagOf, notModified } from './asset-version.mjs';
 
 const WEB_DIR = path.join(ROOT, 'web');
@@ -201,7 +202,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/admin/api/')) return await handleAdminApi(req, res, url);
     if (p.startsWith('/api/') || p.startsWith('/admin/')) {
       appendLog({
-        id: '', at: Date.now(), userId: '', username: '', api: p, method,
+        id: '', at: Date.now(), userId: '', username: '', api: p, method: req.method || 'GET',
         keyId: '', keyName: '', status: 404, ok: false, code: 40401,
         message: '非法路径访问', elapsedMs: 0, creditsCost: 0, platform: '',
         illegal: true, ip: clientIp(req),
@@ -234,6 +235,7 @@ if (migratedCredits) console.log(`[INFO] 已迁移 ${migratedCredits} 个历史�
 const migratedFreePlan = migrateFreePlanForUsers();
 if (migratedFreePlan) console.log(`[INFO] 已为 ${migratedFreePlan} 个存量用户补发免费套餐月度积分`);
 loadTasks();
+startAutoBackup();
 // 未启用 Redis 时：验证码存本地数据库表，定期清理过期行（每 10 分钟）
 startOtpCleanup(10 * 60_000);
 
@@ -288,6 +290,9 @@ server.listen(config.port, config.host, () => {
       const mail = smtpConfig();
       console.log(`[INFO] 验证码存储：${otp.redisEnabled ? (otp.reachable ? `Redis ${otp.redisUrl}（已连接）` : `Redis 不可达，已回退本地表（${otp.lastError || '未知错误'}）`) : '本地数据库表（可在 .env 开启 Redis）'}`);
       console.log(`[INFO] 邮件服务：${mail.enabled ? `已配置 ${mail.host}:${mail.port}` : '未配置（SMTP）'}`);
+      const { publicBackupConfig } = await import('./remote-backup.mjs');
+      const b = publicBackupConfig();
+      console.log(`[INFO] 自动备份：${b.enabled ? `每天 ${b.time} · 保留 ${b.maxCount} 份` : '已关闭'} · 远端 ${b.remoteType}${b.remoteType !== 'none' ? '（可在后台测试连接）' : '（仅本地）'}`);
     } catch { /* 状态探测不影响启动 */ }
   })();
   console.log('');

@@ -3,7 +3,7 @@
 # scripts/register-cli.sh
 # 将 ParseFlow 注册为 Linux 系统命令 apikzt：
 #   apikzt                  打开一键运维菜单
-#   apikzt start|stop|restart|status|version|deps|backup|restore|logs|update
+#   apikzt start|stop|restart|status|version|deps|backup|backup-status|backup-test|restore|logs|update
 # 用法：sudo bash scripts/register-cli.sh [项目目录]
 # ============================================================
 set -euo pipefail
@@ -33,7 +33,7 @@ cmd="\${1:-menu}"
 shift || true
 case "\$cmd" in
     menu)        exec bash "\$DIR/onekey.sh" ;;
-    start|start-pm2|pm2|stop|restart|status|pm2-status|version|deps|backup|restore|logs|update)
+    start|start-pm2|pm2|stop|restart|status|pm2-status|version|deps|backup|backup-status|backup-test|restore|logs|update|sources)
                  exec node "\$DIR/scripts/control.js" "\$cmd" "\$@" ;;
     help|-h|--help)
         cat <<'USAGE'
@@ -47,7 +47,9 @@ ParseFlow · 析流 CLI
   apikzt status           查看状态与健康检查
   apikzt version          查看版本
   apikzt deps             检查 / 安装依赖
-  apikzt backup           备份数据（含密钥）
+  apikzt backup           立即备份数据并同步远端（含密钥）
+  apikzt backup-status    查看自动备份计划、保留份数与上次结果
+  apikzt backup-test      测试远端连接与写入
   apikzt restore [目录名]  从最近备份恢复
   apikzt logs             查看运行日志
   apikzt update           在线更新（保留数据并重启；脚本差异可加 --reset-scripts）
