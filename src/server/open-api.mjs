@@ -45,6 +45,7 @@ export async function handleOpenApi(req, res, url) {
       elapsedMs: Date.now() - started,
       creditsCost: finish._creditsCost || 0,
       platform: finish._platform || '',
+      illegal: status === 404 && body.code === 40401,
       ip,
     });
   };

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, ROOT, VERSION, ensureDataDir, DATA_DIR, LOG_DIR, ensureLogDir } from './config.mjs';
 import { startUptimeTracker, getUptimeMs } from './uptime.mjs';
-import { ensureAdmin, migrateLegacyUserQps, migrateLegacyCredits, listUsers, listKeys } from './store.mjs';
+import { ensureAdmin, migrateLegacyUserQps, migrateLegacyCredits, migrateFreePlanForUsers, listUsers, listKeys, appendLog } from './store.mjs';
 import { startOtpCleanup, otpBackendInfo } from './otp-store.mjs';
 import { smtpConfig } from './mailer.mjs';
 import { handleOpenApi } from './server/open-api.mjs';
@@ -198,6 +198,12 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/user/')) return await handleUserApi(req, res, url);
     if (p.startsWith('/admin/api/')) return await handleAdminApi(req, res, url);
     if (p.startsWith('/api/') || p.startsWith('/admin/')) {
+      appendLog({
+        id: '', at: Date.now(), userId: '', username: '', api: p, method,
+        keyId: '', keyName: '', status: 404, ok: false, code: 40401,
+        message: '非法路径访问', elapsedMs: 0, creditsCost: 0, platform: '',
+        illegal: true, ip: clientIp(req),
+      });
       return sendJson(res, 404, { code: 40401, message: '接口不存在', requestId: '' });
     }
     return serveStatic(req, res, url);
@@ -223,6 +229,8 @@ const migratedQps = migrateLegacyUserQps();
 if (migratedQps) console.log(`[INFO] 已迁移 ${migratedQps} 个历史用户的 QPS 快照为跟随全局`);
 const migratedCredits = migrateLegacyCredits();
 if (migratedCredits) console.log(`[INFO] 已迁移 ${migratedCredits} 个历史用户的余额为 90 天有效期`);
+const migratedFreePlan = migrateFreePlanForUsers();
+if (migratedFreePlan) console.log(`[INFO] 已为 ${migratedFreePlan} 个存量用户补发免费套餐月度积分`);
 loadTasks();
 // 未启用 Redis 时：验证码存本地数据库表，定期清理过期行（每 10 分钟）
 startOtpCleanup(10 * 60_000);

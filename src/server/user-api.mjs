@@ -6,7 +6,7 @@ import {
   listKeys, publicKeyView, createKey, getKeyById, revealKey, updateKey, deleteKey,
   listLogs, clearLogs, getSettings, chargeCredits, apiCost, effectiveCost, minApiCost,
   publicUserView, ensureInviteCode, listUsers, appendLog, usableCredits, getUserById, roundCredits,
-  creditLotsView, ensurePlanReset, checkCreditExpiryAlerts,
+  creditLotsView, ensurePlanReset, checkCreditExpiryAlerts, recordProxyTask, listProxyTasks, clearProxyTasks,
 } from '../store.mjs';
 import { audit } from '../audit.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
@@ -237,13 +237,15 @@ export async function handleUserApi(req, res, url) {
     // 按已确认传输字节增量扣费，失败/中断只扣已消耗，不多扣
     const chargeFor = (targetBytes) => {
       if (targetBytes <= chargedBytes) return;
+      const stepBytes = targetBytes - chargedBytes;
       const delta = roundCredits(Math.max(0, (proxyCharge(targetBytes, st, user) - proxyCharge(chargedBytes, st, user)) * threadMultiplier));
       chargedBytes = targetBytes;
       if (delta > 0) {
         const actual = Math.min(delta, Math.max(0, usableCredits(user)));
         if (actual > 0) {
           chargeCredits(user.id, actual);
-          recordLedgerEntry(user.id, -actual, `代理下载 ${(delta / 1048576).toFixed(2)} MB`, `proxy:${rid}`);
+          const mb = Math.max(0.0001, stepBytes / 1048576).toFixed(2);
+          recordLedgerEntry(user.id, -actual, `代理下载 ${mb} MB${threadMultiplier > 1 ? `（${threadMultiplier} 倍多线程）` : ''}`, `proxy:${rid}`);
         }
       }
     };
@@ -286,7 +288,22 @@ export async function handleUserApi(req, res, url) {
     }
     try { res.end(); } catch {}
     chargeFor(sent);
+    try {
+      recordProxyTask(user.id, {
+        filename, url: rawUrl, platform, sizeBytes: contentLen || sent,
+        sent, creditsCost: proxyCharge(chargedBytes, st, user) * threadMultiplier,
+        threads, status: clientGone ? 'partial' : 'done',
+      });
+    } catch { /* 任务记录失败不影响下载 */ }
     return;
+  }
+
+  if (path === '/api/user/proxy-tasks' && method === 'GET') {
+    return send(200, okEnvelope({ data: { items: listProxyTasks(user.id, 100) }, api: 'user.proxyTasks', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/proxy-tasks' && method === 'DELETE') {
+    clearProxyTasks(user.id);
+    return send(200, okEnvelope({ data: { ok: true }, api: 'user.proxyTasks.clear', version: '1.0', elapsedMs: 0, rid }));
   }
 
   let body = {};
@@ -325,11 +342,41 @@ export async function handleUserApi(req, res, url) {
   if (path === '/api/user/state' && method === 'GET') {
     ensureInviteCode(user);
     const keys = listKeys(user.id);
-    const logs = listLogs({ userId: user.id, limit: 100 });
+    const logs = listLogs({ userId: user.id, limit: 200 });
+    const today = new Date().toISOString().slice(0, 10);
+    const todayByKey = new Map();
+    for (const l of logs) {
+      if (l.keyId && new Date(l.at || 0).toISOString().slice(0, 10) === today) {
+        todayByKey.set(l.keyId, (todayByKey.get(l.keyId) || 0) + 1);
+      }
+    }
+    const keyAlerts = [];
+    for (const k of keys) {
+      if (k.enabled === false) continue;
+      if (Number(k.dailyLimit) > 0) {
+        const used = todayByKey.get(k.id) || 0;
+        const pct = Math.round((used / Number(k.dailyLimit)) * 100);
+        if (pct >= 80) {
+          keyAlerts.push({ keyId: k.id, name: k.name, type: 'daily', used, limit: Number(k.dailyLimit), pct });
+          if (k.alertedDay !== today) {
+            updateKey(k.id, { alertedDay: today });
+            if (smtpConfig().enabled && user.email) {
+              void sendMail(user.email, `ParseFlow API Key 用量告警（${pct}%）`,
+                `您好 ${user.username}，密钥「${k.name}」今日已调用 ${used}/${k.dailyLimit} 次（${pct}%），请注意配额。`
+              ).catch(() => {});
+            }
+          }
+        }
+      }
+      if (k.expiresAt && k.expiresAt - Date.now() < 7 * 86400_000) {
+        keyAlerts.push({ keyId: k.id, name: k.name, type: 'expiring', expireAt: k.expiresAt });
+      }
+    }
     return send(200, okEnvelope({
       data: {
         user: { ...publicUserView(user), qps: effectiveUserQps(user, getSettings()) },
         keys: keys.map(publicKeyView),
+        keyAlerts,
         logs,
         apis: publicApiList(),
         baseUrl: baseUrlOf(req),

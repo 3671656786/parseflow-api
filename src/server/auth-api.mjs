@@ -3,7 +3,7 @@ import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp } 
 import { signSessionToken, currentSessionUser } from '../auth.mjs';
 import {
   getUserByName, getUserById, createUser, verifySecret, updateUser, takeSignupSlot, getSettings, publicUserView,
-  ensureInviteCode, findUserByInviteCode, roundCredits, isIpBanned,
+  ensureInviteCode, findUserByInviteCode, roundCredits, isIpBanned, ensurePlanReset, shanghaiMonthStart,
 } from '../store.mjs';
 import { checkEmailSendRules, saveEmailCode, verifyEmailCode, consumeEmailCode, recordEmailSend } from '../otp-store.mjs';
 import { smtpConfig, sendMail, makeVerifyCode } from '../mailer.mjs';
@@ -122,7 +122,10 @@ export async function handleAuthApi(req, res, url) {
       await consumeEmailCode(email, 'register');
       // 新用户初始积分重置为 0 后按「注册赠送」入账，避免与 createUser 默认值重复叠加
       const baseCredits = roundCredits(Math.max(0, Number(s.defaultCredits) || 0));
-      updateUser(user.id, { credits: 0, creditLots: [] });
+      updateUser(user.id, { credits: 0, creditLots: [], freePlanGranted: true });
+      // 首月注册赠送已覆盖时，免费套餐从次月 1 日重置；赠送为 0 时立即发放免费套餐积分
+      if (baseCredits <= 0) ensurePlanReset(getUserById(user.id));
+      else updateUser(user.id, { plan: { ...(getUserById(user.id).plan || {}), nextResetAt: shanghaiMonthStart(Date.now(), 1) } });
       ledger(user.id, baseCredits, '注册赠送');
       let inviteExtra = 0;
       if (inviter) {

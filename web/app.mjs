@@ -359,6 +359,7 @@ function renderNav() {
       { key: 'keys', label: 'API 密钥', icon: '⚿', action: 'utab', value: 'keys' },
       { key: 'examples', label: '调用示例', icon: '⌘', action: 'utab', value: 'examples' },
       { key: 'cache', label: '缓存管理', icon: '◌', action: 'utab', value: 'cache' },
+      { key: 'downloads', label: '下载任务', icon: '⇩', action: 'utab', value: 'downloads' },
     ], tab) + sidebarGroup('运营', [
       { key: 'billing', label: '套餐与积分', icon: '▣', action: 'utab', value: 'billing' },
       { key: 'webhooks', label: 'Webhook', icon: '↗', action: 'utab', value: 'webhooks' },
@@ -447,8 +448,8 @@ async function loadExtras() {
   if (h?.ok) { state.health = h.data; updateServiceUptime(); }
   if (state.user && (PAGE === 'user' || PAGE === 'admin')) {
     const paths = PAGE === 'admin'
-      ? ['/admin/api/analytics', '/admin/api/invites', '/admin/api/system', '/admin/api/system/update-sources', '/api/user/billing', '/api/user/cache']
-      : ['/api/user/analytics', '/api/user/billing', '/api/user/credits', '/api/user/webhooks', '/api/user/tasks', '/api/user/cache', '/api/user/checkin'];
+      ? ['/admin/api/analytics', '/admin/api/invites', '/admin/api/system', '/admin/api/system/update-sources', '/admin/api/security/illegal-paths', '/admin/api/realtime', '/api/user/billing', '/api/user/cache']
+      : ['/api/user/analytics', '/api/user/billing', '/api/user/credits', '/api/user/webhooks', '/api/user/tasks', '/api/user/cache', '/api/user/proxy-tasks', '/api/user/checkin'];
     const results = await Promise.all(paths.map((p) => api(p).catch(() => null)));
     for (let i = 0; i < paths.length; i++) {
       if (results[i]?.ok) state.userExtras[paths[i].split('/').pop()] = results[i].data;
@@ -501,8 +502,9 @@ function proxyDownloadLink(url, platform = '') {
 function renderProxyProgress() {
   const t = state.proxyTask;
   if (!t) return '';
-  const pct = t.total > 0 ? Math.min(100, Math.round((t.received / t.total) * 100)) : 0;
-  const used = t.total > 0 ? roundCredits((t.estimatedCost || 0) * ((t.chargedBytes ?? t.received) / t.total)) : 0;
+  const pct = t.total > 0 ? Math.min(100, Math.round((t.received / t.total) * 1000) / 10) : 0;
+  const rate = Number(state.publicSettings?.pricing?.proxyCreditPerMB ?? 1) || 1;
+  const used = roundCredits(((t.chargedBytes ?? t.received) / 1048576) * rate * (t.threadMultiplier || 1));
   const statusText = t.status === 'done' ? '下载完成' : t.status === 'error' ? '下载失败' : t.status === 'canceled' ? '已取消' : '实时下载中';
   return `<div class="proxy-progress" id="proxyProgress">
     <div class="proxy-progress-head"><strong>${esc(t.filename || '代理下载')}</strong><span class="tag ${t.status === 'done' ? 'ok' : t.status === 'error' ? 'off' : ''}">${statusText}</span></div>
@@ -601,7 +603,7 @@ async function startProxyDownload(info) {
   };
   updateProxyProgress();
 
-  const fetchOnce = async (start, end) => {
+  const fetchOnce = async (start, end, onChunk) => {
     const res = await fetch(info.downloadUrl, {
       credentials: 'same-origin', cache: 'no-store', signal: proxyAbort.signal,
       headers: { Range: `bytes=${start}-${end}` },
@@ -610,20 +612,40 @@ async function startProxyDownload(info) {
       const j = await res.json().catch(() => ({}));
       throw new Error(j.message || `HTTP ${res.status}`);
     }
-    return { status: res.status, bytes: new Uint8Array(await res.arrayBuffer()) };
+    if (res.body?.getReader) {
+      const reader = res.body.getReader();
+      const parts = [];
+      let size = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        size += value.length;
+        if (onChunk) onChunk(value.length);
+      }
+      const merged = new Uint8Array(size);
+      let off = 0;
+      for (const p of parts) { merged.set(p, off); off += p.length; }
+      return { status: res.status, bytes: merged };
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (onChunk) onChunk(bytes.length);
+    return { status: res.status, bytes };
   };
-  const fetchWithRetry = async (start, end) => {
+  const fetchWithRetry = async (start, end, onChunk) => {
     for (let attempt = 0; attempt < 3; attempt++) {
-      try { return await fetchOnce(start, end); }
+      try { return await fetchOnce(start, end, onChunk); }
       catch (e) {
         if (e?.name === 'AbortError' || attempt === 2) throw e;
         await new Promise((r) => setTimeout(r, 300 * 2 ** attempt));
       }
     }
   };
-  const commit = (bytes) => {
-    state.proxyTask.received += bytes.length;
-    state.proxyTask.chargedBytes = state.proxyTask.received;
+  const commit = (deltaBytes) => {
+    if (!state.proxyTask) return;
+    state.proxyTask.received = Math.min(state.proxyTask.total || Infinity, state.proxyTask.received + deltaBytes);
+    // 与后端每 256KB 增量扣费对齐，避免前端预估超前
+    state.proxyTask.chargedBytes = Math.floor(state.proxyTask.received / (256 * 1024)) * (256 * 1024);
     updateProxyProgress();
   };
 
@@ -635,21 +657,19 @@ async function startProxyDownload(info) {
       for (let start = 0; start < total; start += PROXY_CHUNK) {
         ranges.push({ start, end: Math.min(start + PROXY_CHUNK - 1, total - 1) });
       }
-      const first = await fetchWithRetry(ranges[0].start, ranges[0].end);
+      const first = await fetchWithRetry(ranges[0].start, ranges[0].end, commit);
       if (first.status === 206) {
         ranged = true;
         const results = new Array(ranges.length);
         results[0] = first.bytes;
-        commit(first.bytes);
         let cursor = 1;
         const workerCount = Math.min(Math.max(1, Number(info.threads) || 1), ranges.length);
         const worker = async () => {
           for (;;) {
             const idx = cursor++;
             if (idx >= ranges.length) break;
-            const part = await fetchWithRetry(ranges[idx].start, ranges[idx].end);
+            const part = await fetchWithRetry(ranges[idx].start, ranges[idx].end, commit);
             results[idx] = part.bytes;
-            commit(part.bytes);
           }
         };
         await Promise.all(Array.from({ length: workerCount }, worker));
@@ -671,17 +691,13 @@ async function startProxyDownload(info) {
           const { done, value } = await reader.read();
           if (done) break;
           chunks.push(value);
-          state.proxyTask.received += value.length;
-          updateProxyProgress();
+          commit(value.length);
         }
       } else {
         const buf = new Uint8Array(await res.arrayBuffer());
         chunks.push(buf);
-        state.proxyTask.received += buf.length;
-        updateProxyProgress();
+        commit(buf.length);
       }
-      state.proxyTask.chargedBytes = state.proxyTask.received;
-      updateProxyProgress();
     }
     if (!state.proxyTask || state.proxyTask.status === 'canceled') return;
     const blob = new Blob(chunks, { type: info.contentType || 'application/octet-stream' });
@@ -1223,7 +1239,9 @@ function renderUserCenter() {
 
   let content = '';
   if (state.userTab === 'keys') {
-    content = `<div class="card"><h3 class="card-title">创建 API Key</h3><p class="card-sub">密钥仅在创建时完整显示一次，请妥善保存</p>
+    const keyAlerts = state.userState?.keyAlerts || [];
+    content = (keyAlerts.length ? `<div class="warn-box" style="margin-bottom:14px">${keyAlerts.map((a) => `<div>⚠️ 密钥「${esc(a.name)}」${a.type === 'daily' ? `今日已用 ${fmtNum(a.used)}/${fmtNum(a.limit)} 次（${a.pct}%），达到预警线` : `将于 ${fmtTime(a.expireAt)} 到期，请及时更换`}。</div>`).join('')}</div>` : '')
+      + `<div class="card"><h3 class="card-title">创建 API Key</h3><p class="card-sub">密钥仅在创建时完整显示一次，请妥善保存</p>
       <div class="form-grid">
         <div class="field"><label>名称</label><input class="input" id="newKeyName" placeholder="例如：我的生产环境" /></div>
         <div class="field"><label>单 Key 限流（次/分，0=跟随账号）</label><input class="input" id="newKeyRate" type="number" min="0" value="0" /></div>
@@ -1355,8 +1373,13 @@ function renderUserCenter() {
       <div class="field"><label>间隔（分钟）</label><input class="input" id="taskInterval" type="number" min="5" value="60" /></div></div>
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-task">创建任务</button></div>
     </div>
-    <div class="card"><h3 class="card-title">我的任务（${tasks.length}）</h3>${tasks.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>间隔</th><th>上次运行</th><th>操作</th></tr></thead><tbody>
-      ${pageSlice(tasks, 'user-tasks').items.map((t) => `<tr><td>${esc(t.name)}</td><td>${t.intervalMinutes} 分钟</td><td>${fmtTime(t.lastRunAt)}</td>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">我的任务（${tasks.length}）</h3><p class="card-sub">失败自动重试最多 3 次，保留最近 50 条执行日志</p></div></div>
+      ${tasks.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>名称</th><th>间隔</th><th>上次运行 / 结果</th><th>执行日志</th><th>操作</th></tr></thead><tbody>
+      ${pageSlice(tasks, 'user-tasks').items.map((t) => `<tr><td>${esc(t.name)}</td><td>${t.intervalMinutes} 分钟</td>
+        <td>${fmtTime(t.lastRunAt)}<br><span class="tag ${t.lastResult?.ok ? 'ok' : 'off'}">${t.lastResult?.ok ? '成功' : '失败'}</span></td>
+        <td><details><summary>查看（${(t.history || []).length}）</summary><div style="max-width:320px;max-height:180px;overflow:auto;font-size:11px">
+          ${(t.history || []).slice(0, 15).map((h) => `<div style="padding:3px 0;border-bottom:1px solid var(--border)">${fmtTime(h.at)} · <span class="tag ${h.ok ? 'ok' : 'off'}">${h.ok ? '成功' : '失败'}</span>${h.changed ? ' · 有变化' : ''}${h.attempt > 1 ? ` · 第${h.attempt}次` : ''}<br><span class="muted">${esc((h.message || '').slice(0, 120))}</span></div>`).join('') || '<div class="muted">暂无日志</div>'}
+        </div></details></td>
         <td><button type="button" class="btn btn-soft btn-sm" data-action="run-task" data-value="${esc(t.id)}">立即运行</button>
         <button type="button" class="btn btn-danger btn-sm" data-action="delete-task" data-value="${esc(t.id)}">删除</button></td></tr>`).join('')}
     </tbody></table></div>${pagerHtml('user-tasks', pageSlice(tasks, 'user-tasks'))}` : '<div class="empty">暂无定时任务</div>'}</div>`;
@@ -1374,6 +1397,19 @@ function renderUserCenter() {
     </div>
     <div class="card"><div class="section-head"><div><h3 class="card-title">热点缓存</h3><p class="card-sub">相同链接在有效期内直接命中缓存，命中按实时价的 5% 扣费（精确到 0.0001）；清空后下次解析重新生成</p></div>
       <button type="button" class="btn btn-danger btn-sm" data-action="clear-cache">清空缓存</button></div></div>`;
+  } else if (state.userTab === 'downloads') {
+    const items = state.userExtras['proxy-tasks']?.items || [];
+    content = `<div class="section-head"><div><h1>下载任务中心</h1><p>代理下载历史、实际流量与积分消耗，支持一键重新下载</p></div>
+      <button type="button" class="btn btn-danger btn-sm" data-action="clear-proxy-tasks">清空记录</button></div>
+    <div class="card">${items.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>文件 / 时间</th><th>大小</th><th>线程</th><th>消耗积分</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      ${pageSlice(items, 'user-downloads').items.map((t) => `<tr>
+        <td style="overflow-wrap:anywhere"><strong>${esc(t.filename || '下载文件')}</strong><br><span class="muted" style="font-size:10.5px">${fmtTime(t.at)}</span></td>
+        <td>${fmtNum(Math.round(((t.sent || 0) / 1048576) * 100) / 100)} MB</td>
+        <td>${t.threads || 1}</td>
+        <td>${fmtNum(roundCredits(t.creditsCost || 0))}</td>
+        <td><span class="tag ${t.status === 'done' ? 'ok' : 'off'}">${t.status === 'done' ? '已完成' : '部分完成'}</span></td>
+        <td><button type="button" class="btn btn-soft btn-sm" data-action="proxy-info" data-url="${esc(t.url || '')}" data-platform="${esc(t.platform || '')}">重新下载</button></td></tr>`).join('')}
+    </tbody></table></div>${pagerHtml('user-downloads', pageSlice(items, 'user-downloads'))}` : '<div class="empty">暂无代理下载记录</div>'}</div>`;
   } else if (state.userTab === 'profile') {
     content = `<div class="card"><h3 class="card-title">个人资料</h3>
       <div class="kv-table"><table><tbody>
@@ -1478,6 +1514,16 @@ function renderAdminGroups() {
   const platformNames = [...new Set((s.apis?.[0]?.platforms || []).map((p) => p?.name).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   const users = Array.isArray(s.users) ? s.users : [];
   const banned = Array.isArray(s.bannedIps) ? s.bannedIps : [];
+  const illegal = state.userExtras['illegal-paths'] || {};
+  const ipaths = Array.isArray(illegal.paths) ? illegal.paths : [];
+  const illegalCard = `<div class="card"><div class="section-head"><div><h3 class="card-title">非法路径访问记录（${illegal.total || 0}）</h3><p class="card-sub">记录 404 探测与扫描行为，支持一键拉黑来源 IP；全站日志保留 2000+ 条，每文件 200 条分片</p></div></div>
+      ${ipaths.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>路径</th><th>次数</th><th>来源 IP</th><th>最近访问</th><th>操作</th></tr></thead><tbody>
+        ${pageSlice(ipaths, 'illegal-paths').items.map((x) => `<tr><td class="mono" style="overflow-wrap:anywhere">${esc(x.path)}</td><td>${x.count}</td>
+          <td class="mono" style="font-size:11px;overflow-wrap:anywhere">${esc((x.ips || []).slice(0, 3).join('、'))}${(x.ips || []).length > 3 ? ` 等 ${x.ips.length} 个` : ''}</td>
+          <td>${fmtTime(x.lastAt)}</td>
+          <td>${(x.ips || []).slice(0, 2).map((ip) => `<button type="button" class="btn btn-soft btn-sm" data-action="ban-ip" data-value="${esc(ip)}">拉黑 ${esc(ip)}</button>`).join(' ')}</td></tr>`).join('')}
+      </tbody></table></div>${pagerHtml('illegal-paths', pageSlice(ipaths, 'illegal-paths'))}` : '<div class="empty">暂无非法路径访问</div>'}
+    </div>`;
   return `<div class="section-head"><div><h1>用户组与折扣</h1><p>按用户组设置专属折扣、QPS、并发、额度；到期时间为「用户在组内的到期时间」，到期后该用户自动回退默认组</p></div>
       <span class="chip builtin">精确到 0.0001</span></div>
     <div class="warn-box" style="margin-bottom:14px">默认用户组<strong>永久有效、不可删除</strong>，其 QPS 跟随「全局设置 → 新用户 QPS（当前 ${esc(st.defaultQps ?? 30)}）」，折扣为 1（不打折）；自定义组填 <strong>0 表示跟随全局 / 不限</strong>。推荐配置维度：<strong>① 折扣（0.8=8折）② QPS ③ 并发 ④ 日调用 ⑤ 日积分 ⑥ Key上限 ⑦ 缓存系数 ⑧ 代理权限 ⑨ 用户在组内到期时间</strong>。普通用户默认归属「默认用户组」，需管理员在下方手动移动；<strong>到期时间按用户单独设置</strong>，可用下拉一键选择时长，到期后仅该用户回退默认组，不影响同组其他成员。</div>
@@ -1529,7 +1575,8 @@ function renderAdminGroups() {
           <td>${b.until ? esc(fmtTime(b.until)) + `（剩余 ${Math.ceil(b.remainingMs / 60000)} 分钟）` : '永久'}</td>
           <td><button type="button" class="btn btn-soft btn-sm" data-action="unban-ip" data-value="${esc(b.ip)}">提前解除</button></td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">当前无封禁 IP</div>'}
-    </div>`;
+    </div>
+    ${illegalCard}`;
 }
 
 function renderAdmin() {
@@ -1554,6 +1601,19 @@ function renderAdmin() {
       <div class="stat-card"><small>API Key 总数</small><strong>${fmtNum(s.stats.keyCount)}</strong></div>
       <div class="stat-card"><small>成功调用</small><strong>${fmtNum(s.stats.successCalls)}</strong></div>
       <div class="stat-card"><small>失败调用</small><strong>${fmtNum(s.stats.failedCalls)}</strong></div>
+    </div>
+    <div class="card" style="margin-top:16px"><div class="section-head"><div><h3 class="card-title">实时流量看板（近 60 分钟）</h3><p class="card-sub">按分钟统计请求量、p95 延迟与 5xx；近 5 分钟 QPS 实时反映当前负载</p></div>
+        <button type="button" class="btn btn-soft btn-sm" data-action="sys-refresh">刷新</button></div>
+      ${(() => { const rt = state.userExtras.realtime || {}; const mins = rt.minutes || []; const max = Math.max(1, ...mins.map((m) => m.calls));
+        return `<div class="grid-stats">
+          <div class="stat-card"><small>近 5 分钟 QPS</small><strong>${fmtNum(rt.qps5m ?? 0)}</strong><small>共 ${fmtNum(rt.calls5m ?? 0)} 次</small></div>
+          <div class="stat-card"><small>p95 延迟</small><strong>${fmtNum(rt.p95Ms ?? 0)} ms</strong><small>近 60 分钟</small></div>
+          <div class="stat-card"><small>5xx 错误</small><strong>${fmtNum(rt.err5xx5m ?? 0)}</strong><small>近 5 分钟</small></div>
+          <div class="stat-card"><small>积分消耗</small><strong>${fmtNum(rt.credits60m ?? 0)}</strong><small>近 60 分钟</small></div>
+        </div>
+        <div class="table-wrap table-scroll" style="margin-top:12px"><div style="display:flex;align-items:flex-end;gap:3px;min-height:70px;min-width:420px">
+          ${mins.map((m) => `<div title="${fmtTime(m.at)} · ${m.calls} 次 · p95 ${m.p95Ms}ms · 5xx ${m.err5xx}" style="flex:1;height:${Math.max(2, Math.round((m.calls / max) * 60))}px;background:${m.err5xx ? 'var(--danger)' : 'var(--primary)'};opacity:${m.calls ? 0.85 : 0.2};border-radius:3px 3px 0 0"></div>`).join('')}
+        </div></div>`; })()}
     </div>
     <div class="card" style="margin-top:16px"><h3 class="card-title">解析引擎状态</h3>
       <div class="switch-row"><div><strong>内置解析引擎</strong><small>${esc(s.engines.builtin.name)}</small></div><span class="tag ok">在线 · 8 平台</span></div>
@@ -2505,6 +2565,11 @@ document.addEventListener('click', async (e) => {
     if (!res.ok) return toast(res.message, true);
     toast('缓存已清空'); return refreshState();
   }
+  if (action === 'clear-proxy-tasks') {
+    const res = await api('/api/user/proxy-tasks', { method: 'DELETE' });
+    if (!res.ok) return toast(res.message, true);
+    toast('下载记录已清空'); return refreshState();
+  }
   if (action === 'setup-2fa') {
     const slot = $('#twoFaSlot');
     if (state.user.twoFactorEnabled) {
@@ -2994,6 +3059,11 @@ document.addEventListener('click', async (e) => {
     const res = await api('/admin/api/settings', { method: 'POST', body });
     if (!res.ok) return toast(res.message, true);
     toast('有效期与到期策略已保存'); return refreshState();
+  }
+  if (action === 'ban-ip') {
+    const res = await api('/admin/api/security/ban-ip', { method: 'POST', body: { ip: value } });
+    if (!res.ok) return toast(res.message, true);
+    toast('IP 已加入永久黑名单'); return refreshState();
   }
   if (action === 'unban-ip') {
     const res = await api('/admin/api/security/unban-ip', { method: 'POST', body: { ip: value } });

@@ -67,31 +67,50 @@ async function runTask(id) {
   const task = tasks.get(id);
   if (!task || !task.enabled) return;
   const api = getApiByPath('/api/v1/media/parse');
-  try {
-    const r = await api.handler({ params: { text: task.text } });
-    const hash = createHash('sha256').update(JSON.stringify(r.data || r.message)).digest('hex');
-    const changed = hash !== task.lastHash && Boolean(task.lastHash);
-    task.lastRunAt = Date.now();
-    const summary = { at: Date.now(), ok: r.status === 200, message: r.message || 'ok', changed, title: r.data?.title || '' };
-    task.history.unshift(summary);
-    if (task.history.length > 20) task.history.length = 20;
-    if (changed && task.notify === 'webhook') {
-      dispatchWebhooks({ userId: task.userId, event: 'task.changed', payload: { taskId: task.id, name: task.name, data: r.data } });
+  if (!Array.isArray(task.history)) task.history = [];
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const r = await api.handler({ params: { text: task.text } });
+      const ok = r.status === 200;
+      if (!ok && attempt < maxAttempts) {
+        task.history.unshift({ at: Date.now(), ok: false, message: `HTTP ${r.status} ${r.message || ''}（将重试 ${attempt}/${maxAttempts - 1}）`, changed: false, attempt });
+        await new Promise((t) => setTimeout(t, 500 * attempt));
+        continue;
+      }
+      const hash = createHash('sha256').update(JSON.stringify(r.data || r.message)).digest('hex');
+      const changed = hash !== task.lastHash && Boolean(task.lastHash);
+      task.lastRunAt = Date.now();
+      const summary = { at: Date.now(), ok, message: r.message || 'ok', changed, title: r.data?.title || '', attempt };
+      task.history.unshift(summary);
+      if (task.history.length > 50) task.history.length = 50;
+      if (changed && task.notify === 'webhook') {
+        dispatchWebhooks({ userId: task.userId, event: 'task.changed', payload: { taskId: task.id, name: task.name, data: r.data } });
+      }
+      if (changed && task.notify === 'kakake') {
+        const notifyFile = path.join(DATA_DIR, 'kakake-notify.json');
+        let queue = [];
+        try { queue = JSON.parse(fs.readFileSync(notifyFile, 'utf8')).items || []; } catch { /* ignore */ }
+        queue.unshift({ at: Date.now(), taskId: task.id, name: task.name, data: r.data });
+        fs.writeFileSync(notifyFile, JSON.stringify({ items: queue.slice(0, 50) }, null, 2));
+      }
+      if (ok) { task.lastHash = hash; task.lastResult = summary; }
+      persist();
+      return;
+    } catch (e) {
+      const msg = e?.message || '执行异常';
+      if (attempt < maxAttempts) {
+        task.history.unshift({ at: Date.now(), ok: false, message: `${msg}（将重试 ${attempt}/${maxAttempts - 1}）`, changed: false, attempt });
+        await new Promise((t) => setTimeout(t, 500 * attempt));
+        continue;
+      }
+      task.lastRunAt = Date.now();
+      const summary = { at: Date.now(), ok: false, message: msg, changed: false, attempt };
+      task.history.unshift(summary);
+      if (task.history.length > 50) task.history.length = 50;
+      task.lastResult = summary;
+      persist();
     }
-    if (changed && task.notify === 'kakake') {
-      // 供咔咔珂插件轮询拉取的通知队列
-      const notifyFile = path.join(DATA_DIR, 'kakake-notify.json');
-      let queue = [];
-      try { queue = JSON.parse(fs.readFileSync(notifyFile, 'utf8')).items || []; } catch { /* ignore */ }
-      queue.unshift({ at: Date.now(), taskId: task.id, name: task.name, data: r.data });
-      fs.writeFileSync(notifyFile, JSON.stringify({ items: queue.slice(0, 50) }, null, 2));
-    }
-    task.lastHash = hash;
-    task.lastResult = summary;
-    persist();
-  } catch (e) {
-    task.lastResult = { at: Date.now(), ok: false, message: e.message, changed: false };
-    persist();
   }
 }
 

@@ -12,6 +12,7 @@ import {
 import { publicApiList, getApiByPath } from '../registry/index.mjs';
 import { LOCAL_EXT_PLATFORMS } from '../engines/local-platforms.mjs';
 import { buildAnalytics } from '../analytics.mjs';
+import { realtimeStats } from '../metrics.mjs';
 import { listAudit, audit } from '../audit.mjs';
 import { publicBilling, createInvite, listInvites, listRedemptions, toggleInvite, deleteInvite, savePlan, deletePlan, recordLedgerEntry, billing } from '../billing.mjs';
 import { listWebhooks } from '../webhooks.mjs';
@@ -56,7 +57,7 @@ export async function handleAdminApi(req, res, url) {
   if (path === '/admin/api/state' && method === 'GET') {
     const users = listUsers();
     const keys = listKeys();
-    const logs = listLogs({ limit: 200 });
+    const logs = listLogs({ limit: 2000 });
     return send(200, okEnvelope({
       data: {
         version: VERSION,
@@ -176,8 +177,11 @@ export async function handleAdminApi(req, res, url) {
     return send(200, okEnvelope({ data: { ok: true }, api: 'admin.key.delete', version: VERSION, elapsedMs: 0, rid }));
   }
 
+  if (path === '/admin/api/realtime' && method === 'GET') {
+    return send(200, okEnvelope({ data: realtimeStats(), api: 'admin.realtime', version: VERSION, elapsedMs: 0, rid }));
+  }
   if (path === '/admin/api/logs' && method === 'GET') {
-    return send(200, okEnvelope({ data: { logs: listLogs({ limit: Number(url.searchParams.get('limit')) || 200 }) }, api: 'admin.logs', version: VERSION, elapsedMs: 0, rid }));
+    return send(200, okEnvelope({ data: { logs: listLogs({ limit: Number(url.searchParams.get('limit')) || 2000 }) }, api: 'admin.logs', version: VERSION, elapsedMs: 0, rid }));
   }
 
   if (path === '/admin/api/logs' && method === 'DELETE') {
@@ -316,6 +320,36 @@ export async function handleAdminApi(req, res, url) {
   }
   if (path === '/admin/api/security/banned-ips' && method === 'GET') {
     return send(200, okEnvelope({ data: { items: listBannedIps() }, api: 'admin.security.bannedIps', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/security/illegal-paths' && method === 'GET') {
+    const all = listLogs({ limit: 2200 });
+    const items = all.filter((l) => l.illegal || (l.status === 404 && l.code === 40401));
+    const byPath = new Map();
+    for (const l of items) {
+      const key = l.api || '';
+      const cur = byPath.get(key) || { path: key, count: 0, ips: new Set(), lastAt: 0, methods: new Set() };
+      cur.count++;
+      cur.lastAt = Math.max(cur.lastAt, Number(l.at) || 0);
+      if (l.ip) cur.ips.add(l.ip);
+      if (l.method) cur.methods.add(l.method);
+      byPath.set(key, cur);
+    }
+    const paths = [...byPath.values()]
+      .map((x) => ({ path: x.path, count: x.count, ips: [...x.ips], methods: [...x.methods], lastAt: x.lastAt }))
+      .sort((a, b) => b.count - a.count || b.lastAt - a.lastAt);
+    return send(200, okEnvelope({
+      data: { paths, recent: items.slice(0, 100), total: items.length },
+      api: 'admin.security.illegalPaths', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/admin/api/security/ban-ip' && method === 'POST') {
+    const ip = String(body.ip || '').trim();
+    if (!ip || ip.length > 80) return send(400, errEnvelope({ code: 40001, message: '无效的 IP', rid }));
+    const st = getSettings();
+    const list = [...new Set([...(Array.isArray(st.ipBlacklist) ? st.ipBlacklist : []), ip])];
+    updateSettings({ ipBlacklist: list });
+    audit({ action: 'security.banIp', target: ip, ip: 'console' });
+    return send(200, okEnvelope({ data: { ipBlacklist: list }, api: 'admin.security.banIp', version: VERSION, elapsedMs: 0, rid }));
   }
   if (path === '/admin/api/security/unban-ip' && method === 'POST') {
     const r = unbanIp(String(body.ip || ''));

@@ -60,12 +60,16 @@ const routes = [
   ['/user', '用户中心'],
   ['/admin', '管理后台'],
 ];
-const widths = [360, 390, 768, 1024, 1440];
+// 覆盖超窄 / 手机竖屏 / 手机横屏 / 平板竖屏 / 平板横屏 / 桌面 / 宽屏
+const viewports = [
+  [320, 700], [360, 800], [390, 844], [844, 390],
+  [768, 1024], [1024, 768], [1440, 900], [1920, 1080],
+];
 let checks = 0;
 let failures = 0;
 for (const [route, expect] of routes) {
-  for (const width of widths) {
-    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 800 });
+  for (const [width, height] of viewports) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 800 });
     await send('Page.navigate', { url: BASE + route });
     for (let i = 0; i < 20; i++) {
       await sleep(250);
@@ -89,17 +93,40 @@ for (const [route, expect] of routes) {
           title: document.title,
           chars: txt.length,
           broken: txt.includes('界面渲染异常'),
+          // 元素级：视口外按钮 / 弹窗溢出 / 文本截断（排除可横向滚动表格内部）
+          clipped: [...document.querySelectorAll('button, .btn, .chip, h1, h2, h3')].filter((el) => {
+            if (!el.offsetParent || el.closest('.table-wrap, .modal-backdrop')) return false;
+            // 排除可横向滚动容器（教程标签栏等）与未展开的抽屉侧栏
+            let p = el.parentElement;
+            while (p && p !== document.body) {
+              const cs = getComputedStyle(p);
+              const pr = p.getBoundingClientRect();
+              if (/(auto|scroll)/.test(cs.overflowX) || (pr.width && (pr.right < -2 || pr.left > window.innerWidth + 2))) return false;
+              p = p.parentElement;
+            }
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && (r.right > window.innerWidth + 2 || r.left < -2);
+          }).length,
+          modalOverflow: [...document.querySelectorAll('.modal')].filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && (r.right > window.innerWidth + 2 || r.left < -2 || r.bottom > window.innerHeight + 2);
+          }).length,
+          truncated: [...document.querySelectorAll('h1, h2, h3, .card-title, .stat-card strong')].filter((el) => {
+            if (!el.offsetParent) return false;
+            const cs = getComputedStyle(el);
+            return el.scrollWidth > el.clientWidth + 3 && cs.textOverflow !== 'ellipsis' && cs.overflowX === 'hidden';
+          }).length,
         };
       })()`, returnByValue: true,
     });
     const d = res.result?.result?.value || {};
     const chars = Number(d.chars) || 0;
-    const ok = d.sw <= d.vw + 1 && !d.broken && chars > 20
+    const ok = d.sw <= d.vw + 1 && !d.broken && chars > 20 && !d.clipped && !d.modalOverflow && !d.truncated
       && (!expect || String(d.h1 || '').includes(expect) || String(d.title || '').includes(expect));
     checks++;
     if (!ok) {
       failures++;
-      console.log(`✗ ${route} @${width}px -> vw=${d.vw} sw=${d.sw} h1=${d.h1} chars=${d.chars} broken=${d.broken}`);
+      console.log(`✗ ${route} @${width}x${height} -> vw=${d.vw} sw=${d.sw} clipped=${d.clipped} modal=${d.modalOverflow} trunc=${d.truncated} h1=${d.h1} chars=${d.chars} broken=${d.broken}`);
     }
     if (process.env.SHOT && width === 390) {
       const shot = await send('Page.captureScreenshot', { format: 'png' });
@@ -110,7 +137,7 @@ for (const [route, expect] of routes) {
 }
 // 逐一切换页面内标签页，检查溢出与渲染异常
 const tabCases = [
-  ['/user', 'utab', ['overview', 'checkin', 'analytics', 'logs', 'keys', 'examples', 'cache', 'billing', 'webhooks', 'tasks', 'profile']],
+  ['/user', 'utab', ['overview', 'checkin', 'analytics', 'logs', 'keys', 'examples', 'cache', 'downloads', 'billing', 'webhooks', 'tasks', 'profile']],
   ['/admin', 'atab', ['overview', 'analytics', 'logs', 'users', 'groups', 'invites', 'settings', 'system']],
   ['/#/docs', 'dtab', ['spec', 'examples', 'try', 'faq']],
   ['/#/prices', 'price-filter', ['all', 'custom', 'builtin', 'ext']],
@@ -208,17 +235,21 @@ const dd = docRes.result?.result?.value || {};
 if (!doc.result?.result?.value || !dd.txt.includes('QQ 官方机器人') || dd.tables < 1 || dd.sw > dd.vw + 1) {
   failures++; console.log(`✗ 插件完整文档展示 @390px -> clicked=${doc?.result?.result?.value} ${JSON.stringify(dd)}`);
 }
-// 暗色主题冒烟
-await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-await send('Runtime.evaluate', { expression: "window.__setTheme && window.__setTheme('dark')" });
-await send('Page.navigate', { url: BASE + '/#/tutorials' });
-await sleep(1200);
-const dark = await send('Runtime.evaluate', {
-  expression: "({theme: document.documentElement.getAttribute('data-theme'), sw: document.documentElement.scrollWidth, vw: window.innerWidth})",
-  returnByValue: true,
-});
-checks++;
-if (dark.result?.result?.value?.theme !== 'dark' || dark.result?.result?.value?.sw > dark.result?.result?.value?.vw + 1) failures++;
+// 暗色主题 × 多设备 / 横竖屏冒烟
+for (const [dw, dh] of [[320, 700], [390, 844], [844, 390], [1440, 900]]) {
+  await send('Emulation.setDeviceMetricsOverride', { width: dw, height: dh, deviceScaleFactor: 1, mobile: dw < 800 });
+  await send('Runtime.evaluate', { expression: "window.__setTheme && window.__setTheme('dark')" });
+  await send('Page.navigate', { url: BASE + '/#/tutorials' });
+  await sleep(900);
+  const dark = await send('Runtime.evaluate', {
+    expression: "({theme: document.documentElement.getAttribute('data-theme'), sw: document.documentElement.scrollWidth, vw: window.innerWidth})",
+    returnByValue: true,
+  });
+  checks++;
+  const dd = dark.result?.result?.value || {};
+  if (dd.theme !== 'dark' || dd.sw > dd.vw + 1) { failures++; console.log(`✗ 暗色主题 @${dw}x${dh} -> ${JSON.stringify(dd)}`); }
+}
+await send('Runtime.evaluate', { expression: "window.__setTheme && window.__setTheme('light')" });
 
 // 平台折扣下拉栏与价格页折扣列（仅登录态）
 if (process.env.PF_UI_SESSION) {

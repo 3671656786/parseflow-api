@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 
 const scryptAsync = promisify(scrypt);
 import { DATA_DIR, ensureDataDir, config } from './config.mjs';
+import { recordMetric } from './metrics.mjs';
 
 const FILES = {
   db: path.join(DATA_DIR, 'db.json'),       // 元数据（settings / signups / checkins 等小字段）
@@ -19,8 +20,12 @@ const FILES = {
 };
 const USER_BUCKETS = 16;  // 用户按 ID 哈希分 16 桶，几万用户下扣费只重写 1/16 数据
 const KEY_BUCKETS = 8;    // 密钥分 8 桶
-const MAX_LOGS = 2000;
+// 全站调用日志：每文件 200 条，最多保留 11 个文件（2200 条）；超出整文件直接删除
+const LOG_CHUNK = 200;
+const LOG_MAX_FILES = 11;
+const MAX_LOGS = LOG_CHUNK * LOG_MAX_FILES;
 const FULL_SYNC_MS = 5 * 60_000;
+const logShardFile = (i) => path.join(DATA_DIR, `logs.${String(i).padStart(3, '0')}.json`);
 const userBucketFile = (i) => path.join(DATA_DIR, `db.users.${i}.json`);
 const keyBucketFile = (i) => path.join(DATA_DIR, `db.keys.${i}.json`);
 
@@ -134,7 +139,7 @@ const BOOLEAN_SETTINGS = new Set([
 ]);
 
 function emptyDb() {
-  return { users: [], keys: [], logs: [], settings: { ...DEFAULT_SETTINGS }, signups: {}, emailCodes: {}, emailSends: { email: {}, ip: {} }, checkins: {}, createdAt: Date.now() };
+  return { users: [], keys: [], logs: [], proxyTasks: [], settings: { ...DEFAULT_SETTINGS }, signups: {}, emailCodes: {}, emailSends: { email: {}, ip: {} }, checkins: {}, createdAt: Date.now() };
 }
 
 function readJson(file, fallback) {
@@ -162,6 +167,34 @@ function writeJson(file, data) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
     throw e;
   }
+}
+
+/** 读取分片日志（logs.000 最新），无分片时回退旧单文件 */
+function readLogShards() {
+  const out = [];
+  let found = false;
+  for (let i = 0; i < LOG_MAX_FILES; i++) {
+    const file = logShardFile(i);
+    if (!fs.existsSync(file)) continue;
+    found = true;
+    const part = readJson(file, []);
+    if (Array.isArray(part)) out.push(...part);
+  }
+  if (found) return out.slice(0, MAX_LOGS);
+  return readJson(FILES.logs, []);
+}
+
+/** 按每文件 200 条写入分片日志，删除超出 11 个文件的旧分片 */
+function writeLogShards(logs = []) {
+  const list = Array.isArray(logs) ? logs.slice(0, MAX_LOGS) : [];
+  const totalFiles = Math.ceil(list.length / LOG_CHUNK);
+  for (let i = 0; i < LOG_MAX_FILES; i++) {
+    const file = logShardFile(i);
+    if (i < totalFiles) writeJson(file, list.slice(i * LOG_CHUNK, (i + 1) * LOG_CHUNK));
+    else if (fs.existsSync(file)) { try { fs.rmSync(file, { force: true }); } catch { /* ignore */ } }
+  }
+  // 旧单文件清空，避免重复占用与双读
+  if (fs.existsSync(FILES.logs)) writeJson(FILES.logs, []);
 }
 
 let cache = null;
@@ -205,7 +238,7 @@ function loadDb() {
       const part = readJson(keyBucketFile(i), []);
       if (Array.isArray(part)) keys.push(...part);
     }
-    return { ...emptyDb(), ...meta, users, keys, logs: readJson(FILES.logs, []), audit: readJson(FILES.audit, []) };
+    return { ...emptyDb(), ...meta, users, keys, logs: readLogShards(), audit: readJson(FILES.audit, []) };
   }
   const legacy = readJson(FILES.db, emptyDb());
   return legacy;
@@ -270,7 +303,7 @@ function writeAllShards(d) {
   for (let i = 0; i < KEY_BUCKETS; i++) {
     writeJson(keyBucketFile(i), (d.keys || []).filter((k) => bucketOf(k.id, KEY_BUCKETS) === i));
   }
-  writeJson(FILES.logs, d.logs || []);
+  writeLogShards(d.logs || []);
   writeJson(FILES.audit, d.audit || []);
   writeMeta(d);
 }
@@ -287,7 +320,7 @@ export function saveDb() {
       const i = Number(shard.slice(5));
       writeJson(keyBucketFile(i), (d.keys || []).filter((k) => bucketOf(k.id, KEY_BUCKETS) === i));
     } else if (shard === 'logs') {
-      writeJson(FILES.logs, d.logs || []);
+      writeLogShards(d.logs || []);
     } else if (shard === 'audit') {
       writeJson(FILES.audit, d.audit || []);
     } else if (shard === 'meta') {
@@ -503,6 +536,12 @@ export function createUser({ username, password, role = 'user', email = '', emai
     inviteCode: generateInviteCode(),
     invitedBy: String(invitedBy || ''),
     invitedCount: 0,
+    plan: {
+      id: 'free', name: '免费套餐', price: 0,
+      creditsPerMonth: roundCredits(Math.max(0, Number(d.settings.freePlanCredits) || 0)),
+      startedAt: Date.now(), expiresAt: 0, nextResetAt: shanghaiMonthStart(Date.now(), 1),
+    },
+    freePlanGranted: false,
     createdAt: Date.now(),
     lastLoginAt: null,
   };
@@ -700,7 +739,7 @@ export function grantCredits(userId, amount, source = 'other', note = '', now = 
 }
 
 /** 东八区每月 1 日 00:00 时间戳 */
-function shanghaiMonthStart(ts, offsetMonths = 0) {
+export function shanghaiMonthStart(ts, offsetMonths = 0) {
   const d = new Date(ts + 8 * 3600_000);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + offsetMonths, 1) - 8 * 3600_000;
 }
@@ -750,6 +789,27 @@ export function ensurePlanReset(user, now = Date.now()) {
   markDirty('users', user);
   saveDb();
   return true;
+}
+
+/** 存量用户一次性补发免费套餐积分（幂等，仅普通用户且此前未发放过） */
+export function migrateFreePlanForUsers(now = Date.now()) {
+  const d = db();
+  const monthly = roundCredits(Math.max(0, Number(d.settings.freePlanCredits) || 0));
+  let count = 0;
+  for (const u of d.users || []) {
+    if (u.role === 'admin' || u.freePlanGranted) continue;
+    const hasFreePlan = !u.plan || u.plan.id === 'free';
+    if (!hasFreePlan) { u.freePlanGranted = true; markDirty('users', u); continue; }
+    u.plan = {
+      id: 'free', name: '免费套餐', price: 0, creditsPerMonth: monthly,
+      startedAt: now, expiresAt: 0, nextResetAt: now,
+    };
+    u.freePlanGranted = true;
+    ensurePlanReset(u, now);
+    count++;
+  }
+  if (count) saveDb();
+  return count;
 }
 
 /** 可用积分：过期批次自动清零，月初自动重置套餐积分 */
@@ -1104,7 +1164,7 @@ export function cleanupExpiredEmailCodes(now = Date.now()) {
 export function listLogs({ userId = null, limit = 100 } = {}) {
   let logs = db().logs || [];
   if (userId) logs = logs.filter((l) => l.userId === userId);
-  return logs.slice(0, Math.min(500, Math.max(1, Number(limit) || 100)));
+  return logs.slice(0, Math.min(MAX_LOGS, Math.max(1, Number(limit) || 100)));
 }
 
 let dbSaveTimer = null;
@@ -1146,6 +1206,7 @@ export function appendLog(entry) {
   if (!d.logs) d.logs = [];
   d.logs.unshift(entry);
   if (d.logs.length > MAX_LOGS) d.logs.length = MAX_LOGS;
+  try { recordMetric(entry); } catch { /* 指标不影响日志 */ }
   markDirty('logs');
   scheduleDbSave();
 }
@@ -1162,6 +1223,29 @@ export function clearLogs(userId = null) {
   d.logs = userId ? (d.logs || []).filter((l) => l.userId !== userId) : [];
   markDirty('logs');
   flushDbSave();
+  if (!userId) writeLogShards([]);
+}
+
+/* ───────────── 代理下载任务中心 ───────────── */
+export function recordProxyTask(userId, task) {
+  const d = db();
+  if (!Array.isArray(d.proxyTasks)) d.proxyTasks = [];
+  d.proxyTasks.unshift({ id: randomBytes(6).toString('hex'), userId, at: Date.now(), ...task });
+  if (d.proxyTasks.length > 1000) d.proxyTasks.length = 1000;
+  markDirty('meta');
+  scheduleDbSave();
+}
+
+export function listProxyTasks(userId, limit = 100) {
+  const d = db();
+  return (d.proxyTasks || []).filter((t) => t.userId === userId).slice(0, Math.min(200, Math.max(1, Number(limit) || 100)));
+}
+
+export function clearProxyTasks(userId) {
+  const d = db();
+  d.proxyTasks = (d.proxyTasks || []).filter((t) => t.userId !== userId);
+  markDirty('meta');
+  saveDb();
 }
 
 /* ───────────── 站点设置 ───────────── */
