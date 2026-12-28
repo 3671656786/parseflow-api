@@ -1506,6 +1506,19 @@ function discountRowHtml(d, platformNames = []) {
   </tr>`;
 }
 
+function illegalPathsCardHtml() {
+  const illegal = state.userExtras['illegal-paths'] || {};
+  const ipaths = Array.isArray(illegal.paths) ? illegal.paths : [];
+  return `<div class="card"><div class="section-head"><div><h3 class="card-title">非法路径访问记录（${illegal.total || 0}）</h3><p class="card-sub">记录 404 探测与扫描行为，支持一键拉黑来源 IP；全站日志保留 2000+ 条，每文件 200 条分片</p></div></div>
+      ${ipaths.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>路径</th><th>次数</th><th>来源 IP</th><th>最近访问</th><th>操作</th></tr></thead><tbody>
+        ${pageSlice(ipaths, 'illegal-paths').items.map((x) => `<tr><td class="mono" style="overflow-wrap:anywhere">${esc(x.path)}</td><td>${x.count}</td>
+          <td class="mono" style="font-size:11px;overflow-wrap:anywhere">${esc((x.ips || []).slice(0, 3).join('、'))}${(x.ips || []).length > 3 ? ` 等 ${x.ips.length} 个` : ''}</td>
+          <td>${fmtTime(x.lastAt)}</td>
+          <td>${(x.ips || []).slice(0, 2).map((ip) => `<button type="button" class="btn btn-soft btn-sm" data-action="ban-ip" data-value="${esc(ip)}">拉黑 ${esc(ip)}</button>`).join(' ')}</td></tr>`).join('')}
+      </tbody></table></div>${pagerHtml('illegal-paths', pageSlice(ipaths, 'illegal-paths'))}` : '<div class="empty">暂无非法路径访问</div>'}
+    </div>`;
+}
+
 function renderAdminGroups() {
   const s = state.adminState;
   const st = s.settings || {};
@@ -1514,16 +1527,6 @@ function renderAdminGroups() {
   const platformNames = [...new Set((s.apis?.[0]?.platforms || []).map((p) => p?.name).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   const users = Array.isArray(s.users) ? s.users : [];
   const banned = Array.isArray(s.bannedIps) ? s.bannedIps : [];
-  const illegal = state.userExtras['illegal-paths'] || {};
-  const ipaths = Array.isArray(illegal.paths) ? illegal.paths : [];
-  const illegalCard = `<div class="card"><div class="section-head"><div><h3 class="card-title">非法路径访问记录（${illegal.total || 0}）</h3><p class="card-sub">记录 404 探测与扫描行为，支持一键拉黑来源 IP；全站日志保留 2000+ 条，每文件 200 条分片</p></div></div>
-      ${ipaths.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>路径</th><th>次数</th><th>来源 IP</th><th>最近访问</th><th>操作</th></tr></thead><tbody>
-        ${pageSlice(ipaths, 'illegal-paths').items.map((x) => `<tr><td class="mono" style="overflow-wrap:anywhere">${esc(x.path)}</td><td>${x.count}</td>
-          <td class="mono" style="font-size:11px;overflow-wrap:anywhere">${esc((x.ips || []).slice(0, 3).join('、'))}${(x.ips || []).length > 3 ? ` 等 ${x.ips.length} 个` : ''}</td>
-          <td>${fmtTime(x.lastAt)}</td>
-          <td>${(x.ips || []).slice(0, 2).map((ip) => `<button type="button" class="btn btn-soft btn-sm" data-action="ban-ip" data-value="${esc(ip)}">拉黑 ${esc(ip)}</button>`).join(' ')}</td></tr>`).join('')}
-      </tbody></table></div>${pagerHtml('illegal-paths', pageSlice(ipaths, 'illegal-paths'))}` : '<div class="empty">暂无非法路径访问</div>'}
-    </div>`;
   return `<div class="section-head"><div><h1>用户组与折扣</h1><p>按用户组设置专属折扣、QPS、并发、额度；到期时间为「用户在组内的到期时间」，到期后该用户自动回退默认组</p></div>
       <span class="chip builtin">精确到 0.0001</span></div>
     <div class="warn-box" style="margin-bottom:14px">默认用户组<strong>永久有效、不可删除</strong>，其 QPS 跟随「全局设置 → 新用户 QPS（当前 ${esc(st.defaultQps ?? 30)}）」，折扣为 1（不打折）；自定义组填 <strong>0 表示跟随全局 / 不限</strong>。推荐配置维度：<strong>① 折扣（0.8=8折）② QPS ③ 并发 ④ 日调用 ⑤ 日积分 ⑥ Key上限 ⑦ 缓存系数 ⑧ 代理权限 ⑨ 用户在组内到期时间</strong>。普通用户默认归属「默认用户组」，需管理员在下方手动移动；<strong>到期时间按用户单独设置</strong>，可用下拉一键选择时长，到期后仅该用户回退默认组，不影响同组其他成员。</div>
@@ -1576,7 +1579,7 @@ function renderAdminGroups() {
           <td><button type="button" class="btn btn-soft btn-sm" data-action="unban-ip" data-value="${esc(b.ip)}">提前解除</button></td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">当前无封禁 IP</div>'}
     </div>
-    ${illegalCard}`;
+    ${illegalPathsCardHtml()}`;
 }
 
 function renderAdmin() {
@@ -1611,9 +1614,10 @@ function renderAdmin() {
           <div class="stat-card"><small>5xx 错误</small><strong>${fmtNum(rt.err5xx5m ?? 0)}</strong><small>近 5 分钟</small></div>
           <div class="stat-card"><small>积分消耗</small><strong>${fmtNum(rt.credits60m ?? 0)}</strong><small>近 60 分钟</small></div>
         </div>
-        <div class="table-wrap table-scroll" style="margin-top:12px"><div style="display:flex;align-items:flex-end;gap:3px;min-height:70px;min-width:420px">
-          ${mins.map((m) => `<div title="${fmtTime(m.at)} · ${m.calls} 次 · p95 ${m.p95Ms}ms · 5xx ${m.err5xx}" style="flex:1;height:${Math.max(2, Math.round((m.calls / max) * 60))}px;background:${m.err5xx ? 'var(--danger)' : 'var(--primary)'};opacity:${m.calls ? 0.85 : 0.2};border-radius:3px 3px 0 0"></div>`).join('')}
-        </div></div>`; })()}
+        <div class="table-wrap table-scroll" style="margin-top:12px"><div style="display:flex;align-items:flex-end;gap:3px;min-height:76px;min-width:420px;padding:6px 4px 0;background:var(--surface-soft);border-radius:8px;border:1px solid var(--border)">
+          ${mins.map((m) => `<div title="${fmtTime(m.at)} · ${m.calls} 次 · p95 ${m.p95Ms}ms · 5xx ${m.err5xx}" style="flex:1;height:${m.calls ? Math.max(6, Math.round((m.calls / max) * 60)) : 4}px;background:${m.err5xx ? 'var(--danger)' : 'var(--primary)'};opacity:${m.calls ? 0.85 : 0.14};border-radius:3px 3px 0 0"></div>`).join('')}
+        </div><div class="muted" style="display:flex;justify-content:space-between;font-size:11px;margin-top:4px"><span>60 分钟前</span><span>30 分钟前</span><span>现在</span></div>
+        ${rt.calls5m === 0 ? '<p class="muted" style="font-size:11px;margin:6px 0 0">当前进程暂无实时请求（重启后从 0 开始累计，产生调用后自动刷新）</p>' : ''}</div>`; })()}
     </div>
     <div class="card" style="margin-top:16px"><h3 class="card-title">解析引擎状态</h3>
       <div class="switch-row"><div><strong>内置解析引擎</strong><small>${esc(s.engines.builtin.name)}</small></div><span class="tag ok">在线 · 8 平台</span></div>
@@ -1628,7 +1632,7 @@ function renderAdmin() {
         <td><button type="button" class="btn btn-soft btn-sm" data-action="admin-toggle-key" data-value="${esc(k.id)}">${k.enabled ? '禁用' : '启用'}</button>
         <button type="button" class="btn btn-danger btn-sm" data-action="admin-delete-key" data-value="${esc(k.id)}">删除</button></td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">暂无密钥</div>'}
-    </div>`;
+    </div>` + illegalPathsCardHtml();
   } else if (state.adminTab === 'users') {
     content = `<div class="card"><h3 class="card-title">新建用户</h3>
       <div class="form-grid"><div class="field"><label>用户名</label><input class="input" id="newUserName" placeholder="3-32 位字母数字" /></div>

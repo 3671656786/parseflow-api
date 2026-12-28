@@ -1191,6 +1191,10 @@ const EN_PHRASES = [
   ["p95 延迟", "p95 latency"],
   ["5xx 错误", "5xx errors"],
   ["积分消耗", "Credits spent"],
+  ["60 分钟前", "60 min ago"],
+  ["30 分钟前", "30 min ago"],
+  ["现在", "Now"],
+  ["当前进程暂无实时请求（重启后从 0 开始累计，产生调用后自动刷新）", "No live requests in this process yet (counter resets on restart and refreshes automatically)"],
 ];
 
 

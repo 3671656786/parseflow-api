@@ -176,6 +176,15 @@ if (process.env.PF_UI_SESSION) {
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await send('Page.navigate', { url: BASE + '/admin' });
   await sleep(1400);
+  const ov = await send('Runtime.evaluate', {
+    expression: `(() => ({ txt: document.getElementById('app')?.innerText || '', sw: document.documentElement.scrollWidth, vw: window.innerWidth }))()`,
+    returnByValue: true,
+  });
+  checks++;
+  const ovd = ov.result?.result?.value || {};
+  if (!ovd.txt.includes('非法路径访问记录') || !ovd.txt.includes('实时流量看板') || !ovd.txt.includes('60 分钟前') || ovd.sw > ovd.vw + 1) {
+    failures++; console.log(`✗ 后台概览板块 @390px -> ${JSON.stringify({ sw: ovd.sw, vw: ovd.vw, hasIllegal: ovd.txt.includes('非法路径访问记录'), hasRealtime: ovd.txt.includes('实时流量看板') })}`);
+  }
   await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="atab"][data-value="groups"]')?.click()` });
   await sleep(400);
   const grp = await send('Runtime.evaluate', {
