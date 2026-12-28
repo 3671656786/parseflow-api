@@ -3,19 +3,21 @@
 > 官方完整接口地址（域名 + 路径）：`POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse`
 > 域名 `https://api.xiaoxiaoqi.xyz` + 路径 `/api/v1/media/parse`；自部署时把域名替换为你的服务地址，路径保持不变。
 
-所有示例零第三方依赖，统一以 **HTTP 状态码**判断成败（响应无 `ok` 字段，`code=0` 表示成功）。请先注册登录并在「用户中心 → API 密钥」创建密钥。
+六种语言（py / js / ts / php / rust / java）均提供可直接复制运行的完整示例，统一以 **HTTP 状态码**判断成败（响应无 `ok` 字段，`code=0` 表示成功）。请先注册登录并在「用户中心 → API 密钥」创建密钥。
 
 | 文件 | 语言 / 用途 | 运行方式 |
 | --- | --- | --- |
-| `curl/parse.sh` | cURL：POST / GET / 批量 | `API_KEY=apk_xxx bash examples/curl/parse.sh "分享链接"` |
-| `nodejs/parse.mjs` | Node.js 18+：最小可运行 | `API_KEY=apk_xxx node examples/nodejs/parse.mjs "分享链接"` |
-| `nodejs/full-example.mjs` | Node.js 20+：完整示例（错误处理、保存 JSON、按 downloadHeaders 下载） | `API_KEY=apk_xxx node examples/nodejs/full-example.mjs "分享链接"` |
+| `python/parse.py` | Python 3.9+（仅标准库） | `API_KEY=apk_xxx python3 examples/python/parse.py "分享链接"` |
+| `nodejs/parse.mjs` | JavaScript / Node.js 18+：最小可运行 | `API_KEY=apk_xxx node examples/nodejs/parse.mjs "分享链接"` |
+| `nodejs/full-example.mjs` | JavaScript：完整示例（错误处理、保存 JSON、按 downloadHeaders 下载） | `API_KEY=apk_xxx node examples/nodejs/full-example.mjs "分享链接"` |
 | `nodejs/parse.ts` | TypeScript | `API_KEY=apk_xxx npx tsx examples/nodejs/parse.ts "分享链接"` |
+| `php/parse.php` | PHP 8.0+ | `API_KEY=apk_xxx php examples/php/parse.php "分享链接"` |
+| `rust/src/main.rs` | Rust（reqwest + serde_json，见 `rust/Cargo.toml`） | `API_KEY=apk_xxx cargo run --manifest-path examples/rust/Cargo.toml -- "分享链接"` |
+| `java/ParseFlowClient.java` | Java 11+（零第三方依赖，仅 JDK 标准库） | `API_KEY=apk_xxx javac examples/java/ParseFlowClient.java && API_KEY=apk_xxx java -cp examples/java ParseFlowClient "分享链接"` |
+| `curl/parse.sh` | cURL：POST / GET / 批量 | `API_KEY=apk_xxx bash examples/curl/parse.sh "分享链接"` |
 | `nodejs/batch-and-inspect.mjs` | Node.js：批量任务提交/轮询/导出与直链可用性诊断 | `API_KEY=apk_xxx node examples/nodejs/batch-and-inspect.mjs "链接1" "链接2"` |
 | `nodejs/local-player-proxy.mjs` | Node.js：本机播放代理（补齐防盗链 Referer，流量不经服务器） | `node examples/nodejs/local-player-proxy.mjs` |
 | `nodejs/webhook-verify.mjs` | Node.js：Webhook HMAC-SHA256 验签服务示例 | `WEBHOOK_SECRET=你的密钥 node examples/nodejs/webhook-verify.mjs` |
-| `php/parse.php` | PHP 8.0+ | `API_KEY=apk_xxx php examples/php/parse.php "分享链接"` |
-| `python/parse.py` | Python 3.9+（仅标准库） | `API_KEY=apk_xxx python3 examples/python/parse.py "分享链接"` |
 
 ## 公共环境变量
 
@@ -33,7 +35,11 @@
 - 批量解析：`POST https://api.xiaoxiaoqi.xyz/api/v1/media/batch`
 - 批量进度 / 导出：`GET https://api.xiaoxiaoqi.xyz/api/v1/media/batch?jobId=<jobId>&format=csv`
 - 直链诊断：`POST https://api.xiaoxiaoqi.xyz/api/v1/media/inspect`
+- 天气查询：`GET https://api.xiaoxiaoqi.xyz/api/weather?dz=广州市&hours=24&return=json`
 - 公开定价：`GET https://api.xiaoxiaoqi.xyz/api/auth/public`
 - 状态码表：`GET https://api.xiaoxiaoqi.xyz/status-codes.json`
+- 单文件 SDK 下载：`GET https://api.xiaoxiaoqi.xyz/sdk/{nodejs|typescript|php|java|rust}`
+
+响应 `meta` 新增字段：`cached`（是否命中缓存）、`originalCost`（原价）、`listedCost`（折后实时价）、`discount`（折扣乘数，0.0001 精度）、`discountSource`（global/group/none/admin）、`groupId`、`groupName`、`pricing`（完整明细）。缓存命中按实时价 5% 扣费；全局折扣与用户组折扣不叠加，取更优。
 
 防盗链提示：部分平台 CDN 校验 Referer，浏览器直接打开裸链可能 403；请按 `data.downloadHeaders` 在客户端下载，或运行 `local-player-proxy.mjs` 本地观看。服务端只返回 CDN 直链，不代理文件本体。

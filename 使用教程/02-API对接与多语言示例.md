@@ -162,7 +162,10 @@ curl -G "$API_BASE_URL/api/v1/media/parse" \
 - **Webhook**：每条成功推送消耗积分（默认 1 积分/条，以实时价格为准；推送失败不扣费、积分不足不推送）。
 - **缓存**：相同链接默认缓存 5 分钟，`skipCache: true` 可跳过；**命中缓存按实时价格的 5% 扣费**（精确到 0.0001）。
 - **折扣与用户组**：折扣活动可通过下拉栏选择「指定平台」或「全部平台」，可设持续时间；平台/全局折扣与用户组专属折扣**不叠加，取折扣更高者**。管理员可在「管理后台 → 用户组与折扣」设置折扣、限流、并发、到期时间并手动调整用户归属；账号 QPS 默认跟随全局「新用户 QPS」，仅单独设置时固定。
-- **代理下载**：网站解析结果提供「代理下载」，按实际传输字节数扣费（默认 1 积分/MB，管理员可调），不预扣、不多扣、精确到 0.0001。
+- **积分有效期与套餐**：签到 7 天 / 邀请 90 天 / 注册赠送 90 天 / 套餐及其他 30 天（后台可按来源配置），FIFO 优先扣最早到期批次；管理员可按月给指定用户开通套餐，每月月初东八区自动重置套餐积分，到期策略（降级免费 / 免费续期 / 仅提醒）可在后台设置。用户中心「套餐与积分」可查看积分批次、到期提醒与近 7 天用量预测。
+- **天气查询**：`GET https://api.xiaoxiaoqi.xyz/api/weather?dz=广州市&hours=24&return=json`，支持 `dz`/`ip`/`adm`/`hours`/`from`/`return`，可在网站「API 文档 → 在线调试」直接体验。
+- **代理下载**：网站解析结果提供「代理下载」，先 `GET /api/user/proxy-download/info` 探测大小与预计积分，确认后 Range 分片流式下载（普通用户最多 2 线程、管理员组可设 1–10），按实际传输字节每 256KB 增量扣费（多线程按固定倍率 1=1.00 / 2=1.02 / 5=1.05 / 10=1.10），不预扣、不多扣、失败只扣已消耗；支持断点重试、全程禁缓存与下载任务中心。
+- **非法路径记录**：404 探测与扫描行为会被标记并记录到后台「概览 → 非法路径访问记录」，支持一键拉黑来源 IP。
 - **并发提升**：如需更高并发 / QPS，可联系管理员按需调整用户组。
 - **安全建议**：密钥只放服务端；按业务创建多个密钥分别设置 QPS/单日额度/IP 白名单/有效期；开启账号 2FA；不要把密钥提交到 Git。
 
@@ -234,7 +237,57 @@ except urllib.error.HTTPError as e:
     sys.exit(f"HTTP {e.code} / code {body.get('code')}: {body.get('message')}")
 ```
 
-自动生成的规范与 SDK：`/openapi.json`、`/postman.json`、`/status-codes.json`、`/sdk/nodejs`、`/sdk/typescript`、`/sdk/php`。
+### 4. TypeScript（Node.js 18+，可用 `node --experimental-strip-types` 或 `npx tsx` 运行）
+
+```bash
+API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_你的密钥 npx tsx examples/nodejs/parse.ts "粘贴任意链接"
+```
+
+```ts
+const BASE = process.env.API_BASE_URL ?? 'https://api.xiaoxiaoqi.xyz';
+const API_KEY = process.env.API_KEY ?? 'YOUR_API_KEY';
+const text = process.argv[2] ?? 'https://www.bilibili.com/video/BV1GJ411x7h7';
+const res = await fetch(`${BASE}/api/v1/media/parse`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${API_KEY}` },
+  body: JSON.stringify({ text }),
+});
+const json = await res.json() as any;
+if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}: ${json.message}`);
+console.log(json.data.platformName, json.data.title, json.data.videoUrl, json.meta.creditsCost);
+```
+
+### 5. PHP 8.0+（cURL 扩展）
+
+```bash
+API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_你的密钥 php examples/php/parse.php "粘贴任意链接"
+```
+
+```php
+<?php
+$base = getenv('API_BASE_URL') ?: 'https://api.xiaoxiaoqi.xyz';
+$key  = getenv('API_KEY') ?: 'YOUR_API_KEY';
+$text = $argv[1] ?? 'https://www.bilibili.com/video/BV1GJ411x7h7';
+$ch = curl_init($base . '/api/v1/media/parse');
+curl_setopt_array($ch, [
+    CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => ['Content-Type: application/json; charset=utf-8', 'Authorization: Bearer ' . $key],
+    CURLOPT_POSTFIELDS => json_encode(['text' => $text], JSON_UNESCAPED_UNICODE),
+]);
+$body = curl_exec($ch); $status = curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+$json = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+if ($status < 200 || $status >= 300) { fwrite(STDERR, "HTTP $status: {$json['message']}\n"); exit(1); }
+echo $json['data']['platformName'], ' | ', $json['data']['title'], ' | 积分 ', $json['meta']['creditsCost'], PHP_EOL;
+```
+
+### 6. Java 11+ 与 Rust（完整教程见 `03-Java与Rust接入.md`）
+
+- Java 11+ 零依赖示例：`examples/java/ParseFlowClient.java`，`javac ParseFlowClient.java && java ParseFlowClient "链接"`。
+- Rust 示例：`examples/rust/Cargo.toml` + `examples/rust/src/main.rs`，`cargo run -- "链接"`。
+
+> 六种语言（py / js / ts / php / rust / java）的完整可运行示例均在 `examples/` 目录，并已打包进一键下载的教程 ZIP；网站「API 文档 → 完整示例」可直接切换并复制。
+
+自动生成的规范与单文件 SDK：`/openapi.json`、`/postman.json`、`/status-codes.json`、`/sdk/nodejs`、`/sdk/typescript`、`/sdk/php`、`/sdk/java`、`/sdk/rust`。
 
 ## 六、批量、直链诊断与 Webhook
 

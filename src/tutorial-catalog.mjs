@@ -6,6 +6,7 @@
 export const API_TUTORIALS = Object.freeze([
   '00-新人快速上手.md',
   '02-API对接与多语言示例.md',
+  '03-Java与Rust接入.md',
   '06-咔咔珂插件.md',
   '07-批量Webhook与监控.md',
   '08-安全与2FA.md',
@@ -14,6 +15,7 @@ export const API_TUTORIALS = Object.freeze([
 
 export const API_TUTORIALS_EN = Object.freeze([
   '02-API.md',
+  '03-Java-Rust.md',
 ]);
 
 /** 插件完整文档直接取自插件目录（单一来源，随插件更新自动同步到网站与 ZIP） */

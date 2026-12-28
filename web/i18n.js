@@ -1196,6 +1196,14 @@ const EN_PHRASES = [
   ["现在", "Now"],
   ["当前进程暂无实时请求（重启后从 0 开始累计，产生调用后自动刷新）", "No live requests in this process yet (counter resets on restart and refreshes automatically)"],
   ["（上限 2000 条 · 每文件 200 条分片，超出整文件删除）", "(up to 2000 entries · 200 per shard file, oldest full file deleted)"],
+  ["| 剩余：", " | Left: "],
+  ["命中缓存：", "Cached: "],
+  ["请求异常：", "Request error: "],
+  ["本次消耗积分：{} | 剩余：{}", "Cost: {} | Left: {}"],
+  ["命中缓存：{} | 原价：{}", "Cached: {} | Original: {}"],
+  ["平台：{} | 标题：{}", "Platform: {} | Title: {}"],
+  ["视频：{} | 消耗：{} | 剩余：{}", "Video: {} | Cost: {} | Left: {}"],
+  ["平台：{} | 标题：{} | 积分 ", "Platform: {} | Title: {} | Credits "],
 ];
 
 

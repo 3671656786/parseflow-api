@@ -330,6 +330,19 @@ if (process.env.PF_UI_SESSION) {
   checks++;
   if (!wd.result?.result?.value?.includes('/api/weather')) { failures++; console.log('✗ 天气接口文档未展示'); }
 
+  await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="dtab"][data-value="examples"]')?.click()` });
+  await sleep(350);
+  const ex = await send('Runtime.evaluate', {
+    expression: `(() => ({ langs: [...document.querySelectorAll('[data-action="elang"]')].map((b) => b.dataset.value), code: document.querySelector('.code code')?.textContent || '' }))()`,
+    returnByValue: true,
+  });
+  checks++;
+  const exd = ex.result?.result?.value || {};
+  const needLangs = ['python', 'nodejs', 'typescript', 'php', 'java', 'rust'];
+  if (!needLangs.every((l) => (exd.langs || []).includes(l)) || !exd.code.includes('/api/v1/media/parse')) {
+    failures++; console.log(`✗ 六语言完整示例 @390px -> ${JSON.stringify({ langs: exd.langs, hasUrl: exd.code.includes('/api/v1/media/parse') })}`);
+  }
+
   await send('Page.navigate', { url: BASE + '/user' });
   await sleep(1100);
   await send('Runtime.evaluate', { expression: `document.querySelector('[data-action="utab"][data-value="billing"]')?.click()` });

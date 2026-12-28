@@ -4,3 +4,5 @@ node_modules/
 *.log
 .DS_Store
 logs/
+examples/**/target/
+examples/rust/Cargo.lock

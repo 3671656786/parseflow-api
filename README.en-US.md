@@ -14,7 +14,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 - 🔗 **Multi-platform parsing**: 8 built-in platforms + 42 local extended platforms ported per-parser from the official Python `ucmao/media-parser` (185-domain official detection catalog, short-link resolution, official field semantics)
 - 🧩 **Share-text input**: pass an entire share message containing a URL; the link is extracted automatically
 - 🛡️ **Complete SaaS ops**: landing demo page, user center, admin console, registration/login, API keys, credit billing, 3-tier QPS rate limiting, call logs
-- 📚 **Built-in API docs**: full reference, runnable Node.js / TypeScript / PHP / cURL examples, live playground
+- 📚 **Built-in API docs**: full reference, runnable Python / JavaScript / TypeScript / PHP / Rust / Java examples + cURL, live playground
 - ▶️ **In-page playback**: results play directly from the CDN in the browser (no server relay); Bilibili uses the official embed player, other platforms stream directly; for 403 hotlink-protected CDN links use `examples/nodejs/local-player-proxy.mjs` as a local-only proxy
 - 🤖 **Complete QQ Official Bot plugin**: `integrations/kakake-plugin/GF-plugin-parseflow` drops straight into kakake's `plugins/`; full documentation is displayed on the website Tutorials page
 - ⬆️ **One-click scripts**: `install.*` and `onekey.*` for Windows and Linux; Linux system command `apikzt`
@@ -55,7 +55,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 | `src/server/` | Open API / auth / user center / admin console |
 | `web/` | Demo page / API docs / user center / admin console |
 | `integrations/kakake-plugin/` | kakake plugin adapter (ESM JS) |
-| `examples/` | Node.js / TypeScript / PHP examples |
+| `examples/` | Python / JavaScript / TypeScript / PHP / Rust / Java / cURL examples |
 | `scripts/` | `control.js`, `menu.js`, `register-cli.sh` |
 | `install.bat` / `install.sh` | One-click installer (deps + start) |
 | `onekey.bat` / `onekey.sh` | Interactive ops menu |
@@ -158,16 +158,18 @@ Success response:
 
 Error codes: `40001–40003` bad request · `40101` invalid key · `40301–40304` disabled / insufficient credits / IP blocked · `42201–42203` parse failure · `42901–42903` rate limits · `50300` API disabled.
 
-## Client Examples
+## Client Examples (6 languages, all verified runnable)
 
-- Node.js: `examples/nodejs/parse.mjs`
-- TypeScript: `examples/nodejs/parse.ts`
-- PHP: `examples/php/parse.php` (verified on PHP 8.3.38)
+| Language | File | Run |
+| --- | --- | --- |
+| Python | `examples/python/parse.py` | `python3 examples/python/parse.py "link"` |
+| JavaScript | `examples/nodejs/parse.mjs` | `node examples/nodejs/parse.mjs "link"` |
+| TypeScript | `examples/nodejs/parse.ts` | `npx tsx examples/nodejs/parse.ts "link"` |
+| PHP | `examples/php/parse.php` | `php examples/php/parse.php "link"` |
+| Rust | `examples/rust/src/main.rs` | `cargo run --manifest-path examples/rust/Cargo.toml -- "link"` |
+| Java 11+ | `examples/java/ParseFlowClient.java` | `javac examples/java/ParseFlowClient.java && java -cp examples/java ParseFlowClient "link"` |
 
-```bash
-API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
-API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz php examples/php/parse.php "https://www.bilibili.com/video/BV..."
-```
+Set `API_BASE_URL=https://api.xiaoxiaoqi.xyz` and `API_KEY=apk_YOUR_KEY`. All six languages plus cURL are also copy-paste ready in **API Docs → Examples** on the website, with single-file SDKs at `/sdk/{nodejs|typescript|php|java|rust}`. See `使用教程/en/03-Java-Rust.md`.
 
 ## kakake Plugin Adapter
 

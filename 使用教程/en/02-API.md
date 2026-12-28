@@ -31,11 +31,17 @@ You can also change the example base URL live in the site's "User Center → Exa
 
 **New APIs**: drop a module at `src/registry/apis/<name>.mjs` (see `_template.mjs` for weather / quote examples); it is auto-discovered and appears in docs, OpenAPI, SDKs, and billing.
 
-## Examples
-- Node.js: `examples/nodejs/parse.mjs`
-- TypeScript: `examples/nodejs/parse.ts`
-- PHP: `examples/php/parse.php`
-- OpenAPI: `/openapi.json` · Postman: `/postman.json` · SDKs: `/sdk/nodejs`, `/sdk/typescript`, `/sdk/php`
+## Examples (6 languages, all runnable and verified)
+- Python: `examples/python/parse.py` — `python3 examples/python/parse.py "link"`
+- JavaScript: `examples/nodejs/parse.mjs` — `node examples/nodejs/parse.mjs "link"`
+- TypeScript: `examples/nodejs/parse.ts` — `npx tsx examples/nodejs/parse.ts "link"`
+- PHP: `examples/php/parse.php` — `php examples/php/parse.php "link"`
+- Rust: `examples/rust/Cargo.toml` + `examples/rust/src/main.rs` — `cargo run -- "link"`
+- Java 11+: `examples/java/ParseFlowClient.java` — `javac ParseFlowClient.java && java ParseFlowClient "link"`
+- Detailed Java/Rust guide: `03-Java-Rust.md`
+- OpenAPI: `/openapi.json` · Postman: `/postman.json` · SDKs: `/sdk/nodejs`, `/sdk/typescript`, `/sdk/php`, `/sdk/java`, `/sdk/rust`
+
+The website's **API Docs → Examples** tab provides all six languages plus cURL, copy-paste ready with the full endpoint URL.
 
 ## Direct links, zero bandwidth proxy
 The server returns direct downloadable CDN URLs plus `downloadHeaders` hints. It never reads or streams media bytes; downloads go straight from the client to the CDN.
@@ -64,3 +70,7 @@ node examples/nodejs/full-example.mjs "paste any link or share text"
 - Response `data` includes `videoSizeMb` (video size in MB, number with 2 decimals, or `null` when unknown) and `sizeText` (formatted size text). The HTTP response envelope has only `code`, `message`, `requestId`, `data`, `meta` — there is no `ok` or `status` field.
 - Three-level QPS limits (global / account / key) with `X-RateLimit-*` response headers.
 - Webhook delivery costs credits per successful push (default 1, admin configurable); failed pushes are free.
+- Response `meta` also includes `cached`, `originalCost`, `listedCost`, `discount` (0.0001 precision), `discountSource`, `groupId`, `groupName`, `pricing`. Cache hits cost 5% of the live price; global and group discounts never stack (the higher discount wins).
+- Credit expiry: check-in 7d / invite 90d / registration 90d / plan & other 30d (admin configurable), FIFO by earliest expiry. Admin-assigned monthly plans reset on the 1st of each month.
+- Weather API: `GET https://api.xiaoxiaoqi.xyz/api/weather?dz=Guangzhou&hours=24&return=json`, also available in the site's Live Console.
+- Proxy download: `/api/user/proxy-download/info` probes size/cost first, then `/api/user/proxy-download` streams Range chunks with multi-threading (1–10), billed per actual transferred byte, no prepayment or overcharge.

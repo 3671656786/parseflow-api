@@ -186,11 +186,13 @@ const server = http.createServer(async (req, res) => {
       return sendCached(req, res, 200, 'application/json; charset=utf-8',
         Buffer.from(JSON.stringify(payload), 'utf8'), REVALIDATE, { 'Vary': 'Origin' });
     }
-    const sdkMatch = /^\/sdk\/(nodejs|typescript|php)$/.exec(p);
+    const sdkMatch = /^\/sdk\/(nodejs|typescript|php|java|rust)$/.exec(p);
     if (sdkMatch) {
+      const lang = sdkMatch[1];
+      const ext = ({ nodejs: 'mjs', typescript: 'ts', php: 'php', java: 'java', rust: 'rs' })[lang];
       return sendCached(req, res, 200, 'text/plain; charset=utf-8',
-        Buffer.from(sdkSource(sdkMatch[1], baseUrlOf(req)), 'utf8'), REVALIDATE, {
-          'Content-Disposition': `attachment; filename="parseflow-${sdkMatch[1]}.${sdkMatch[1] === 'php' ? 'php' : sdkMatch[1] === 'typescript' ? 'ts' : 'mjs'}"`,
+        Buffer.from(sdkSource(lang, baseUrlOf(req)), 'utf8'), REVALIDATE, {
+          'Content-Disposition': `attachment; filename="parseflow-${lang}.${ext}"`,
         });
     }
     if (p.startsWith('/api/v1/') || getApiByPath(p)) return await handleOpenApi(req, res, url);

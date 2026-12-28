@@ -14,7 +14,7 @@
 - 🔗 **多平台解析**：內建 8 平台（嗶哩嗶哩 / 抖音 / 今日頭條 / 小紅書 / 快手 / TikTok / X / Telegram）＋ 本地擴充 42 平台（**依官方 `ucmao/media-parser` Python 版逐平台移植為 TS/JS**：185 網域官方辨識目錄、短鏈解析、官方欄位語意）
 - 🧩 **支援含連結文字**：`text` 參數可直接傳入整段中文分享文案，自動擷取連結
 - 🛡️ **完整營運 SaaS**：前台體驗頁、使用者中心、管理後台、註冊登入、API Key、積分扣費、三級 QPS 限流、呼叫日誌
-- 📚 **API 文件與範例**：網站內建完整文件與線上除錯，附 Node.js / TypeScript / PHP / cURL 可執行範例
+- 📚 **API 文件與範例**：網站內建完整文件與線上除錯，附 Python / JavaScript / TypeScript / PHP / Rust / Java 六語言完整可執行範例 + cURL
 - ▶️ **前端線上觀看**：解析結果頁直接播放（瀏覽器直連 CDN，流量不經過本站伺服器）；B 站用官方嵌入播放器，其他平台直連；防盜鏈 403 直鏈可用 `examples/nodejs/local-player-proxy.mjs` 本機代理觀看／下載
 - 🤖 **完整 QQ 官方機器人外掛**：`integrations/kakake-plugin/GF-plugin-parseflow` 可直接放入咔咔珂 `plugins/`，完整文件在網站「使用教程」直接展示
 - ⬆️ **一鍵腳本**：Windows / Linux 雙端 `install.*` 與 `onekey.*`，Linux 註冊系統指令 `apikzt`
@@ -56,7 +56,7 @@
 | `src/server/` | 開放介面 / 認證 / 使用者中心 / 管理後台 |
 | `web/` | 前台體驗頁 / API 文件 / 使用者中心 / 管理後台 / `i18n.js` |
 | `integrations/kakake-plugin/` | 咔咔珂外掛適配（ESM JS） |
-| `examples/` | Node.js / TypeScript / PHP 範例 |
+| `examples/` | Python / JavaScript / TypeScript / PHP / Rust / Java / cURL 六語言範例 |
 | `scripts/` | `control.js`（控制中心）、`menu.js`、`register-cli.sh` |
 | `install.bat` / `install.sh` | Windows / Linux 一鍵安裝（自動下載依賴 + 啟動） |
 | `onekey.bat` / `onekey.sh` | Windows / Linux 一鍵運維選單 |
@@ -159,16 +159,18 @@ curl -X POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse \
 
 錯誤碼：`40001–40003` 參數錯誤 · `40101` 金鑰無效 · `40301–40304` 停用/積分不足/IP 封鎖 · `42201–42203` 解析失敗 · `42901–42903` 三級限流 · `50300` 總開關關閉。
 
-## 多語言呼叫範例
+## 六語言呼叫範例（均可直接複製執行、已實測通過）
 
-- Node.js：`examples/nodejs/parse.mjs`
-- TypeScript：`examples/nodejs/parse.ts`
-- PHP：`examples/php/parse.php`（PHP 8.3.38 實測通過）
+| 語言 | 檔案 | 執行命令 |
+| --- | --- | --- |
+| Python | `examples/python/parse.py` | `python3 examples/python/parse.py "連結"` |
+| JavaScript | `examples/nodejs/parse.mjs` | `node examples/nodejs/parse.mjs "連結"` |
+| TypeScript | `examples/nodejs/parse.ts` | `npx tsx examples/nodejs/parse.ts "連結"` |
+| PHP | `examples/php/parse.php` | `php examples/php/parse.php "連結"` |
+| Rust | `examples/rust/src/main.rs` | `cargo run --manifest-path examples/rust/Cargo.toml -- "連結"` |
+| Java | `examples/java/ParseFlowClient.java` | `javac examples/java/ParseFlowClient.java && java -cp examples/java ParseFlowClient "連結"` |
 
-```bash
-API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
-API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz php examples/php/parse.php "https://www.bilibili.com/video/BV..."
-```
+統一設定 `API_BASE_URL=https://api.xiaoxiaoqi.xyz` 與 `API_KEY=apk_你的金鑰`；網站「API 文件 → 完整範例」亦提供六語言完整程式碼一鍵複製，並支援 `/sdk/{nodejs|typescript|php|java|rust}` 單檔下載。詳見 `使用教程/03-Java与Rust接入.md`。
 
 ## 咔咔珂（kakake）外掛適配
 

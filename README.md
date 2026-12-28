@@ -16,13 +16,13 @@
 - 🔗 **多平台解析**：内置 8 平台（B站 / 抖音 / 今日头条 / 小红书 / 快手 / TikTok / X / Telegram）+ 本地扩展 42 平台（**按官方 `ucmao/media-parser` Python 版逐平台移植为 TS/JS**：185 域名官方识别目录、短链解析、官方字段语义）
 - 🧩 **支持含链接文本**：`text` 参数直接吃整段中文分享文案，自动提取链接
 - 🛡️ **完整运营 SaaS**：前台体验页、用户中心、管理后台、注册登录、API Key、积分扣费、三级 QPS 限流、调用日志
-- 📚 **API 文档与示例**：网站内置完整文档与在线调试，附带 Node.js / TypeScript / PHP / cURL 可运行示例
+- 📚 **API 文档与示例**：网站内置完整文档与在线调试，附带 Python / JavaScript / TypeScript / PHP / Rust / Java 六语言完整可运行示例 + cURL
 - ▶️ **前端在线观看**：解析结果页直接播放（浏览器直连 CDN，流量不经过本站服务器）；B 站用官方嵌入播放器，其它平台直连；防盗链 403 直链可用 `examples/nodejs/local-player-proxy.mjs` 本机代理观看/下载
 - 🤖 **完整 QQ 官方机器人插件**：`integrations/kakake-plugin/GF-plugin-parseflow` 可直接装入咔咔珂 `plugins/`，完整文档在网站「使用教程」直接展示
 - ⬆️ **一键脚本**：Windows / Linux 双端 `install.*` 与 `onekey.*`，Linux 注册系统命令 `apikzt`
 - 🌏 **跨系统与反代**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真实 IP 识别（防伪造）
 - 📦 **完整运营能力**：批量解析队列、直链诊断（零流量代理）、OpenAPI / Postman / SDK、套餐与积分流水、Webhook 回调、统计看板、Key 精细化权限、热点缓存与并发控制、定时监控、2FA 与审计、注册邮箱验证码
-- 📖 **站内教程**：8 篇简体/繁體教程 + 英文教程，网站「使用教程」页直接阅读
+- 📖 **站内教程**：7 篇简体/繁體教程 + 2 篇英文教程（含 Java/Rust 接入指南），网站「使用教程」页直接阅读
 - 🖥️ **独立控制台页面**：`/user` 用户中心、`/admin` 管理后台各自独立，左侧边栏工作台 + 概览 KPI、调用统计、套餐积分、Webhook、定时任务、缓存与 2FA，桌面/平板/手机全适配
 - ⚡ **浏览器本地缓存**：静态资源内容哈希版本化 + ETag 304，服务端未更新不重复下载，只传改动文件；图片/附件永久强缓存，回访零流量
 - 🔌 **预留扩展**：声明式 API 注册表与适配器模板，后续新增接口自动接入鉴权、限流、计费、日志、文档与 SDK
@@ -64,7 +64,7 @@
 | `src/server/` | 开放接口 / 认证 / 用户中心 / 管理后台 |
 | `web/` | 前台体验页 / API 文档 / 用户中心 / 管理后台 |
 | `integrations/kakake-plugin/` | 咔咔珂插件适配（ESM JS） |
-| `examples/` | Node.js / TypeScript / PHP / cURL 示例 |
+| `examples/` | Python / JavaScript / TypeScript / PHP / Rust / Java / cURL 六语言示例 |
 | `scripts/` | `control.js`（控制中心）、`menu.js`、`register-cli.sh` |
 | `install.bat` / `install.sh` | Windows / Linux 一键安装（自动下载依赖 + 启动） |
 | `onekey.bat` / `onekey.sh` | Windows / Linux 一键运维菜单 |
@@ -167,16 +167,18 @@ curl -X POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse \
 
 错误码：`40001/40002/40003` 参数错误 · `40101` 密钥无效 · `40301–40304` 禁用/积分不足/黑名单 · `42201–42203` 解析失败 · `42901–42903` 三级限流 · `50300` 总开关关闭。
 
-## 多语言调用示例
+## 六语言调用示例（均可直接复制运行、已实测通过）
 
-- Node.js：`examples/nodejs/parse.mjs`
-- TypeScript：`examples/nodejs/parse.ts`
-- PHP：`examples/php/parse.php`（PHP 8.3.38 实测通过）
+| 语言 | 文件 | 运行命令 |
+| --- | --- | --- |
+| Python | `examples/python/parse.py` | `python3 examples/python/parse.py "链接"` |
+| JavaScript | `examples/nodejs/parse.mjs` | `node examples/nodejs/parse.mjs "链接"` |
+| TypeScript | `examples/nodejs/parse.ts` | `npx tsx examples/nodejs/parse.ts "链接"` |
+| PHP | `examples/php/parse.php` | `php examples/php/parse.php "链接"` |
+| Rust | `examples/rust/src/main.rs` | `cargo run --manifest-path examples/rust/Cargo.toml -- "链接"` |
+| Java | `examples/java/ParseFlowClient.java` | `javac examples/java/ParseFlowClient.java && java -cp examples/java ParseFlowClient "链接"` |
 
-```bash
-API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
-API_KEY=apk_xxx API_BASE_URL=https://api.xiaoxiaoqi.xyz php examples/php/parse.php "https://www.bilibili.com/video/BV..."
-```
+统一设置 `API_BASE_URL=https://api.xiaoxiaoqi.xyz` 与 `API_KEY=apk_你的密钥`；网站「API 文档 → 完整示例」也提供六语言完整代码一键复制，并支持 `/sdk/{nodejs|typescript|php|java|rust}` 单文件下载。详见 `使用教程/03-Java与Rust接入.md`。
 
 ## 咔咔珂（kakake）插件适配
 
@@ -252,7 +254,7 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 
 ## 站内教程与安全配置
 
-- 网站「使用教程」页与一键下载 ZIP 仅包含 **API 调用教程**（`使用教程/`：新人上手、API 对接与多语言示例、咔咔珂插件、批量 Webhook、2FA 与密钥安全、插件开发提示词），以及英文版 `使用教程/en/02-API.md`；项目安装、部署、SMTP、运营与运维文档单独放在 `部署文档/`，不进入网站教程与下载包。
+- 网站「使用教程」页与一键下载 ZIP 仅包含 **API 调用教程**（`使用教程/`：新人上手、API 对接与多语言示例、Java/Rust 接入、咔咔珂插件、批量 Webhook、2FA 与密钥安全、插件开发提示词），以及英文版 `使用教程/en/02-API.md`、`03-Java-Rust.md` 和六语言 `examples/`；项目安装、部署、SMTP、运营与运维文档单独放在 `部署文档/`，不进入网站教程与下载包。
 - 注册需邮箱验证码：复制 `.env.example` 为 `.env` 并填写 `SMTP_*`（QQ 邮箱用授权码而非登录密码）；`.env` 已加入 `.gitignore`，绝不上传隐私信息。
 - 端口在 `.env` 的 `API_PLATFORM_PORT` 修改，默认 8790；无 `.env` 时使用默认端口，**网站与 API 始终共用同一端口**。
 

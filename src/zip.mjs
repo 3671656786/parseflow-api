@@ -92,13 +92,17 @@ export function zipBundle(dest, { files = [], roots = [] } = {}) {
   }
   for (const { dir, prefix } of roots) {
     if (!fs.existsSync(dir)) continue;
+    const SKIP_DIRS = new Set(['target', 'node_modules', '__pycache__', '.git']);
     const walk = (cur, rel) => {
       for (const name of fs.readdirSync(cur).sort()) {
+        if (SKIP_DIRS.has(name)) continue;
         const full = path.join(cur, name);
         const st = fs.statSync(full);
         const entryName = [rel, name].filter(Boolean).join('/');
         if (st.isDirectory()) walk(full, entryName);
-        else if (st.isFile() && !name.endsWith('.tmp')) entries.push({ name: entryName, data: fs.readFileSync(full) });
+        else if (st.isFile() && !name.endsWith('.tmp') && name !== 'Cargo.lock') {
+          entries.push({ name: entryName, data: fs.readFileSync(full) });
+        }
       }
     };
     walk(dir, prefix || '');
