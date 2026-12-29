@@ -15,7 +15,7 @@ function runChild(code, tmp) {
     import path from 'node:path';
     import fs from 'node:fs';
     import { ensureDataLayout, dataLayoutStatus, dataPath, resolveReadPath, DIR_CATEGORIES } from ${JSON.stringify(PATHS)};
-    import { db, createKey, deleteKey, getKeyById, findKeyBySecret, keyDirOf, keyFilePath, syncKeyFiles, migrateKeyFilesNow, listKeys, publicKeyView, flushDbSave } from ${JSON.stringify(STORE)};
+    import { db, createKey, deleteKey, getKeyById, findKeyBySecret, keyDirOf, keyFilePath, syncKeyFiles, migrateKeyFilesNow, listKeys, publicKeyView, flushDbSave, rebuildIndexes } from ${JSON.stringify(STORE)};
     import { takeRateToken } from ${JSON.stringify(pathToFileURL(path.join(ROOT, 'src', 'rate-limit.mjs')).href)};
     ${code}
   `], {
@@ -172,3 +172,64 @@ test('旧版 db.keys.* 与扁平 apikeys/<编号>.json 自动迁移到分组目�
     assert.equal(fs.existsSync(path.join(tmp, 'apikeys', '1.json')), false);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('并发删除同一 Key：仅一次成功、无异常、无残留文件与目录清单', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-conc-del-same-'));
+  try {
+    const out = runChild(`
+      const a = createKey({ userId: 'u1', name: '并发目标' }).record;
+      flushDbSave();
+      const results = await Promise.all(Array.from({ length: 60 }, () => Promise.resolve().then(() => deleteKey(a.id))));
+      const okCount = results.filter((r) => Boolean(r)).length;
+      const failCount = results.filter((r) => r === false).length;
+      console.log(JSON.stringify({
+        okCount, failCount,
+        file: fs.existsSync(keyFilePath(a.no)),
+        folder: fs.existsSync(keyDirOf(a.no)),
+        keys: listKeys().length,
+      }));
+    `, tmp);
+    assert.equal(out.okCount, 1);
+    assert.equal(out.failCount, 59);
+    assert.equal(out.file, false);
+    assert.equal(out.folder, false);
+    assert.equal(out.keys, 0);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('并发删除同目录 100 个 Key + 重复删除 + 后台迁移竞态：无异常无复活', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-conc-del-many-'));
+  try {
+    const out = runChild(`
+      const d = db();
+      const ids = [];
+      for (let i = 1; i <= 100; i++) {
+        const id = 'ck' + String(i).padStart(3, '0');
+        d.keys.push({ id, no: i, userId: 'u1', name: 'K' + i, index: 'apk_' + i, enabled: true, createdAt: 1000 + i, calls: 1 });
+        ids.push(id);
+      }
+      d.nextKeyNo = 101;
+      rebuildIndexes();
+      migrateKeyFilesNow();
+      // 启动一份后台迁移快照，随后并发删除，验证不会复活已删除 Key
+      syncKeyFiles([...d.keys], { background: true });
+      const all = [...ids, ...ids];
+      const results = await Promise.all(all.map((id) => Promise.resolve().then(() => deleteKey(id))));
+      await new Promise((r) => setTimeout(r, 120));
+      const folder = keyDirOf(1);
+      console.log(JSON.stringify({
+        ok: results.filter((r) => Boolean(r)).length,
+        fail: results.filter((r) => r === false).length,
+        keys: listKeys().length,
+        folderExists: fs.existsSync(folder),
+        files: fs.existsSync(folder) ? fs.readdirSync(folder).length : 0,
+      }));
+    `, tmp);
+    assert.equal(out.ok, 100);
+    assert.equal(out.fail, 100);
+    assert.equal(out.keys, 0);
+    assert.equal(out.folderExists, false, '空目录已清理，后台迁移未复活已删除密钥');
+    assert.equal(out.files, 0);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+

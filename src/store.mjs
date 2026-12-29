@@ -238,8 +238,16 @@ function writeKeyFolderIndex(no, entries) {
   fs.mkdirSync(keyDirOf(no), { recursive: true });
   writeAccountJsonFast(file, [...entries].sort((a, b) => a.no - b.no));
 }
+/** 判断密钥是否仍存在于主存储（防止后台迁移/镜像任务复活已删除的密钥） */
+function isLiveKey(k) {
+  if (!cache || !k || !k.id) return false;
+  const live = idxKeyByNo.size
+    ? idxKeyByNo.get(k.no)
+    : (cache.keys || []).find((x) => x.no === k.no && x.id === k.id);
+  return Boolean(live && live.id === k.id);
+}
 function syncKeyFileData(k) {
-  if (!k?.id || !Number.isInteger(k.no) || k.no < 1) return;
+  if (!isLiveKey(k)) return;
   try {
     fs.mkdirSync(keyDirOf(k.no), { recursive: true });
     writeAccountJsonFast(keyFilePath(k.no), k);
@@ -251,7 +259,7 @@ function syncKeyFileData(k) {
 function syncFolderIndexForKeys(keys) {
   const folders = new Map();
   for (const k of keys) {
-    if (!Number.isInteger(k.no) || k.no < 1) continue;
+    if (!isLiveKey(k)) continue;
     const dir = path.basename(keyDirOf(k.no));
     if (!folders.has(dir)) folders.set(dir, []);
     folders.get(dir).push(k);
@@ -259,7 +267,8 @@ function syncFolderIndexForKeys(keys) {
   for (const [dir, list] of folders) {
     try {
       const sample = list[0];
-      const entries = readKeyFolderIndex(sample.no).filter((e) => !list.some((k) => k.no === e.no));
+      const entries = readKeyFolderIndex(sample.no)
+        .filter((e) => isLiveKey(e) && !list.some((k) => k.no === e.no));
       for (const k of list) entries.push(keyFolderEntry(k));
       writeKeyFolderIndex(sample.no, entries);
     } catch (e) {
@@ -276,7 +285,7 @@ function removeKeyFile(k) {
   if (!k || !Number.isInteger(k.no) || k.no < 1) return;
   try {
     fs.rmSync(keyFilePath(k.no), { force: true });
-    const entries = readKeyFolderIndex(k.no).filter((e) => e.no !== k.no && e.id !== k.id);
+    const entries = readKeyFolderIndex(k.no).filter((e) => isLiveKey(e) && e.no !== k.no && e.id !== k.id);
     writeKeyFolderIndex(k.no, entries);
   } catch (e) {
     console.error('[密钥文件删除失败]', k.no, e?.message || e);
@@ -308,8 +317,9 @@ export function syncKeyFiles(keys = [], { background = true } = {}) {
       if (!/^\d+\.json$/.test(name)) continue;
       const src = path.join(KEY_DIR, name);
       const no = Number(name.slice(0, -5));
-      const k = expected.get(String(no)) || readKeyJson(src);
-      if (!k) continue;
+      const live = expected.get(String(no));
+      const k = live && isLiveKey(live) ? live : (isLiveKey(readKeyJson(src)) ? readKeyJson(src) : null);
+      if (!k) { fs.rmSync(src, { force: true }); continue; }
       try {
         fs.mkdirSync(keyDirOf(no), { recursive: true });
         writeAccountJsonFast(keyFilePath(no), k);
@@ -330,16 +340,19 @@ export function syncKeyFiles(keys = [], { background = true } = {}) {
         const correct = `${Math.floor((no - 1) / KEY_DIR_GROUP_SIZE) * KEY_DIR_GROUP_SIZE + 1}-${Math.floor((no - 1) / KEY_DIR_GROUP_SIZE) * KEY_DIR_GROUP_SIZE + KEY_DIR_GROUP_SIZE}`;
         if (entry.name !== correct) {
           const old = readKeyJson(file);
-          if (old && Number(old.no) === no && !fs.existsSync(keyFilePath(no))) {
-            fs.mkdirSync(keyDirOf(no), { recursive: true });
-            writeAccountJsonFast(keyFilePath(no), expected.get(String(no)) || old);
+          const live = expected.get(String(no));
+          if ((live && isLiveKey(live)) || (old && Number(old.no) === no && isLiveKey(old))) {
+            if (!fs.existsSync(keyFilePath(no))) {
+              fs.mkdirSync(keyDirOf(no), { recursive: true });
+              writeAccountJsonFast(keyFilePath(no), (live && isLiveKey(live)) ? live : old);
+            }
           }
           fs.rmSync(file, { force: true });
         }
       }
     }
   } catch { /* ignore */ }
-  const repairs = [...expected.values()];
+  const repairs = [...expected.values()].filter((k) => isLiveKey(k));
   // 重建每个区间目录的 index.json 关联清单（与主键集合保持一致）
   const folders = new Map();
   for (const k of repairs) {
@@ -348,11 +361,15 @@ export function syncKeyFiles(keys = [], { background = true } = {}) {
     folders.get(dir).push(keyFolderEntry(k));
   }
   const applyFolder = ([dir, entries]) => {
-    try { writeKeyFolderIndex(Number(entries[0].no), entries); } catch { /* ignore */ }
+    try {
+      const live = entries.filter((e) => isLiveKey(e));
+      writeKeyFolderIndex(Number(entries[0].no), live.length ? live : readKeyFolderIndex(Number(entries[0].no)).filter((e) => isLiveKey(e)));
+    } catch { /* ignore */ }
   };
   for (const f of folders) applyFolder(f);
   const apply = (list) => {
     for (const k of list) {
+      if (!isLiveKey(k)) continue;
       try {
         const file = keyFilePath(k.no);
         const cur = readKeyJson(file);
@@ -430,7 +447,7 @@ function flushKeyFiles(limit = MIRROR_BATCH_LIMIT) {
   const keys = [];
   for (const no of takeBatch(dirtyKeyNos, limit)) {
     const key = idxKeyByNo.get(no);
-    if (key) { syncKeyFileData(key); keys.push(key); }
+    if (key && isLiveKey(key)) { syncKeyFileData(key); keys.push(key); }
   }
   syncFolderIndexForKeys(keys);
 }
@@ -1509,25 +1526,35 @@ export function touchKey(id) {
  * 3) 清除该 Key 的限流与每日额度计数，避免残留计数影响后续鉴权
  * 4) 调用方仍以返回值真假判断删除是否成功
  */
+const deletingKeyIds = new Set();
 export function deleteKey(id) {
-  const d = db();
-  const target = d.keys.find((k) => k.id === id);
-  if (!target) return false;
-  const next = d.keys.filter((k) => k.id !== id);
-  d.keys = next;
-  dirtyKeyNos.delete(target.no);
-  removeKeyFile(target);
-  clearKeyRateLimits(target.id);
-  markDirty('keys');
-  rebuildIndexes();
-  saveDb();
-  return {
-    id: target.id, no: target.no || 0,
-    folder: Number.isInteger(target.no) ? path.basename(keyDirOf(target.no)) : '',
-    remaining: Number.isInteger(target.no) && target.no >= 1
-      ? next.filter((k) => Number.isInteger(k.no) && k.no >= 1 && keyDirOf(k.no) === keyDirOf(target.no)).length
-      : 0,
-  };
+  const keyId = String(id || '');
+  if (deletingKeyIds.has(keyId)) return false;
+  deletingKeyIds.add(keyId);
+  try {
+    const d = db();
+    const target = d.keys.find((k) => k.id === keyId);
+    if (!target) return false;
+    const next = d.keys.filter((k) => k.id !== keyId);
+    d.keys = next;
+    dirtyKeyNos.delete(target.no);
+    if (keyReconcileTimer) { clearInterval(keyReconcileTimer); keyReconcileTimer = null; }
+    // 先重建索引再清理文件夹，确保 isLiveKey 不再认为该 Key 存在
+    rebuildIndexes();
+    removeKeyFile(target);
+    clearKeyRateLimits(target.id);
+    markDirty('keys');
+    saveDb();
+    return {
+      id: target.id, no: target.no || 0,
+      folder: Number.isInteger(target.no) && target.no >= 1 ? path.basename(keyDirOf(target.no)) : '',
+      remaining: Number.isInteger(target.no) && target.no >= 1
+        ? next.filter((k) => Number.isInteger(k.no) && k.no >= 1 && keyDirOf(k.no) === keyDirOf(target.no)).length
+        : 0,
+    };
+  } finally {
+    deletingKeyIds.delete(keyId);
+  }
 }
 
 export function publicKeyView(k) {
