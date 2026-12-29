@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ROOT, DATA_DIR } from './config.mjs';
+import { ensureDataLayout } from './data-paths.mjs';
 import {
   UPDATE_REPO, UPDATE_SOURCES, SOURCE_IDS,
   ALLOWED_UPDATE_REPOS, ALLOWED_UPDATE_HOSTS,
@@ -53,6 +54,21 @@ function run(cmd, args, { cwd = ROOT, timeout = 60000 } = {}) {
   };
 }
 
+/** 递归采集 data/ 分类目录中的有效文件，保留相对路径（跳过备份、临时与日志文件） */
+function collectDataFiles(dir, base = dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const name of fs.readdirSync(dir)) {
+    if (base === dir && name === 'backup') continue;
+    if (name.endsWith('.tmp') || name.endsWith('.log')) continue;
+    const full = path.join(dir, name);
+    let st;
+    try { st = fs.statSync(full); } catch { continue; }
+    if (st.isDirectory()) collectDataFiles(full, base, out);
+    else if (st.isFile()) out.push({ full, rel: path.relative(base, full).replace(/\\/g, '/') });
+  }
+  return out;
+}
+
 export function backupData({ maxBackups = getBackupMaxCount() } = {}) {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   const baseTs = new Date().toISOString().replace(/[:.]/g, '-');
@@ -65,11 +81,10 @@ export function backupData({ maxBackups = getBackupMaxCount() } = {}) {
   const dataDest = path.join(dest, 'data');
   fs.mkdirSync(dataDest, { recursive: true });
   let files = 0;
-  for (const name of fs.readdirSync(DATA_DIR)) {
-    if (name === 'backup' || name.endsWith('.tmp') || name.endsWith('.log')) continue;
-    const src = path.join(DATA_DIR, name);
-    if (!fs.statSync(src).isFile()) continue;
-    fs.copyFileSync(src, path.join(dataDest, name));
+  for (const item of collectDataFiles(DATA_DIR)) {
+    const target = path.join(dataDest, item.rel);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(item.full, target);
     files += 1;
   }
   const env = path.join(ROOT, '.env');
@@ -111,19 +126,21 @@ export function restoreBackup(name = '') {
   let restored = 0;
   const dataDir = path.join(dir, 'data');
   if (fs.existsSync(dataDir)) {
-    for (const f of fs.readdirSync(dataDir)) {
-      const src = path.join(dataDir, f);
-      if (!fs.statSync(src).isFile()) continue;
-      fs.copyFileSync(src, path.join(DATA_DIR, f));
+    // 兼容新分类结构与旧版扁平结构：按相对路径还原，随后由 ensureDataLayout 统一迁移
+    for (const item of collectDataFiles(dataDir, dataDir)) {
+      const target = path.join(DATA_DIR, item.rel);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(item.full, target);
       restored += 1;
     }
   } else {
-    // 旧结构：db.json / secret.json / parseflow.pid 直接放在备份根目录
+    // 更旧结构：db.json / secret.json / parseflow.pid 直接放在备份根目录
     for (const f of ['db.json', 'secret.json', 'billing.json', 'jobs.json']) {
       const src = path.join(dir, f);
       if (fs.existsSync(src)) { fs.copyFileSync(src, path.join(DATA_DIR, f)); restored += 1; }
     }
   }
+  try { ensureDataLayout(); } catch { /* 恢复后由服务启动时再次校准 */ }
   if (fs.existsSync(path.join(dir, '.env'))) {
     fs.copyFileSync(path.join(dir, '.env'), path.join(ROOT, '.env'));
     restored += 1;

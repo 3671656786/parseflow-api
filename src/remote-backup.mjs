@@ -10,11 +10,12 @@ import path from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { spawnSync } from 'node:child_process';
-import { DATA_DIR, ROOT, reloadEnvFile } from './config.mjs';
+import { ROOT, reloadEnvFile } from './config.mjs';
+import { dataPath, resolveReadPath, resolveWritePath } from './data-paths.mjs';
 import { backupData } from './maintenance.mjs';
 import { writeJsonAtomic } from './fs-util.mjs';
 
-const STATE_FILE = path.join(DATA_DIR, 'backup-state.json');
+const STATE_FILE = dataPath('core/backup-state.json');
 const ARCHIVE_RE = /^parseflow-backup-(\d{4}-\d{2}-\d{2}T[\d-]+Z(?:-\d+)?)\.tar\.gz$/;
 const PROBE_RE = /^parseflow-probe-\d+\.txt$/;
 const SAFE_REMOTE_FILE_RE = (name) => ARCHIVE_RE.test(name) || PROBE_RE.test(name);
@@ -99,12 +100,12 @@ export function nextBackupAt(now = new Date(), cfg = backupConfig()) {
 }
 
 export function readBackupState() {
-  try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { return {}; }
+  try { return JSON.parse(fs.readFileSync(resolveReadPath(STATE_FILE), 'utf8')); } catch { return {}; }
 }
 
 function writeBackupState(patch) {
   const s = { ...readBackupState(), ...patch, updatedAt: Date.now() };
-  try { writeJsonAtomic(STATE_FILE, s); } catch { /* ignore */ }
+  try { writeJsonAtomic(resolveWritePath(STATE_FILE), s); } catch { /* ignore */ }
   return s;
 }
 
@@ -358,7 +359,7 @@ async function sshTransport(op, cfg) {
     await sshExec(cfg, `rm -f '${dir}/${f}'`);
     return true;
   }
-  const tmp = path.join(DATA_DIR, `.remote-upload-${process.pid}-${Date.now()}.tmp`);
+  const tmp = path.join(dataPath('runtime'), `.remote-upload-${process.pid}-${Date.now()}.tmp`);
   try {
     fs.writeFileSync(tmp, op.buffer);
     const r = spawnSync('scp', [...base, '-P', String(target.port), tmp, `${dest}:${dir}/${op.fileName}`], {

@@ -2,11 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
-import { DATA_DIR } from './config.mjs';
+import { dataPath, resolveReadPath, resolveWritePath } from './data-paths.mjs';
 import { writeJsonAtomic } from './fs-util.mjs';
 import { db, saveDb, markDirty, getSettings, updateSettings, getUserById, updateUser, roundCredits, grantCredits, chargeCredits, usableCredits } from './store.mjs';
 
-const FILE = path.join(DATA_DIR, 'billing.json');
+const FILE = dataPath('core/billing.json');
 const MAX_REDEMPTIONS = 5000;
 
 function empty() {
@@ -48,27 +48,28 @@ let cachedBilling = null;
 let cachedMtime = 0;
 
 export function billing() {
+  const readFile = resolveReadPath(FILE);
   let mtime = 0;
-  try { mtime = fs.statSync(FILE).mtimeMs; } catch { /* 文件不存在 */ }
+  try { mtime = fs.statSync(readFile).mtimeMs; } catch { /* 文件不存在 */ }
   if (!mtime) {
     const init = empty();
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify(init, null, 2) + '\n');
+    const target = resolveWritePath(FILE);
+    fs.writeFileSync(target, JSON.stringify(init, null, 2) + '\n');
     cachedBilling = init;
-    cachedMtime = fs.statSync(FILE).mtimeMs;
+    cachedMtime = fs.statSync(target).mtimeMs;
     return cachedBilling;
   }
   if (cachedBilling && cachedMtime === mtime) return cachedBilling;
   try {
-    const raw = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(readFile, 'utf8'));
     const migrated = !raw.freePlanMigrated;
     cachedBilling = normalizeBilling(raw);
     cachedMtime = mtime;
     if (migrated) {
       const free = cachedBilling.plans.find((p) => p.id === 'free');
       if (free) updateSettings({ freePlanCredits: free.credits });
-      writeJsonAtomic(FILE, cachedBilling);
-      cachedMtime = fs.statSync(FILE).mtimeMs;
+      writeJsonAtomic(resolveWritePath(FILE), cachedBilling);
+      cachedMtime = fs.statSync(resolveWritePath(FILE)).mtimeMs;
     }
     return cachedBilling;
   } catch { return empty(); }
@@ -76,9 +77,10 @@ export function billing() {
 
 export function saveBilling(b) {
   const data = normalizeBilling(b);
-  writeJsonAtomic(FILE, data);
+  const target = resolveWritePath(FILE);
+  writeJsonAtomic(target, data);
   cachedBilling = data;
-  cachedMtime = fs.statSync(FILE).mtimeMs;
+  cachedMtime = fs.statSync(target).mtimeMs;
 }
 
 let billingSaveTimer = null;

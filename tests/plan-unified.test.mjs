@@ -49,7 +49,7 @@ test('新增 / 修改 / 删除套餐并清除用户套餐权限', () => {
 });
 
 test('旧库免费套餐（0 / 100 积分）一次性迁移到 500', () => {
-  const f = path.join(TMP, 'billing.json');
+  const f = path.join(TMP, 'core', 'billing.json');
   const b = JSON.parse(fs.readFileSync(f, 'utf8'));
   b.plans = b.plans.map((p) => p.id === 'free' ? { ...p, credits: 100, name: '基础体验' } : p);
   delete b.freePlanMigrated;

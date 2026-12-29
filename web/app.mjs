@@ -1418,8 +1418,8 @@ function renderUserCenter() {
       <div id="newSecretSlot"></div>
       </div>
       <div class="card"><h3 class="card-title">我的密钥（${s.keys.length}）</h3>
-      ${s.keys.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>掩码</th><th>限流</th><th>调用次数</th><th>状态</th><th>操作</th></tr></thead><tbody>
-        ${s.keys.map((k) => `<tr><td>${esc(k.name)}</td><td class="mono">${esc(k.mask)}</td><td>${k.rateLimit || '跟随账号'}</td><td>${fmtNum(k.calls)}</td>
+      ${s.keys.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>编号</th><th>名称</th><th>掩码</th><th>限流</th><th>调用次数</th><th>状态</th><th>操作</th></tr></thead><tbody>
+        ${s.keys.map((k) => `<tr><td class="mono">#${esc(String(k.no || '—'))}</td><td>${esc(k.name)}</td><td class="mono">${esc(k.mask)}</td><td>${k.rateLimit || '跟随账号'}</td><td>${fmtNum(k.calls)}</td>
           <td><span class="tag ${k.enabled ? 'ok' : 'off'}">${k.enabled ? '启用' : '禁用'}</span></td>
           <td><button type="button" class="btn btn-soft btn-sm" data-action="reveal-key" data-value="${esc(k.id)}" data-name="${esc(k.name)}">查看密钥</button>
             <button type="button" class="btn btn-soft btn-sm" data-action="toggle-key" data-value="${esc(k.id)}">${k.enabled ? '禁用' : '启用'}</button>
@@ -1834,8 +1834,8 @@ function renderAdmin() {
       <div class="warn-box" style="margin-top:12px">全部解析在本机 Node.js 进程内完成，不调用任何第三方解析服务；无需配置上游地址或 API Key。</div>
     </div>
     <div class="card"><h3 class="card-title">全站 API Key（${s.keys.length}）</h3>
-      ${s.keys.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>掩码</th><th>所属用户</th><th>调用</th><th>状态</th><th>操作</th></tr></thead><tbody>
-      ${s.keys.map((k) => `<tr><td>${esc(k.name)}</td><td class="mono">${esc(k.mask)}</td><td>${esc(s.users.find((u) => u.id === k.userId)?.username || '—')}</td><td>${fmtNum(k.calls)}</td>
+      ${s.keys.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>编号</th><th>名称</th><th>掩码</th><th>所属用户</th><th>调用</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      ${s.keys.map((k) => `<tr><td class="mono">#${esc(String(k.no || '—'))}</td><td>${esc(k.name)}</td><td class="mono">${esc(k.mask)}</td><td>${esc(s.users.find((u) => u.id === k.userId)?.username || '—')}</td><td>${fmtNum(k.calls)}</td>
         <td><span class="tag ${k.enabled ? 'ok' : 'off'}">${k.enabled ? '启用' : '禁用'}</span></td>
         <td><button type="button" class="btn btn-soft btn-sm" data-action="admin-toggle-key" data-value="${esc(k.id)}">${k.enabled ? '禁用' : '启用'}</button>
         <button type="button" class="btn btn-danger btn-sm" data-action="admin-delete-key" data-value="${esc(k.id)}">删除</button></td></tr>`).join('')}

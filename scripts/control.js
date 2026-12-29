@@ -13,11 +13,13 @@ import {
   pingUpdateSources, assertAllowedUpdateSource, assertAllowedUpdateRepo, UPDATE_REPO,
 } from '../src/maintenance.mjs';
 import { LOG_DIR } from '../src/config.mjs';
+import { dataPath, ensureDataLayout } from '../src/data-paths.mjs';
 import { runAutoBackup, publicBackupConfig, testRemoteBackup } from '../src/remote-backup.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA = path.join(ROOT, 'data');
-const PID_FILE = path.join(DATA, 'parseflow.pid');
+const PID_FILE = dataPath('runtime/parseflow.pid');
+ensureDataLayout();
 const LOG_FILE = path.join(LOG_DIR, 'parseflow.log');
 const ECOSYSTEM = 'ecosystem.config.cjs';
 const PM2_APP = 'parseflow-api';

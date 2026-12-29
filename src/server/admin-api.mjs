@@ -174,8 +174,9 @@ export async function handleAdminApi(req, res, url) {
 
   const deleteMatch = /^\/admin\/api\/keys\/([a-f0-9]+)$/.exec(path);
   if (deleteMatch && method === 'DELETE') {
-    if (!deleteKey(deleteMatch[1])) return send(404, errEnvelope({ code: 40401, message: '密钥不存在', rid }));
-    return send(200, okEnvelope({ data: { ok: true }, api: 'admin.key.delete', version: VERSION, elapsedMs: 0, rid }));
+    const deleted = deleteKey(deleteMatch[1]);
+    if (!deleted) return send(404, errEnvelope({ code: 40401, message: '密钥不存在', rid }));
+    return send(200, okEnvelope({ data: { ok: true, ...deleted }, api: 'admin.key.delete', version: VERSION, elapsedMs: 0, rid }));
   }
 
   if (path === '/admin/api/realtime' && method === 'GET') {

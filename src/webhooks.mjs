@@ -2,22 +2,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHmac, randomBytes } from 'node:crypto';
-import { DATA_DIR } from './config.mjs';
+import { dataPath, resolveReadPath, resolveWritePath } from './data-paths.mjs';
 import { writeJsonAtomic } from './fs-util.mjs';
 import { getServerSecret, getSettings, usableCredits, chargeCredits, roundCredits } from './store.mjs';
 import { recordLedgerEntry } from './billing.mjs';
 
-const FILE = path.join(DATA_DIR, 'webhooks.json');
+const FILE = dataPath('core/webhooks.json');
 
 export function listWebhooks(userId = null) {
   try {
-    const all = JSON.parse(fs.readFileSync(FILE, 'utf8')).hooks || [];
+    const all = JSON.parse(fs.readFileSync(resolveReadPath(FILE), 'utf8')).hooks || [];
     return userId ? all.filter((h) => h.userId === userId) : all;
   } catch { return []; }
 }
 
 function saveAll(hooks) {
-  writeJsonAtomic(FILE, { hooks });
+  writeJsonAtomic(resolveWritePath(FILE), { hooks });
 }
 
 export function addWebhook({ userId, url, events = ['parse.success', 'parse.failed'], secret = '' }) {

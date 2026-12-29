@@ -27,7 +27,7 @@ test('用户唯一 8 位数字 UID：历史数据补齐、冲突修复、新建�
 
   const persistedUsers = [];
   for (let i = 0; i < 16; i++) {
-    const f = path.join(TMP, `db.users.${i}.json`);
+    const f = path.join(TMP, 'users', 'shards', `db.users.${i}.json`);
     if (fs.existsSync(f)) persistedUsers.push(...JSON.parse(fs.readFileSync(f, 'utf8')));
   }
   assert.deepEqual(persistedUsers.map((u) => u.uid), uids, '补齐结果已持久化到用户分片');

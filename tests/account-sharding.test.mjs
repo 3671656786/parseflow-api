@@ -84,20 +84,22 @@ test('旧扁平账号文件自动迁移至每 100 个一组目录：不丢失、
     fs.writeFileSync(path.join(tmp, 'accounts', '1-100', '150.json'), JSON.stringify(users[149]));
 
     runChild(`db(); migrateAccountFilesNow(); flushDbSave(); console.log(JSON.stringify({ ok: true }));`, tmp);
+    const canonical = path.join(tmp, 'users', 'accounts');
     for (const u of users) {
       const start = Math.floor((u.no - 1) / 100) * 100 + 1;
-      const file = path.join(tmp, 'accounts', `${start}-${start + 99}`, `${u.no}.json`);
+      const file = path.join(canonical, `${start}-${start + 99}`, `${u.no}.json`);
       assert.ok(fs.existsSync(file), `缺少迁移后的账号文件 ${file}`);
       assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).id, u.id);
     }
-    const flat = fs.readdirSync(path.join(tmp, 'accounts')).filter((f) => /^\d+\.json$/.test(f));
+    const flat = fs.existsSync(path.join(tmp, 'accounts'))
+      ? fs.readdirSync(path.join(tmp, 'accounts')).filter((f) => /^\d+\.json$/.test(f)) : [];
     assert.equal(flat.length, 0, '旧扁平文件已全部迁移');
-    const dirs = fs.readdirSync(path.join(tmp, 'accounts')).filter((f) => /^\d+-\d+$/.test(f)).sort();
+    const dirs = fs.readdirSync(canonical).filter((f) => /^\d+-\d+$/.test(f)).sort();
     assert.deepEqual(dirs, ['1-100', '101-200', '201-300']);
     assert.equal(fs.existsSync(path.join(tmp, 'accounts', '1.json.tmp')), false, '残留 .tmp 已清理');
 
     runChild(`db(); migrateAccountFilesNow(); migrateAccountFilesNow(); flushDbSave(); console.log(JSON.stringify({ ok: true }));`, tmp);
-    const totalFiles = dirs.reduce((a, d) => a + fs.readdirSync(path.join(tmp, 'accounts', d)).length, 0);
+    const totalFiles = dirs.reduce((a, d) => a + fs.readdirSync(path.join(canonical, d)).length, 0);
     assert.equal(totalFiles, 205, '重复执行不产生重复文件');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
@@ -119,9 +121,9 @@ test('并发写入与异常中断：账号文件始终为合法 JSON，主存储
     `, tmp);
     assert.equal(out.credits, 299);
     runChild(`db(); migrateAccountFilesNow(); console.log(JSON.stringify({ ok: true }));`, tmp);
-    const file = path.join(tmp, 'accounts', '1-100', '2.json');
+    const file = path.join(tmp, 'users', 'accounts', '1-100', '2.json');
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).credits, 299);
-    assert.equal(fs.readdirSync(path.join(tmp, 'accounts', '1-100')).filter((f) => f.endsWith('.tmp')).length, 0);
+    assert.equal(fs.readdirSync(path.join(tmp, 'users', 'accounts', '1-100')).filter((f) => f.endsWith('.tmp')).length, 0);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
@@ -135,7 +137,7 @@ test('数万级用户规模：登录核对 < 1 秒，分片后台迁移不阻塞
       const u = getUserByName('user_18999');
       const ok = u && verifySecret('pass123456', u.passwordSalt, u.passwordHash);
       const ms = performance.now() - t0;
-      const root = path.join(process.env.API_PLATFORM_DATA_DIR, 'accounts');
+      const root = path.join(process.env.API_PLATFORM_DATA_DIR, 'users', 'accounts');
       const started = fs.readdirSync(root, { withFileTypes: true })
         .filter((d) => d.isDirectory() && /^\\d+-\\d+$/.test(d.name))
         .reduce((a, d) => a + fs.readdirSync(path.join(root, d.name)).length, 0);

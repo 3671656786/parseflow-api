@@ -77,7 +77,7 @@ test('服务端加密密钥首次部署随机生成并持久化，重启不变�
     assert.match(secret, /^[0-9a-f]{64}$/, '应为 32 字节随机十六进制密钥');
     const b = isolated(code, tmp);
     assert.equal(b.stdout.trim().split('\n').pop(), secret, '重启后密钥必须保持不变');
-    const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'secret.json'), 'utf8'));
+    const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'core', 'secret.json'), 'utf8'));
     assert.equal(saved.secret, secret);
     assert.ok(saved.createdAt > 0);
   } finally {

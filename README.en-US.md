@@ -21,6 +21,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 - 🌏 **Cross-platform & reverse proxy**: Ubuntu 22.04 systemd / Docker Compose; trusted Nginx real-IP detection
 - 🖥️ **Separate console pages**: `/user` and `/admin` as dedicated pages with a sidebar dashboard, KPI cards, analytics, plans/credits, webhooks, scheduled tasks, cache, and optional 2FA — responsive on desktop, tablet, and mobile
 - 💾 **Scheduled remote backups**: automatic daily backup at 04:00 (configurable time and retention, 14 copies by default) with remote sync to a mounted directory, WebDAV, S3-compatible storage, or SSH/SCP; 2FA is strictly opt-in, never enforced
+- 🗂️ **Categorized sharded storage**: `data/` is organized into core / users / apikeys / logs / runtime / backup; accounts and API keys are grouped 100 per folder with the registration number as filename, and deleting a key cleans its folder file, folder index, and rate-limit counters; legacy paths migrate automatically with full read compatibility
 
 ## Architecture
 

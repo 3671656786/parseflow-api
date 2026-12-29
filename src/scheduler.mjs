@@ -2,17 +2,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
-import { DATA_DIR } from './config.mjs';
+import { dataPath, resolveReadPath, resolveWritePath } from './data-paths.mjs';
 import { writeJsonAtomic } from './fs-util.mjs';
 import { getApiByPath } from './registry/index.mjs';
 import { dispatchWebhooks } from './webhooks.mjs';
 
-const FILE = path.join(DATA_DIR, 'tasks.json');
+const FILE = dataPath('core/tasks.json');
 const tasks = new Map();
 const timers = new Map();
 
 function persist() {
-  writeJsonAtomic(FILE, { tasks: [...tasks.values()].slice(0, 100) });
+  writeJsonAtomic(resolveWritePath(FILE), { tasks: [...tasks.values()].slice(0, 100) });
 }
 
 function arm(task) {
@@ -26,7 +26,7 @@ function arm(task) {
 
 export function loadTasks() {
   try {
-    for (const task of JSON.parse(fs.readFileSync(FILE, 'utf8')).tasks || []) {
+    for (const task of JSON.parse(fs.readFileSync(resolveReadPath(FILE), 'utf8')).tasks || []) {
       tasks.set(task.id, task);
       arm(task);
     }
@@ -88,9 +88,9 @@ async function runTask(id) {
         dispatchWebhooks({ userId: task.userId, event: 'task.changed', payload: { taskId: task.id, name: task.name, data: r.data } });
       }
       if (changed && task.notify === 'kakake') {
-        const notifyFile = path.join(DATA_DIR, 'kakake-notify.json');
+        const notifyFile = resolveWritePath('runtime/kakake-notify.json');
         let queue = [];
-        try { queue = JSON.parse(fs.readFileSync(notifyFile, 'utf8')).items || []; } catch { /* ignore */ }
+        try { queue = JSON.parse(fs.readFileSync(resolveReadPath('runtime/kakake-notify.json'), 'utf8')).items || []; } catch { /* ignore */ }
         queue.unshift({ at: Date.now(), taskId: task.id, name: task.name, data: r.data });
         fs.writeFileSync(notifyFile, JSON.stringify({ items: queue.slice(0, 50) }, null, 2));
       }

@@ -34,3 +34,17 @@ export function takeRateToken(bucketId, limit) {
 export function clearRateLimit() {
   buckets.clear();
 }
+
+/** 删除 API Key 时清理其限流与每日额度计数，避免旧 Key 的计数残留 */
+export function clearKeyRateLimits(keyId) {
+  if (!keyId) return 0;
+  const id = String(keyId);
+  let removed = 0;
+  for (const k of buckets.keys()) {
+    if (k === `key:${id}` || k.startsWith(`daily:${id}:`)) {
+      buckets.delete(k);
+      removed += 1;
+    }
+  }
+  return removed;
+}

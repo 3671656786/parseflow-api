@@ -2,25 +2,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { DATA_DIR } from './config.mjs';
+import { dataPath, resolveReadPath, resolveWritePath, ensureDataLayout } from './data-paths.mjs';
 import { writeJsonAtomic } from './fs-util.mjs';
 import { getApiByPath } from './registry/index.mjs';
 import { chargeCredits } from './store.mjs';
 
-const FILE = path.join(DATA_DIR, 'jobs.json');
+const FILE = dataPath('core/jobs.json');
 const MAX_JOBS = 50;
 const jobs = new Map();
 
 function load() {
+  ensureDataLayout();
   try {
-    for (const j of JSON.parse(fs.readFileSync(FILE, 'utf8')).jobs || []) {
+    for (const j of JSON.parse(fs.readFileSync(resolveReadPath(FILE), 'utf8')).jobs || []) {
       if (j.status === 'running') j.status = 'interrupted';
       jobs.set(j.id, j);
     }
   } catch { /* ignore */ }
 }
 function persist() {
-  writeJsonAtomic(FILE, { jobs: [...jobs.values()].slice(0, MAX_JOBS) });
+  writeJsonAtomic(resolveWritePath(FILE), { jobs: [...jobs.values()].slice(0, MAX_JOBS) });
 }
 load();
 

@@ -20,6 +20,7 @@ import { statusCatalog } from './status-codes.mjs';
 import { buildRankings, RANK_RANGES } from './rankings.mjs';
 import { loadTasks } from './scheduler.mjs';
 import { startAutoBackup } from './remote-backup.mjs';
+import { dataPath, ensureDataLayout } from './data-paths.mjs';
 import { injectHtml, injectModule, etagOf, notModified } from './asset-version.mjs';
 
 const WEB_DIR = path.join(ROOT, 'web');
@@ -219,6 +220,7 @@ const server = http.createServer(async (req, res) => {
 
 ensureDataDir();
 ensureLogDir();
+ensureDataLayout();
 startUptimeTracker();
 // 兼容旧版：把误放在 data/ 下的日志迁移到专属 logs/
 try {
@@ -240,7 +242,7 @@ startAutoBackup();
 startOtpCleanup(10 * 60_000);
 
 // PID 文件：供 scripts/control.js 在 Windows / Linux 上统一管理进程
-const PID_FILE = path.join(DATA_DIR, 'parseflow.pid');
+const PID_FILE = dataPath('runtime/parseflow.pid');
 try { fs.writeFileSync(PID_FILE, String(process.pid)); } catch { /* ignore */ }
 function cleanupPid() {
   try {

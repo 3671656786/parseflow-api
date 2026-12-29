@@ -430,8 +430,8 @@ export async function handleUserApi(req, res, url) {
   if (deleteMatch && method === 'DELETE') {
     const hit = getKeyById(deleteMatch[1]);
     if (!hit || hit.userId !== user.id) return send(404, errEnvelope({ code: 40401, message: '密钥不存在', rid }));
-    deleteKey(hit.id);
-    return send(200, okEnvelope({ data: { ok: true }, api: 'user.key.delete', version: '1.0', elapsedMs: 0, rid }));
+    const deleted = deleteKey(hit.id);
+    return send(200, okEnvelope({ data: { ok: true, ...deleted }, api: 'user.key.delete', version: '1.0', elapsedMs: 0, rid }));
   }
 
   if (path === '/api/user/logs' && method === 'DELETE') {

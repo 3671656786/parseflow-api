@@ -453,7 +453,7 @@ test('管理后台：系统维护信息、备份与平台计费保存（留空�
   const backup = await req('/admin/api/system/backup', { method: 'POST', token: adminToken, body: {} });
   assert.equal(backup.status, 200);
   assert.ok(fs.existsSync(backup.json.data.dir));
-  assert.ok(fs.readdirSync(path.join(backup.json.data.dir, 'data')).includes('db.json'));
+  assert.ok(fs.existsSync(path.join(backup.json.data.dir, 'data', 'core', 'meta.json')));
 
   const save = await req('/admin/api/settings', {
     method: 'POST', token: adminToken,

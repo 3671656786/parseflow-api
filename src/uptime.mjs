@@ -1,10 +1,10 @@
 /** 累计运行时间：持久化到 data/uptime.json，重启不清零、永久累加 */
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR } from './config.mjs';
+import { dataPath, resolveReadPath, resolveWritePath } from './data-paths.mjs';
 import { writeJsonAtomic } from './fs-util.mjs';
 
-const FILE = path.join(DATA_DIR, 'uptime.json');
+const FILE = dataPath('core/uptime.json');
 const FLUSH_MS = 5000;
 let totalMs = 0;
 let sessionStart = 0;
@@ -12,7 +12,7 @@ let timer = null;
 
 function readTotal() {
   try {
-    const d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    const d = JSON.parse(fs.readFileSync(resolveReadPath(FILE), 'utf8'));
     const n = Number(d?.totalMs);
     return Number.isFinite(n) && n > 0 ? n : 0;
   } catch { return 0; }
@@ -25,8 +25,7 @@ export function flushUptime() {
   totalMs += Math.max(0, now - sessionStart);
   sessionStart = now;
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    writeJsonAtomic(FILE, { totalMs, updatedAt: now });
+    writeJsonAtomic(resolveWritePath(FILE), { totalMs, updatedAt: now });
   } catch (e) {
     console.error('[累计运行时间落盘失败]', e?.message || e);
   }
