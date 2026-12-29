@@ -2,8 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
-import { dataPath, resolveReadPath, resolveWritePath } from './data-paths.mjs';
-import { writeJsonAtomic } from './fs-util.mjs';
+import { dataPath, resolveReadPath, resolveWritePath, userHomePath } from './data-paths.mjs';
+import { writeJsonAtomic, writeJsonFast } from './fs-util.mjs';
 import { db, saveDb, markDirty, getSettings, updateSettings, getUserById, updateUser, roundCredits, grantCredits, chargeCredits, usableCredits } from './store.mjs';
 
 const FILE = dataPath('core/billing.json');
@@ -65,6 +65,7 @@ export function billing() {
     const migrated = !raw.freePlanMigrated;
     cachedBilling = normalizeBilling(raw);
     cachedMtime = mtime;
+    migrateLedgerToHomes(cachedBilling);
     if (migrated) {
       const free = cachedBilling.plans.find((p) => p.id === 'free');
       if (free) updateSettings({ freePlanCredits: free.credits });
@@ -111,6 +112,63 @@ function creditSourceOf(reason) {
   return 'other';
 }
 
+/* ───────────── 用户专属积分流水（按用户文件夹隔离，全局聚合供管理员查看） ───────────── */
+const dirtyLedgerUsers = new Set();
+let ledgerMirrorTimer = null;
+
+function ensureLedgerMirror() {
+  if (ledgerMirrorTimer) return;
+  ledgerMirrorTimer = setInterval(() => {
+    try { flushUserLedgers(10); } catch (e) { console.error('[用户流水落盘失败]', e?.message || e); }
+  }, 1000);
+  ledgerMirrorTimer.unref?.();
+  process.on('exit', () => { try { flushUserLedgers(Infinity); } catch { /* ignore */ } });
+}
+
+export function flushUserLedgers(limit = Infinity) {
+  if (!dirtyLedgerUsers.size) return;
+  const b = billing();
+  let count = 0;
+  for (const uid of [...dirtyLedgerUsers]) {
+    dirtyLedgerUsers.delete(uid);
+    count += 1;
+    if (limit !== Infinity && count > limit) { dirtyLedgerUsers.add(uid); break; }
+    try {
+      const entries = (b.ledger || []).filter((l) => l.userId === uid).slice(0, 200);
+      writeJsonFast(userHomePath(uid, 'billing.json'), { ledger: entries });
+    } catch (e) { console.error('[用户流水写入失败]', uid, e?.message || e); }
+  }
+}
+
+/** 存量全局流水一次性拆分到各用户专属目录（幂等，保留全局聚合视图） */
+function migrateLedgerToHomes(b) {
+  if (b.ledgerMigratedToHomes) return;
+  const byUser = new Map();
+  for (const l of b.ledger || []) {
+    if (!l.userId) continue;
+    if (!byUser.has(l.userId)) byUser.set(l.userId, []);
+    byUser.get(l.userId).push(l);
+  }
+  for (const [uid, entries] of byUser) {
+    try {
+      fs.mkdirSync(userHomeDir(uid), { recursive: true });
+      writeJsonAtomic(userHomePath(uid, 'billing.json'), { ledger: entries.slice(0, 200) });
+    } catch { /* 下一次启动重试 */ }
+  }
+  b.ledgerMigratedToHomes = true;
+  scheduleBillingSave();
+}
+
+function appendLedger(userId, entry) {
+  const b = billing();
+  b.ledger.unshift(entry);
+  if (b.ledger.length > 2000) b.ledger.length = 2000;
+  dirtyLedgerUsers.add(String(userId));
+  ensureLedgerMirror();
+  scheduleBillingSave();
+  return entry;
+}
+
 export function ledger(userId, delta, reason, ref = '') {
   const user = getUserById(userId);
   if (!user) return null;
@@ -119,29 +177,23 @@ export function ledger(userId, delta, reason, ref = '') {
   if (d > 0) balance = grantCredits(userId, d, creditSourceOf(reason), reason);
   else if (d < 0) balance = chargeCredits(userId, -d).balance;
   else balance = usableCredits(user);
-  const b = billing();
-  b.ledger.unshift({
+  migrateLedgerToHomes(billing());
+  return appendLedger(userId, {
     id: randomBytes(6).toString('hex'),
     at: Date.now(), userId, username: user.username, delta: d, reason, ref,
     balance,
   });
-  if (b.ledger.length > 2000) b.ledger.length = 2000;
-  scheduleBillingSave();
-  return b.ledger[0];
 }
 
 export function recordLedgerEntry(userId, delta, reason, ref = '') {
   const user = getUserById(userId);
   if (!user) return null;
   const d = roundCredits(delta);
-  const b = billing();
-  b.ledger.unshift({
+  migrateLedgerToHomes(billing());
+  return appendLedger(userId, {
     id: randomBytes(6).toString('hex'), at: Date.now(), userId, username: user.username,
     delta: d, reason, ref, balance: roundCredits(user.credits || 0),
   });
-  if (b.ledger.length > 2000) b.ledger.length = 2000;
-  scheduleBillingSave();
-  return b.ledger[0];
 }
 
 /* ───────────── 兑换码规则 ───────────── */

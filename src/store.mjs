@@ -12,7 +12,10 @@ const scryptAsync = promisify(scrypt);
 import { DATA_DIR, ensureDataDir, config } from './config.mjs';
 import { recordMetric } from './metrics.mjs';
 import { clearKeyRateLimits } from './rate-limit.mjs';
-import { dataPath, legacyPath, resolveReadPath, resolveWritePath, ensureDataLayout, GROUP_SIZE } from './data-paths.mjs';
+import {
+  dataPath, legacyPath, resolveReadPath, resolveWritePath,
+  ensureDataLayout, ensureUserHomes, userHomeDir, userHomePath, legacyUserLogFile, GROUP_SIZE,
+} from './data-paths.mjs';
 
 const FILES = {
   db: dataPath('core/meta.json'),       // 元数据（settings / signups / checkins 等小字段）
@@ -32,20 +35,25 @@ const USER_LOG_MAX_FILES = 1;
 const MAX_USER_LOGS = USER_LOG_CHUNK * USER_LOG_MAX_FILES;
 const FULL_SYNC_MS = 5 * 60_000;
 const ACCOUNT_DIR = dataPath('users/accounts');
-const KEY_DIR = dataPath('apikeys/groups');
+const KEY_DIR = dataPath('apikeys/groups'); // 旧版共享目录，仅用于兼容迁移
 export const KEY_DIR_GROUP_SIZE = GROUP_SIZE;
 export const ACCOUNT_DIR_GROUP_SIZE = GROUP_SIZE;
-/** 每 100 个 API Key 一个独立目录：1-100 / 101-200 / …，文件名即密钥编号 */
-export function keyDirOf(no) {
+/** 每 100 个 API Key 一个独立目录区间：1-100 / 101-200 / …，文件名即密钥编号 */
+export function keyRangeOf(no) {
   const n = Number(no);
   if (!Number.isInteger(n) || n < 1) throw new Error('无效的密钥编号');
   const start = Math.floor((n - 1) / KEY_DIR_GROUP_SIZE) * KEY_DIR_GROUP_SIZE + 1;
-  return path.join(KEY_DIR, `${start}-${start + KEY_DIR_GROUP_SIZE - 1}`);
+  return `${start}-${start + KEY_DIR_GROUP_SIZE - 1}`;
 }
-export function keyFilePath(no) {
-  return path.join(keyDirOf(no), `${Number(no)}.json`);
+/** 密钥文件位于所属用户的专属数据文件夹内，不同用户互不共用 */
+export function keyDirOf(no, userId = '') {
+  const base = userId ? userHomePath(userId, 'apikeys') : KEY_DIR;
+  return path.join(base, keyRangeOf(no));
 }
-const keyFolderIndexFile = (no) => path.join(keyDirOf(no), 'index.json');
+export function keyFilePath(no, userId = '') {
+  return path.join(keyDirOf(no, userId), `${Number(no)}.json`);
+}
+const keyFolderIndexFile = (no, userId = '') => path.join(keyDirOf(no, userId), 'index.json');
 /** 每 100 个账号归属一个独立目录：1-100 / 101-200 / 201-300 …，文件名即账号编号 */
 export function accountDirOf(no) {
   const n = Number(no);
@@ -56,7 +64,7 @@ export function accountDirOf(no) {
 export function accountFilePath(no) {
   return path.join(accountDirOf(no), `${Number(no)}.json`);
 }
-const USER_LOG_DIR = dataPath('logs/personal');
+const USER_LOG_DIR = dataPath('logs/personal'); // 旧版共享目录，仅用于兼容迁移
 const logShardFile = (i) => dataPath(`logs/shards/logs.${String(i).padStart(3, '0')}.json`);
 const legacyLogShardFile = (i) => dataPath(`logs.${String(i).padStart(3, '0')}.json`);
 const userBucketFile = (i) => dataPath(`users/shards/db.users.${i}.json`);
@@ -68,7 +76,7 @@ function readShardArray(file, legacyFile) {
   const part = readJson(resolveReadPath(legacyFile === file ? file : (fs.existsSync(file) ? file : legacyFile)), []);
   return Array.isArray(part) ? part : [];
 }
-const userLogFile = (userId) => path.join(USER_LOG_DIR, `${String(userId || '').replace(/[^a-zA-Z0-9_-]/g, '')}.json`);
+const userLogFile = (userId) => userHomePath(userId, 'logs.json');
 
 function bucketOf(id, total) {
   const s = String(id || '');
@@ -95,6 +103,8 @@ function syncAccountFile(user) {
   try {
     fs.mkdirSync(accountDirOf(user.no), { recursive: true });
     writeAccountJsonFast(accountFilePath(user.no), user);
+    fs.mkdirSync(userHomeDir(user.id), { recursive: true });
+    writeAccountJsonFast(userHomePath(user.id, 'profile.json'), user);
   } catch (e) {
     console.error('[账号文件写入失败]', user.no, e?.message || e);
   }
@@ -215,27 +225,27 @@ export function migrateAccountFilesNow(users = null) {
   return syncAccountFiles(users || (cache?.users || []), { background: false });
 }
 
-/* ───────────── API Key 文件夹分组存储（每 100 个一组，含目录关联清单） ───────────── */
+/* ───────────── API Key 按用户专属文件夹分组存储（每 100 个一组，含目录关联清单） ───────────── */
 function keyFolderEntry(k) {
   return {
     no: k.no, id: k.id, index: k.index || '', userId: k.userId,
     name: k.name || '', enabled: Boolean(k.enabled), updatedAt: k.updatedAt || k.createdAt || 0,
   };
 }
-function readKeyFolderIndex(no) {
+function readKeyFolderIndex(no, userId) {
   try {
-    const arr = JSON.parse(fs.readFileSync(keyFolderIndexFile(no), 'utf8'));
+    const arr = JSON.parse(fs.readFileSync(keyFolderIndexFile(no, userId), 'utf8'));
     return Array.isArray(arr) ? arr : [];
   } catch { return []; }
 }
-function writeKeyFolderIndex(no, entries) {
-  const file = keyFolderIndexFile(no);
+function writeKeyFolderIndex(no, userId, entries) {
+  const file = keyFolderIndexFile(no, userId);
   if (!entries.length) {
     fs.rmSync(file, { force: true });
-    try { fs.rmdirSync(keyDirOf(no)); } catch { /* 非空则保留 */ }
+    try { fs.rmdirSync(keyDirOf(no, userId)); } catch { /* 非空则保留 */ }
     return;
   }
-  fs.mkdirSync(keyDirOf(no), { recursive: true });
+  fs.mkdirSync(keyDirOf(no, userId), { recursive: true });
   writeAccountJsonFast(file, [...entries].sort((a, b) => a.no - b.no));
 }
 /** 判断密钥是否仍存在于主存储（防止后台迁移/镜像任务复活已删除的密钥） */
@@ -249,30 +259,29 @@ function isLiveKey(k) {
 function syncKeyFileData(k) {
   if (!isLiveKey(k)) return;
   try {
-    fs.mkdirSync(keyDirOf(k.no), { recursive: true });
-    writeAccountJsonFast(keyFilePath(k.no), k);
+    fs.mkdirSync(keyDirOf(k.no, k.userId), { recursive: true });
+    writeAccountJsonFast(keyFilePath(k.no, k.userId), k);
   } catch (e) {
     console.error('[密钥文件写入失败]', k.no, e?.message || e);
   }
 }
-/** 按目录批量合并 index.json 写入，避免同一目录的高并发 Key 反复重写清单 */
+/** 按用户+目录批量合并 index.json 写入，避免同一目录的高并发 Key 反复重写清单 */
 function syncFolderIndexForKeys(keys) {
   const folders = new Map();
   for (const k of keys) {
-    if (!isLiveKey(k)) continue;
-    const dir = path.basename(keyDirOf(k.no));
-    if (!folders.has(dir)) folders.set(dir, []);
-    folders.get(dir).push(k);
+    if (!isLiveKey(k) || !k.userId) continue;
+    const foldKey = `${k.userId}|${keyRangeOf(k.no)}`;
+    if (!folders.has(foldKey)) folders.set(foldKey, { no: k.no, userId: k.userId, list: [] });
+    folders.get(foldKey).list.push(k);
   }
-  for (const [dir, list] of folders) {
+  for (const { no, userId, list } of folders.values()) {
     try {
-      const sample = list[0];
-      const entries = readKeyFolderIndex(sample.no)
+      const entries = readKeyFolderIndex(no, userId)
         .filter((e) => isLiveKey(e) && !list.some((k) => k.no === e.no));
       for (const k of list) entries.push(keyFolderEntry(k));
-      writeKeyFolderIndex(sample.no, entries);
+      writeKeyFolderIndex(no, userId, entries);
     } catch (e) {
-      console.error('[密钥目录清单写入失败]', dir, e?.message || e);
+      console.error('[密钥目录清单写入失败]', userId, no, e?.message || e);
     }
   }
 }
@@ -280,13 +289,15 @@ function syncKeyFile(k) {
   syncKeyFileData(k);
   syncFolderIndexForKeys([k]);
 }
-/** 删除密钥时同步清理文件夹内的密钥文件与目录关联清单，清空后移除空目录 */
+/** 删除密钥时同步清理所属用户专属文件夹内的文件与目录关联清单，清空后移除空目录 */
 function removeKeyFile(k) {
   if (!k || !Number.isInteger(k.no) || k.no < 1) return;
   try {
-    fs.rmSync(keyFilePath(k.no), { force: true });
-    const entries = readKeyFolderIndex(k.no).filter((e) => isLiveKey(e) && e.no !== k.no && e.id !== k.id);
-    writeKeyFolderIndex(k.no, entries);
+    fs.rmSync(keyFilePath(k.no, k.userId), { force: true });
+    // 兼容清理旧版共享目录中的副本
+    fs.rmSync(path.join(KEY_DIR, keyRangeOf(k.no), `${k.no}.json`), { force: true });
+    const entries = readKeyFolderIndex(k.no, k.userId).filter((e) => isLiveKey(e) && e.no !== k.no && e.id !== k.id);
+    writeKeyFolderIndex(k.no, k.userId, entries);
   } catch (e) {
     console.error('[密钥文件删除失败]', k.no, e?.message || e);
   }
@@ -298,83 +309,96 @@ function readKeyJson(file) {
   } catch { return null; }
 }
 
-/** 按每 100 个一组迁移/校准密钥文件与目录清单（可重复执行、后台分片不阻塞） */
+/** 迁移/校准用户专属文件夹中的密钥文件与目录清单（可重复执行、后台分片不阻塞） */
 export function syncKeyFiles(keys = [], { background = true } = {}) {
   const expected = new Map();
   for (const k of keys) {
     if (!Number.isInteger(k.no) || k.no < 1) continue;
     expected.set(String(k.no), k);
   }
-  try { fs.mkdirSync(KEY_DIR, { recursive: true }); } catch { return; }
-  try {
-    for (const name of fs.readdirSync(KEY_DIR)) {
-      if (name.endsWith('.tmp')) fs.rmSync(path.join(KEY_DIR, name), { force: true });
-    }
-  } catch { /* ignore */ }
-  // 迁移旧版扁平密钥文件到区间目录，写入并校验成功后才删除源文件
-  try {
-    for (const name of fs.readdirSync(KEY_DIR)) {
-      if (!/^\d+\.json$/.test(name)) continue;
-      const src = path.join(KEY_DIR, name);
-      const no = Number(name.slice(0, -5));
-      const live = expected.get(String(no));
-      const k = live && isLiveKey(live) ? live : (isLiveKey(readKeyJson(src)) ? readKeyJson(src) : null);
-      if (!k) { fs.rmSync(src, { force: true }); continue; }
-      try {
-        fs.mkdirSync(keyDirOf(no), { recursive: true });
-        writeAccountJsonFast(keyFilePath(no), k);
-        if (readKeyJson(keyFilePath(no))) fs.rmSync(src, { force: true });
-      } catch { /* 失败保留源文件，下次重试 */ }
-    }
-  } catch { /* ignore */ }
-  // 校准各区间目录：清理 .tmp、迁移放错目录的文件
-  try {
-    for (const entry of fs.readdirSync(KEY_DIR, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !/^\d+-\d+$/.test(entry.name)) continue;
-      const dir = path.join(KEY_DIR, entry.name);
-      for (const name of fs.readdirSync(dir)) {
-        const file = path.join(dir, name);
-        if (name.endsWith('.tmp')) { fs.rmSync(file, { force: true }); continue; }
-        if (!/^\d+\.json$/.test(name)) continue;
-        const no = Number(name.slice(0, -5));
-        const correct = `${Math.floor((no - 1) / KEY_DIR_GROUP_SIZE) * KEY_DIR_GROUP_SIZE + 1}-${Math.floor((no - 1) / KEY_DIR_GROUP_SIZE) * KEY_DIR_GROUP_SIZE + KEY_DIR_GROUP_SIZE}`;
-        if (entry.name !== correct) {
-          const old = readKeyJson(file);
-          const live = expected.get(String(no));
-          if ((live && isLiveKey(live)) || (old && Number(old.no) === no && isLiveKey(old))) {
-            if (!fs.existsSync(keyFilePath(no))) {
-              fs.mkdirSync(keyDirOf(no), { recursive: true });
-              writeAccountJsonFast(keyFilePath(no), (live && isLiveKey(live)) ? live : old);
-            }
+  const resolveOwner = (no, obj) => {
+    const live = expected.get(String(no));
+    if (live && isLiveKey(live)) return live;
+    const fromFile = obj && obj.userId ? (cache?.users || []).find((u) => u.id === obj.userId) : null;
+    return fromFile ? { ...(obj || {}), userId: fromFile.id, no } : null;
+  };
+  // 1) 迁移旧版共享密钥目录（apikeys/<no>.json 与 apikeys/groups/<range>/<no>.json）到用户专属目录
+  const legacyCandidates = [];
+  if (fs.existsSync(dataPath('apikeys'))) {
+    for (const name of fs.readdirSync(dataPath('apikeys'))) {
+      if (/^\d+\.json$/.test(name)) legacyCandidates.push(path.join(dataPath('apikeys'), name));
+      else if (/^\d+-\d+$/.test(name)) {
+        const dir = path.join(dataPath('apikeys'), name);
+        if (fs.statSync(dir).isDirectory()) {
+          for (const fn of fs.readdirSync(dir)) {
+            if (/^\d+\.json$/.test(fn)) legacyCandidates.push(path.join(dir, fn));
           }
-          fs.rmSync(file, { force: true });
         }
       }
     }
-  } catch { /* ignore */ }
-  const repairs = [...expected.values()].filter((k) => isLiveKey(k));
-  // 重建每个区间目录的 index.json 关联清单（与主键集合保持一致）
+  }
+  for (const src of legacyCandidates) {
+    const no = Number(path.basename(src, '.json'));
+    const obj = readKeyJson(src);
+    const k = resolveOwner(no, obj);
+    if (!k || !k.userId) continue;
+    try {
+      fs.mkdirSync(keyDirOf(no, k.userId), { recursive: true });
+      writeAccountJsonFast(keyFilePath(no, k.userId), k);
+      fs.rmSync(src, { force: true });
+    } catch { /* 占用则保留旧文件，下次重试 */ }
+  }
+  // 2) 校准用户专属目录：清理 .tmp、迁移放错区间目录的文件
+  const homes = dataPath('users/homes');
+  if (fs.existsSync(homes)) {
+    try {
+      for (const user of fs.readdirSync(homes)) {
+        const apiDir = path.join(homes, user, 'apikeys');
+        if (!fs.existsSync(apiDir)) continue;
+        for (const range of fs.readdirSync(apiDir)) {
+          const dir = path.join(apiDir, range);
+          if (!fs.statSync(dir).isDirectory()) continue;
+          for (const name of fs.readdirSync(dir)) {
+            const file = path.join(dir, name);
+            if (name.endsWith('.tmp')) { fs.rmSync(file, { force: true }); continue; }
+            if (!/^\d+\.json$/.test(name)) continue;
+            const no = Number(name.slice(0, -5));
+            if (range !== keyRangeOf(no)) {
+              const k = resolveOwner(no, readKeyJson(file));
+              if (k && k.userId === user) {
+                fs.mkdirSync(keyDirOf(no, user), { recursive: true });
+                writeAccountJsonFast(keyFilePath(no, user), k);
+              }
+              fs.rmSync(file, { force: true });
+            }
+          }
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  const repairs = [...expected.values()].filter((k) => isLiveKey(k) && k.userId);
+  // 3) 重建每个用户+区间目录的 index.json 关联清单
   const folders = new Map();
   for (const k of repairs) {
-    const dir = path.basename(keyDirOf(k.no));
-    if (!folders.has(dir)) folders.set(dir, []);
-    folders.get(dir).push(keyFolderEntry(k));
+    const foldKey = `${k.userId}|${keyRangeOf(k.no)}`;
+    if (!folders.has(foldKey)) folders.set(foldKey, { no: k.no, userId: k.userId, entries: [] });
+    folders.get(foldKey).entries.push(keyFolderEntry(k));
   }
-  const applyFolder = ([dir, entries]) => {
+  for (const { no, userId, entries } of folders.values()) {
     try {
       const live = entries.filter((e) => isLiveKey(e));
-      writeKeyFolderIndex(Number(entries[0].no), live.length ? live : readKeyFolderIndex(Number(entries[0].no)).filter((e) => isLiveKey(e)));
+      writeKeyFolderIndex(no, userId,
+        live.length ? live : readKeyFolderIndex(no, userId).filter((e) => isLiveKey(e)));
     } catch { /* ignore */ }
-  };
-  for (const f of folders) applyFolder(f);
+  }
   const apply = (list) => {
     for (const k of list) {
-      if (!isLiveKey(k)) continue;
+      if (!isLiveKey(k) || !k.userId) continue;
       try {
-        const file = keyFilePath(k.no);
+        const file = keyFilePath(k.no, k.userId);
         const cur = readKeyJson(file);
         if (cur && cur.id === k.id && cur.calls === k.calls && cur.updatedAt === k.updatedAt) continue;
-        fs.mkdirSync(keyDirOf(k.no), { recursive: true });
+        fs.mkdirSync(keyDirOf(k.no, k.userId), { recursive: true });
         writeAccountJsonFast(file, k);
       } catch (e) { console.error('[密钥文件迁移失败]', k.no, e?.message || e); }
     }
@@ -424,7 +448,7 @@ const dirtyShards = new Set();
 const dirtyAccountNos = new Set();
 const dirtyKeyNos = new Set();
 /** 合并同一账号在 15ms 窗口内的多次变更，避免高并发扣费重复写账号文件 */
-const MIRROR_BATCH_LIMIT = 30;
+const MIRROR_BATCH_LIMIT = 20;
 function takeBatch(set, limit) {
   const out = [];
   for (const item of set) {
@@ -644,7 +668,7 @@ function readUserLogs(userId) {
   const key = String(userId || '');
   if (!key) return [];
   if (userLogsCache.has(key)) return userLogsCache.get(key);
-  const arr = readJson(userLogFile(key), []);
+  const arr = readJson(userLogFile(key), readJson(legacyUserLogFile(key), []));
   const list = Array.isArray(arr) ? arr.slice(0, MAX_USER_LOGS) : [];
   userLogsCache.set(key, list);
   return list;
@@ -654,9 +678,10 @@ function writeUserLogShards(userId) {
   if (!key) return;
   const list = readUserLogs(key);
   try {
-    fs.mkdirSync(USER_LOG_DIR, { recursive: true });
+    fs.mkdirSync(userHomeDir(key), { recursive: true });
     if (list.length > 0) writeAccountJsonFast(userLogFile(key), list.slice(0, MAX_USER_LOGS));
     else fs.rmSync(userLogFile(key), { force: true });
+    fs.rmSync(legacyUserLogFile(key), { force: true });
   } catch { /* ignore */ }
 }
 function saveDirtyUserLogs(limit = MIRROR_BATCH_LIMIT) {
@@ -753,6 +778,10 @@ export function db() {
   if (!cache) {
     ensureDataLayout();
     cache = loadDb();
+    ensureUserHomes({
+      resolveUserId: (no) => (cache.users || []).find((u) => u.no === no)?.id || '',
+      resolveKeyOwner: (no) => (cache.keys || []).find((k) => k.no === no)?.userId || '',
+    });
     const uidChanged = ensureUserUids(cache);
     const noChanged = ensureUserNumbers(cache);
     const keyChanged = ensureKeyNumbers(cache);
@@ -1503,7 +1532,9 @@ export function updateKey(id, patch) {
   const d = db();
   const hit = d.keys.find((k) => k.id === id);
   if (!hit) return null;
-  Object.assign(hit, patch);
+  const safe = { ...patch };
+  delete safe.id; delete safe.no; delete safe.userId; delete safe.index;
+  Object.assign(hit, safe);
   markDirty('keys', hit);
   saveDb();
   return hit;
@@ -1547,9 +1578,10 @@ export function deleteKey(id) {
     saveDb();
     return {
       id: target.id, no: target.no || 0,
-      folder: Number.isInteger(target.no) && target.no >= 1 ? path.basename(keyDirOf(target.no)) : '',
+      folder: Number.isInteger(target.no) && target.no >= 1 ? keyRangeOf(target.no) : '',
+      userId: target.userId || '',
       remaining: Number.isInteger(target.no) && target.no >= 1
-        ? next.filter((k) => Number.isInteger(k.no) && k.no >= 1 && keyDirOf(k.no) === keyDirOf(target.no)).length
+        ? next.filter((k) => k.userId === target.userId && Number.isInteger(k.no) && k.no >= 1 && keyRangeOf(k.no) === keyRangeOf(target.no)).length
         : 0,
     };
   } finally {
@@ -1808,6 +1840,7 @@ export function clearLogs(userId = null) {
     userLogsCache.delete(key);
     dirtyUserLogs.delete(key);
     fs.rmSync(userLogFile(key), { force: true });
+    fs.rmSync(legacyUserLogFile(key), { force: true });
   } else {
     userLogsCache.clear();
     dirtyUserLogs.clear();

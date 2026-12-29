@@ -1,4 +1,5 @@
 /** 管理后台：/admin/api/* —— 用户/积分/限流/全局设置/全站日志/引擎状态/兑换码/系统维护 */
+import fs from 'node:fs';
 import { VERSION, ROOT, DATA_DIR, config } from '../config.mjs';
 import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, baseUrlOf } from '../http.mjs';
 import { currentSessionUser } from '../auth.mjs';
@@ -29,6 +30,7 @@ import { reloadEnvFile } from '../config.mjs';
 import { normalizeGroups, activeDiscounts, bestDiscount, priceBreakdown } from '../pricing.mjs';
 import { otpBackendInfo, resetRedisClient } from '../otp-store.mjs';
 import { publicBackupConfig, runAutoBackup, saveBackupConfig, testRemoteBackup, pruneRemoteNow } from '../remote-backup.mjs';
+import { dataLayoutStatus, DIR_CATEGORIES, userHomeDir } from '../data-paths.mjs';
 
 function csvCell(v) {
   let s = v === null || v === undefined ? '' : String(v);
@@ -373,6 +375,12 @@ export async function handleAdminApi(req, res, url) {
         git: gitInfo(),
         backups: listBackups(),
         backup: publicBackupConfig(),
+        dataLayout: {
+          ...dataLayoutStatus(),
+          categories: DIR_CATEGORIES,
+          userHomes: (listUsers() || []).filter((u) => fs.existsSync(userHomeDir(u.id))).length,
+          totalUsers: (listUsers() || []).length,
+        },
         updateLog: null,
         smtp: (() => {
           const c = smtpConfig();

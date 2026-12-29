@@ -49,9 +49,24 @@ export const LEGACY_DIRS = Object.freeze({
 });
 
 export const DIR_CATEGORIES = Object.freeze([
-  'core', 'users/shards', 'users/accounts', 'apikeys/shards',
-  'apikeys/groups', 'logs/shards', 'logs/personal', 'runtime', 'backup',
+  'core', 'users/shards', 'users/accounts', 'users/homes',
+  'apikeys/shards', 'logs/shards', 'runtime', 'backup',
 ]);
+
+/** 用户专属数据文件夹：每个用户独立隔离，不与其他用户共用 */
+export function userHomeDir(userId) {
+  const id = String(userId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!id) throw new Error('无效的用户 ID');
+  return dataPath(`users/homes/${id}`);
+}
+export function userHomePath(userId, rel = '') {
+  return path.join(userHomeDir(userId), String(rel).replace(/^[\\/]+/, ''));
+}
+/** 旧版按用户存放的个人日志路径（兼容回退） */
+export function legacyUserLogFile(userId) {
+  const id = String(userId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  return dataPath(`logs/personal/${id}.json`);
+}
 
 export function dataPath(rel = '') {
   return path.join(DATA_DIR, String(rel).replace(/^[\\/]+/, ''));
@@ -179,17 +194,80 @@ export function ensureDataLayout() {
   return { ok: true, moved, layoutVersion: 2 };
 }
 
+/**
+ * 将旧版共享目录中的用户私有文件迁入各自专属文件夹：
+ * - logs/personal/<userId>.json → users/homes/<userId>/logs.json
+ * - apikeys/groups/<range>/<no>.json → users/homes/<userId>/apikeys/<range>/<no>.json
+ * resolveUserId 从主存储解析编号归属，保证迁移不丢失关联关系。
+ */
+export function ensureUserHomes({ resolveUserId = () => '', resolveKeyOwner = () => '' } = {}) {
+  const moved = [];
+  // 1) 个人调用日志
+  const logsDir = dataPath('logs/personal');
+  if (fs.existsSync(logsDir)) {
+    try {
+      for (const name of fs.readdirSync(logsDir)) {
+        if (!/^([a-zA-Z0-9_-]+)\.json$/.test(name)) continue;
+        const userId = name.slice(0, -5);
+        const src = path.join(logsDir, name);
+        const dst = userHomePath(userId, 'logs.json');
+        try {
+          fs.mkdirSync(path.dirname(dst), { recursive: true });
+          if (!fs.existsSync(dst)) renameWithRetry(src, dst);
+          else fs.rmSync(src, { force: true });
+          moved.push(`logs/personal/${name} → users/homes/${userId}/logs.json`);
+        } catch { /* 占用则保留旧文件，兼容层继续读取 */ }
+      }
+      if (!fs.readdirSync(logsDir).length) { try { fs.rmdirSync(logsDir); } catch { /* ignore */ } }
+    } catch { /* ignore */ }
+  }
+  // 2) 共享密钥分组目录 -> 各用户专属目录
+  const sharedKeys = dataPath('apikeys/groups');
+  if (fs.existsSync(sharedKeys)) {
+    try {
+      for (const range of fs.readdirSync(sharedKeys)) {
+        if (!/^\d+-\d+$/.test(range)) continue;
+        const dir = path.join(sharedKeys, range);
+        if (!fs.statSync(dir).isDirectory()) continue;
+        for (const name of fs.readdirSync(dir)) {
+          if (name === 'index.json' || name.endsWith('.tmp')) {
+            fs.rmSync(path.join(dir, name), { force: true }); // 旧共享目录清单由各用户专属目录清单替代
+            continue;
+          }
+          const m = /^(\d+)\.json$/.exec(name);
+          if (!m) continue;
+          const no = Number(m[1]);
+          let obj = null;
+          try { obj = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); } catch { /* ignore */ }
+          const userId = (obj && obj.userId) || resolveKeyOwner(no) || resolveUserId(no);
+          if (!userId) continue; // 归属未知时保留原文件，等待下次校准
+          const dst = userHomePath(userId, `apikeys/${range}/${name}`);
+          try {
+            fs.mkdirSync(path.dirname(dst), { recursive: true });
+            if (!fs.existsSync(dst)) renameWithRetry(path.join(dir, name), dst);
+            else fs.rmSync(path.join(dir, name), { force: true });
+            moved.push(`apikeys/groups/${range}/${name} → users/homes/${userId}/apikeys/${range}/${name}`);
+          } catch { /* 占用则保留 */ }
+        }
+        if (!fs.readdirSync(dir).length) { try { fs.rmdirSync(dir); } catch { /* ignore */ } }
+      }
+      if (!fs.readdirSync(sharedKeys).length) { try { fs.rmdirSync(sharedKeys); } catch { /* ignore */ } }
+    } catch { /* ignore */ }
+  }
+  return moved;
+}
+
 /** 当前布局体检（供后台/CLI 查看是否仍有旧路径文件） */
 export function dataLayoutStatus() {
   const legacy = Object.values(LEGACY_MAP).filter((name) => fs.existsSync(dataPath(name)));
-  for (const dir of ['accounts', 'user-logs']) {
-    if (fs.existsSync(dataPath(dir))) legacy.push(dir + '/');
+  for (const dir of ['accounts', 'user-logs', 'logs/personal', 'apikeys/groups']) {
+    const d = dataPath(dir);
+    if (fs.existsSync(d) && fs.readdirSync(d).length) legacy.push(dir + '/');
   }
-  // apikeys 是规范父目录（含 shards/ 与 groups/），仅当存在旧扁平文件或旧分组目录时才算未迁移
   const apiDir = dataPath('apikeys');
   if (fs.existsSync(apiDir)) {
     for (const name of fs.readdirSync(apiDir)) {
-      if (/^\d+\.json$/.test(name) || /^\d+-\d+$/.test(name)) legacy.push('apikeys/' + name);
+      if (/^\d+\.json$/.test(name)) legacy.push('apikeys/' + name);
     }
   }
   return { layoutVersion: 2, legacyRemaining: legacy, clean: legacy.length === 0 };

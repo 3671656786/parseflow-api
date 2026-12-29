@@ -41,7 +41,7 @@ test('普通用户日志 1 个文件 200 条，超出 200 后自动清除旧记�
     store.appendLog({ id: `u${i}`, at: Date.now() + i, userId: u.id, api: '/api/v1/media/parse', status: 200, ok: true, code: 0, creditsCost: 1, elapsedMs: 5 });
   }
   store.flushDbSave();
-  const file = path.join(TMP, 'logs', 'personal', `${u.id}.json`);
+  const file = path.join(TMP, 'users', 'homes', u.id, 'logs.json');
   assert.ok(fs.existsSync(file));
   const arr = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(arr.length, 200, '单用户仅保留 1 个文件（200 条）');
