@@ -702,3 +702,12 @@ pre, pre.code { max-width: 100%; overflow-x: auto; }
 @media (max-width: 480px) {
   .pager { justify-content: center; }
 }
+
+/* ───────── 移动端触摸目标（≥40px，避免误触） ───────── */
+@media (max-width: 600px) {
+  .btn-sm, .icon-btn, .lang-btn, .pager button, .notif-tab {
+    min-height: 40px; min-width: 40px; padding-left: 12px; padding-right: 12px;
+  }
+  .pager { gap: 8px; }
+  .btn-row { gap: 8px; }
+}

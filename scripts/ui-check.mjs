@@ -112,7 +112,7 @@ for (const [route, expect] of routes) {
             return r.width > 0 && (r.right > window.innerWidth + 2 || r.left < -2 || r.bottom > window.innerHeight + 2);
           }).length,
           truncated: [...document.querySelectorAll('h1, h2, h3, .card-title, .stat-card strong')].filter((el) => {
-            if (!el.offsetParent) return false;
+            if (!el.offsetParent || el.closest('.sr-only')) return false;
             const cs = getComputedStyle(el);
             return el.scrollWidth > el.clientWidth + 3 && cs.textOverflow !== 'ellipsis' && cs.overflowX === 'hidden';
           }).length,
