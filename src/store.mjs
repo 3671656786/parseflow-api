@@ -195,9 +195,16 @@ export function syncAccountFiles(users = [], { background = true } = {}) {
       try {
         const file = accountFilePath(u.no);
         const cur = readAccountJson(file);
-        if (cur && cur.id === u.id && cur.credits === u.credits && cur.updatedAt === u.updatedAt) continue;
-        fs.mkdirSync(accountDirOf(u.no), { recursive: true });
-        writeAccountJsonFast(file, u);
+        if (!cur || cur.id !== u.id || cur.credits !== u.credits || cur.updatedAt !== u.updatedAt) {
+          fs.mkdirSync(accountDirOf(u.no), { recursive: true });
+          writeAccountJsonFast(file, u);
+        }
+        const prof = userHomePath(u.id, 'profile.json');
+        const profCur = readAccountJson(prof);
+        if (!profCur || profCur.id !== u.id || profCur.credits !== u.credits || profCur.updatedAt !== u.updatedAt) {
+          fs.mkdirSync(userHomeDir(u.id), { recursive: true });
+          writeAccountJsonFast(prof, u);
+        }
       } catch (e) { console.error('[账号文件迁移失败]', u.no, e?.message || e); }
     }
   };
@@ -794,6 +801,9 @@ export function db() {
       markDirty('users');
       saveDb();
     }
+    cache.dataSchemaVersion = 2;
+    cache.compatMigratedAt = cache.compatMigratedAt || Date.now();
+    markDirty('meta');
     buildIndexes(cache);
     ensureFullSync();
   }

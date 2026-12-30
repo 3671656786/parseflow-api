@@ -120,6 +120,8 @@ Register the Linux command manually:
 sudo bash scripts/register-cli.sh /opt/parseflow-api
 ```
 
+**Data compatibility adapter**: `npm run compat:check` (read-only audit) and `npm run compat:migrate` (idempotent migration) support v0 single-file, v1 root shards, and v2 categorized/per-user layouts plus legacy backups, with 13 integrity checks.
+
 **Scheduled remote backups**: by default, data is backed up once daily at 04:00 and the latest 14 copies are kept. Change `BACKUP_TIME`, `BACKUP_MAX_COUNT`, and `REMOTE_BACKUP_*` in `.env` or in **Admin → System → Remote Auto Backup** (takes effect immediately). Remote types: `dir`, `webdav`, `s3`, `ssh` (default `none` = local only). 2FA is optional and never forced.
 
 ---

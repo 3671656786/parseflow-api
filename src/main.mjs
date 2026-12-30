@@ -20,7 +20,8 @@ import { statusCatalog } from './status-codes.mjs';
 import { buildRankings, RANK_RANGES } from './rankings.mjs';
 import { loadTasks } from './scheduler.mjs';
 import { startAutoBackup } from './remote-backup.mjs';
-import { dataPath, ensureDataLayout } from './data-paths.mjs';
+import { dataPath } from './data-paths.mjs';
+import { runCompatMigration } from './data-compat.mjs';
 import { injectHtml, injectModule, etagOf, notModified } from './asset-version.mjs';
 
 const WEB_DIR = path.join(ROOT, 'web');
@@ -220,8 +221,11 @@ const server = http.createServer(async (req, res) => {
 
 ensureDataDir();
 ensureLogDir();
-ensureDataLayout();
 startUptimeTracker();
+const compat = await runCompatMigration({ verify: false, deep: false });
+if (compat.legacyBefore > 0) {
+  console.log(`[INFO] 数据兼容适配：v${compat.fromVersion} → v${compat.toVersion}，迁移旧格式 ${compat.legacyBefore} 项，结果${compat.ok ? '成功' : '存在残留旧文件，可执行 npm run compat:migrate 复查'}`);
+}
 // 兼容旧版：把误放在 data/ 下的日志迁移到专属 logs/
 try {
   const legacyLog = path.join(DATA_DIR, 'parseflow.log');

@@ -129,6 +129,8 @@ Linux 手动注册系统命令：
 sudo bash scripts/register-cli.sh /opt/parseflow-api
 ```
 
+**数据兼容适配**：`npm run compat:check` 只读体检、`npm run compat:migrate` 幂等迁移，完整兼容 v0 单文件 / v1 根分片 / v2 分类与用户专属目录及旧备份，13 项校验门禁保证不丢失、不重复。
+
 **远程自动备份**：默认每天 04:00 自动备份 1 次并保留最新 14 份（可在「管理后台 → 系统维护 → 远程自动备份」或 `.env` 修改 `BACKUP_TIME`、`BACKUP_MAX_COUNT`、`REMOTE_BACKUP_*`）；远端支持 `dir` / `webdav` / `s3` / `ssh`，默认仅本地。2FA 为自愿开启，平台不强制启用。
 
 ---

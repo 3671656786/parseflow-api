@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
-import { dataPath, resolveReadPath, resolveWritePath, userHomePath } from './data-paths.mjs';
+import { dataPath, resolveReadPath, resolveWritePath, userHomeDir, userHomePath } from './data-paths.mjs';
 import { writeJsonAtomic, writeJsonFast } from './fs-util.mjs';
 import { db, saveDb, markDirty, getSettings, updateSettings, getUserById, updateUser, roundCredits, grantCredits, chargeCredits, usableCredits } from './store.mjs';
 
@@ -153,7 +153,7 @@ function migrateLedgerToHomes(b) {
     try {
       fs.mkdirSync(userHomeDir(uid), { recursive: true });
       writeJsonAtomic(userHomePath(uid, 'billing.json'), { ledger: entries.slice(0, 200) });
-    } catch { /* 下一次启动重试 */ }
+    } catch (e) { console.error('[存量流水迁移失败]', uid, e?.message || e); }
   }
   b.ledgerMigratedToHomes = true;
   scheduleBillingSave();

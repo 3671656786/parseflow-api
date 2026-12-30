@@ -121,7 +121,9 @@ Windows 可雙擊 `onekey.bat`，Linux 可執行 `apikzt` 開啟彩色運維選�
 sudo bash scripts/register-cli.sh /opt/parseflow-api
 ```
 
-**遠端自動備份**：預設每天 04:00 自動備份 1 次並保留最新 14 份（可在「管理後台 → 系統維護 → 遠端自動備份」或 `.env` 修改 `BACKUP_TIME`、`BACKUP_MAX_COUNT`、`REMOTE_BACKUP_*`）；遠端支援 `dir`／`webdav`／`s3`／`ssh`，預設僅本機。2FA 為自願開啟，平台不強制啟用。
+**資料相容適配**：`npm run compat:check` 唯讀體檢、`npm run compat:migrate` 冪等遷移，完整相容 v0 單檔／v1 根分片／v2 分類與使用者專屬目錄及舊備份，13 項校驗門檻保證不遺失、不重複。
+
+**遠端自動備份**：每天 04:00 自動備份 1 次並保留最新 14 份（可在「管理後台 → 系統維護 → 遠端自動備份」或 `.env` 修改 `BACKUP_TIME`、`BACKUP_MAX_COUNT`、`REMOTE_BACKUP_*`）；遠端支援 `dir`／`webdav`／`s3`／`ssh`，預設僅本機。2FA 為自願開啟，平台不強制啟用。
 
 ---
 
