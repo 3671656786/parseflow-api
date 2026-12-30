@@ -324,12 +324,25 @@ export async function handleUserApi(req, res, url) {
         ).catch(() => {});
       }
     }
+    const plans = (billing().plans || []).filter((p) => p.enabled !== false);
+    const freePlan = plans.find((p) => p.id === 'free') || null;
+    const freeMonthly = roundCredits(Math.max(0, Number(freePlan?.credits ?? st.freePlanCredits) || 0));
+    // 统一套餐字段（creditsPerMonth / credits），无显式套餐时回退默认免费套餐展示额度
+    const plan = fresh.plan
+      ? {
+          ...fresh.plan,
+          creditsPerMonth: roundCredits(Math.max(0, Number(fresh.plan.creditsPerMonth ?? fresh.plan.credits) || 0)),
+        }
+      : {
+          id: 'free', name: freePlan?.name || '免费套餐', price: 0,
+          creditsPerMonth: freeMonthly, expiresAt: 0, isDefault: true,
+        };
     return send(200, okEnvelope({
       data: {
         credits: usableCredits(fresh),
         lots: creditLotsView(fresh),
-        plan: fresh.plan || null,
-        plans: (billing().plans || []).filter((p) => p.enabled !== false),
+        plan,
+        plans,
         ttlRules: { checkinDays: tc.checkin ?? 7, inviteDays: tc.invite ?? 90, registerDays: tc.register ?? 90, planDays: tc.plan ?? 30, otherDays: tc.other ?? 30 },
         alerts,
         forecast: usageForecast(fresh.id),

@@ -1490,6 +1490,8 @@ function renderUserCenter() {
     const cr = state.userExtras.credits || {};
     const lots = cr.lots || [];
     const plan = cr.plan;
+    const freePlan = (cr.plans || []).find((p) => p.id === 'free');
+    const monthlyPlanCredits = plan?.creditsPerMonth ?? plan?.credits ?? freePlan?.credits ?? 0;
     const activeLots = lots.filter((l) => l.status === 'active');
     const ttl = cr.ttlRules || {};
     const fc = cr.forecast || {};
@@ -1504,7 +1506,7 @@ function renderUserCenter() {
         <div class="stat-card"><small>预计可用天数</small><strong>${fc.estimatedDaysLeft === null || fc.estimatedDaysLeft === undefined ? '—' : fmtNum(fc.estimatedDaysLeft) + ' 天'}</strong><small>基于近 7 天日均消耗</small></div>
 
         <div class="stat-card"><small>当前套餐</small><strong style="font-size:16px">${esc(plan?.name || '免费套餐')}</strong><small>${plan?.expiresAt ? `至 ${fmtTime(plan.expiresAt)}` : '默认 0 元免费套餐'}</small></div>
-        <div class="stat-card"><small>每月套餐积分</small><strong>${fmtNum(plan?.creditsPerMonth ?? 0)}</strong><small>每月月初重置</small></div>
+        <div class="stat-card"><small>每月套餐积分</small><strong>${fmtNum(monthlyPlanCredits)}</strong><small>每月月初重置</small></div>
         <div class="stat-card"><small>即将到期积分</small><strong>${fmtNum(activeLots.length ? Math.min(...activeLots.map((l) => l.remaining)) : 0)}</strong><small>最早 ${activeLots.length ? activeLots[0].daysLeft + ' 天后' : '—'}</small></div>
         <div class="stat-card"><small>已过期 / 已用完</small><strong>${fmtNum(lots.filter((l) => l.status !== 'active').length)} 笔</strong><small>不再计入可用余额</small></div>
       </div>

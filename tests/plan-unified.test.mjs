@@ -70,4 +70,48 @@ test('前端统一套餐源、权限清除与天气在线体验', () => {
   assert.match(app, /tryApi === 'weather'/);
   assert.match(app, /\/api\/weather\?\$\{qs\}/);
   assert.match(app, /registerDays \?\? 90/);
+  assert.match(app, /plan\?\.creditsPerMonth \?\? plan\?\.credits \?\? freePlan\?\.credits/);
+});
+
+test('积分状态卡片：无显式套餐时按默认免费套餐展示每月套餐积分（不为 0）', async () => {
+  const { spawn } = await import('node:child_process');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-credits-plan-'));
+  const port = 8897;
+  const child = spawn(process.execPath, ['src/main.mjs'], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      API_PLATFORM_DATA_DIR: tmp,
+      API_PLATFORM_PORT: String(port),
+      API_PLATFORM_ADMIN_USERNAME: 'admin',
+      API_PLATFORM_ADMIN_PASSWORD: 'planPass123',
+    },
+    stdio: 'ignore',
+  });
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    let ready = false;
+    for (let i = 0; i < 60; i++) {
+      try { if ((await fetch(base + '/health')).ok) { ready = true; break; } } catch { /* wait */ }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    assert.equal(ready, true, '隔离服务启动成功');
+    const login = await (await fetch(base + '/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'planPass123' }),
+    })).json();
+    const token = login.data?.token;
+    assert.ok(token, '管理员登录成功');
+    const res = await (await fetch(base + '/api/user/credits', {
+      headers: { Cookie: `ap_session=${token}` },
+    })).json();
+    const free = res.data.plans.find((p) => p.id === 'free');
+    assert.equal(free.credits, 500);
+    assert.equal(res.data.plan.isDefault, true);
+    assert.equal(res.data.plan.creditsPerMonth, free.credits, '无显式套餐时每月套餐积分与免费套餐配置一致');
+    assert.notEqual(res.data.plan.creditsPerMonth, 0);
+  } finally {
+    child.kill('SIGTERM');
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
