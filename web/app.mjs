@@ -751,6 +751,7 @@ function renderNav() {
       { key: 'docs', label: 'API 文档', icon: '⌘', href: '/#/docs' },
       { key: 'tutorials', label: '使用教程', icon: '▤', href: '/#/tutorials' },
     ], state.route) + sidebarGroup('控制台', [
+      { key: 'extauth', label: '外部登录授权', icon: '⧉', href: '/user?tab=extauth' },
       { key: 'user', label: '用户中心', icon: '◎', href: '/user' },
       ...(state.user?.role === 'admin' ? [{ key: 'admin', label: '管理后台', icon: '⚙', href: '/admin' }] : []),
     ], state.route);
@@ -4144,6 +4145,9 @@ document.addEventListener('click', async (e) => {
       note: $('#extAppNote')?.value.trim() || '',
     } });
     if (!res.ok) return toast(res.message || '创建失败', true);
+    toast('外部应用已创建');
+    // 先刷新列表再写 secret 提示，避免 renderView 覆盖（secret 仅本次显示）
+    await refreshState();
     const slot = $('#extAppSecretSlot');
     if (slot) {
       const a = res.data.app;
@@ -4155,8 +4159,6 @@ document.addEventListener('click', async (e) => {
           <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(secret)}">复制 Secret</button></div>` : ''}
       </div>`;
     }
-    toast('外部应用已创建');
-    await refreshState();
     return;
   }
   if (action === 'toggle-extapp') {
