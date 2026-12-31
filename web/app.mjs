@@ -47,6 +47,7 @@ const state = {
   checkinCaptcha: null,
   pendingInvite: '',
   pendingAffiliate: '',
+  extAuthPending: null,
   docsTab: 'spec',
   reportData: null,
   reportPeriod: 'monthly',
@@ -709,11 +710,12 @@ function renderNav() {
     ], tab) + sidebarGroup('账户', [
       { key: 'reports', label: '用量报表', icon: '▦', action: 'utab', value: 'reports' },
       { key: 'security', label: '登录安全', icon: '◉', action: 'utab', value: 'security' },
+      { key: 'extauth', label: '外部登录授权', icon: '⧉', action: 'utab', value: 'extauth' },
       { key: 'profile', label: '个人资料与安全', icon: '◎', action: 'utab', value: 'profile' },
       { key: 'home', label: '返回前台', icon: '←', href: '/' },
       ...(state.user?.role === 'admin' ? [{ key: 'admin', label: '管理后台', icon: '⚙', href: '/admin' }] : []),
     ], tab);
-    crumb = '控制台 / 用户中心 / ' + ({ overview: '概览', checkin: '每日签到', analytics: '调用统计', keys: 'API 密钥', examples: '调用示例', logs: '调用日志', billing: '套餐与积分', webhooks: 'Webhook', tasks: '定时任务', cache: '缓存管理', downloads: '下载任务', batchjobs: '批量任务', shares: '分享管理', recharge: '充值中心', affiliate: '分销返佣', transfer: '积分转赠', reports: '用量报表', security: '登录安全', profile: '个人资料' }[tab] || '概览');
+    crumb = '控制台 / 用户中心 / ' + ({ overview: '概览', checkin: '每日签到', analytics: '调用统计', keys: 'API 密钥', examples: '调用示例', logs: '调用日志', billing: '套餐与积分', webhooks: 'Webhook', tasks: '定时任务', cache: '缓存管理', downloads: '下载任务', batchjobs: '批量任务', shares: '分享管理', recharge: '充值中心', affiliate: '分销返佣', transfer: '积分转赠', reports: '用量报表', security: '登录安全', extauth: '外部登录授权', profile: '个人资料' }[tab] || '概览');
   } else if (PAGE === 'admin') {
     const tab = state.adminTab;
     groups = sidebarGroup('管理', [
@@ -734,12 +736,13 @@ function renderNav() {
     ], tab) + sidebarGroup('系统', [
       { key: 'health', label: '直链巡检', icon: '✚', action: 'atab', value: 'health' },
       { key: 'loginalerts', label: '登录告警', icon: '⚑', action: 'atab', value: 'loginalerts' },
+      { key: 'extapps', label: '外部应用', icon: '⧉', action: 'atab', value: 'extapps' },
       { key: 'system', label: '系统维护', icon: '⟳', action: 'atab', value: 'system' },
     ], tab) + sidebarGroup('导航', [
       { key: 'home', label: '返回前台', icon: '←', href: '/' },
       { key: 'user', label: '用户中心', icon: '◎', href: '/user' },
     ], tab);
-    crumb = '控制台 / 管理后台 / ' + ({ overview: '概览', analytics: '全站统计', users: '用户与积分', groups: '用户组与折扣', invites: '兑换码与套餐', campaigns: '限时活动', orders: '充值订单', affiliate: '分销返佣', reports: '报表订阅', deliveries: 'Webhook 投递', batch: '批量任务', health: '直链巡检', loginalerts: '登录告警', settings: '全局设置', logs: '全站日志', system: '系统维护' }[tab] || '概览');
+    crumb = '控制台 / 管理后台 / ' + ({ overview: '概览', analytics: '全站统计', users: '用户与积分', groups: '用户组与折扣', invites: '兑换码与套餐', campaigns: '限时活动', orders: '充值订单', affiliate: '分销返佣', reports: '报表订阅', deliveries: 'Webhook 投递', batch: '批量任务', health: '直链巡检', loginalerts: '登录告警', extapps: '外部应用', settings: '全局设置', logs: '全站日志', system: '系统维护' }[tab] || '概览');
   } else {
     groups = sidebarGroup('平台', [
       { key: 'home', label: '前台体验', icon: '◈', href: '/#/home' },
@@ -809,6 +812,7 @@ async function loadExtras() {
           ['/admin/api/reports', 'reports'], ['/admin/api/ops/health', 'opsHealth'],
           ['/admin/api/ops/login-alerts', 'login-alerts'], ['/admin/api/transfers', 'transfers'],
           ['/admin/api/batch/jobs', 'adminJobs'],
+          ['/admin/api/external-auth', 'extapps'],
         ]
       : [
           ['/api/user/analytics', 'analytics'], ['/api/user/billing', 'billing'], ['/api/user/credits', 'credits'],
@@ -819,6 +823,7 @@ async function loadExtras() {
           ['/api/user/security/login-alerts', 'login-alerts'], ['/api/user/webhook-deliveries', 'webhook-deliveries'],
           ['/api/user/webhook-events', 'webhook-events'], ['/api/user/shares', 'shares'],
           ['/api/user/batch/jobs', 'jobs'],
+          ['/api/user/external-auth/grants', 'extauth'],
         ];
     const paths = specs.map(([p]) => p);
     const results = await Promise.all(paths.map((p) => api(p).catch(() => null)));
@@ -837,6 +842,7 @@ const JOB_STATUS_LABEL = { queued: '排队中', running: '解析中', done: '已
 const CAMPAIGN_STATE_LABEL = { active: '进行中', upcoming: '未开始', expired: '已结束', disabled: '已停用' };
 const HEALTH_STATUS_LABEL = { healthy: '健康', degraded: '降级', down: '不可用', unknown: '未知' };
 const ALERT_STATUS_LABEL = { active: '待处理', frozen: '已冻结', expired: '已失效', ignored: '已忽略' };
+const EXTREQ_STATUS_LABEL = { pending: '待确认', authorized: '已确认待换取', consumed: '已换取凭据', denied: '已拒绝', expired: '已过期' };
 
 function campaignScopeText(c) {
   const apis = Array.isArray(c.apiIds) ? c.apiIds : [];
@@ -2107,6 +2113,34 @@ function renderUserCenter() {
         <td><span class="tag ${a.status === 'active' ? 'builtin' : 'off'}">${esc(ALERT_STATUS_LABEL[a.status] || a.status)}</span></td>
         <td>${a.emailSent ? '已发送' : '未发送'}</td><td>${a.frozenAt ? fmtTime(a.frozenAt) : '—'}</td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">暂无异常登录告警</div>'}</div>`;
+  } else if (state.userTab === 'extauth') {
+    const grants = state.userExtras.extauth?.grants || [];
+    const active = grants.filter((g) => !g.revokedAt);
+    const pd = state.extAuthPending;
+    content = `<div class="section-head"><div><h1>外部登录授权</h1><p>第三方应用（如 chat-deepseek）发起登录后，在这里输入验证码并确认；授权后应用将获得绑定你账号的专用 API Key 与会话 Token，可随时吊销</p></div>
+      <span class="chip builtin">${active.length} 条有效授权</span></div>
+    <div class="card"><h3 class="card-title">输入授权验证码</h3><p class="card-sub">验证码形如 XXXX-XXXX，5 分钟内有效；请核对应用名称、设备与发起时间后再确认，这就是本站账号的二次验证（2FA）环节</p>
+      <div class="form-grid">
+        <div class="field"><label>授权验证码</label><input class="input mono" id="extCode" maxlength="12" placeholder="例如 AB2C-9XYK" value="${esc(pd?.code || '')}" /></div>
+      </div>
+      <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="query-extauth">查询待授权请求</button></div>
+      ${pd ? `<div class="warn-box" style="margin-top:12px">
+        <div><strong>${esc(pd.appName)}</strong> <span class="mono muted" style="font-size:11px">${esc(pd.appClientId)}</span> 请求访问你的账号</div>
+        <div class="muted" style="font-size:12px;margin-top:4px">设备：${esc(pd.deviceName || '未提供')} · 来源 IP：${esc(pd.ip || '未知')} · 发起于 ${fmtTime(pd.createdAt)} · ${Math.max(0, Math.round((pd.expiresAt - Date.now()) / 1000))} 秒后过期</div>
+        <div class="muted" style="font-size:12px;margin-top:2px">本次授权费用：${pd.authCost > 0 ? `<strong>${fmtNum(pd.authCost)} 积分</strong>（确认后从余额扣除）` : '免费'}</div>
+        <div class="btn-row" style="margin-top:10px">
+          <button type="button" class="btn btn-primary btn-sm" data-action="confirm-extauth" data-approve="true" data-value="${esc(pd.code)}">确认授权</button>
+          <button type="button" class="btn btn-danger btn-sm" data-action="confirm-extauth" data-approve="false" data-value="${esc(pd.code)}">拒绝</button>
+        </div></div>` : ''}
+    </div>
+    <div class="card"><h3 class="card-title">我的授权记录</h3>
+      ${grants.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>应用 / 设备</th><th>专用 Key</th><th>授权时间</th><th>最近使用</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      ${grants.map((g) => `<tr><td><strong>${esc(g.appName)}</strong><br><span class="muted" style="font-size:10.5px">${esc(g.deviceName || g.clientId)}</span></td>
+        <td class="mono" style="font-size:11px">${esc(g.keyMask || g.keyName)}</td>
+        <td>${fmtTime(g.createdAt)}</td><td>${fmtTime(g.lastUsedAt)}</td>
+        <td><span class="tag ${g.revokedAt ? 'off' : (g.keyEnabled ? 'ok' : 'off')}">${g.revokedAt ? '已吊销' : (g.keyEnabled ? '有效' : 'Key 已禁用')}</span></td>
+        <td>${g.revokedAt ? '—' : `<button type="button" class="btn btn-danger btn-sm" data-action="revoke-extauth" data-value="${esc(g.id)}">吊销</button>`}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">还没有外部应用授权记录</div>'}</div>`;
   } else if (state.userTab === 'batchjobs') {
     const jobs = state.userExtras.jobs?.jobs || [];
     content = `<div class="section-head"><div><h1>批量解析任务</h1><p>上传 txt / csv 清单或粘贴多行链接，后台并发解析并持久化进度，完成后可导出 ZIP / CSV / JSON</p></div>
@@ -2789,6 +2823,55 @@ function renderAdmin() {
         <td>${a.emailSent ? '已发送' : '未发送'}</td>
         <td><button type="button" class="btn btn-danger btn-sm" data-action="admin-freeze-user" data-value="${esc(a.userId)}" data-name="${esc(a.username || '')}">冻结该用户会话</button></td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">暂无异常登录告警</div>'}</div>`;
+  } else if (state.adminTab === 'extapps') {
+    const ex = state.userExtras.extapps || {};
+    const st = ex.stats || {};
+    const apps = ex.apps || [];
+    const reqs = ex.requests || [];
+    const grants = ex.grants || [];
+    content = `<div class="section-head"><div><h1>外部应用</h1><p>为第三方服务（如 chat-deepseek 后端网关）签发 client_id，用户在本站输入验证码确认后，应用可换取绑定其账号的专用 API Key 与会话 Token</p></div>
+      <button type="button" class="btn btn-soft btn-sm" data-action="sys-refresh">刷新</button></div>
+    <div class="grid-stats">
+      <div class="stat-card"><small>外部应用</small><strong>${fmtNum(st.apps ?? apps.length)}</strong><small>启用 ${fmtNum(st.appsEnabled ?? 0)} 个</small></div>
+      <div class="stat-card"><small>待确认请求</small><strong>${fmtNum(st.pending ?? 0)}</strong><small>5 分钟有效期</small></div>
+      <div class="stat-card"><small>有效授权</small><strong>${fmtNum(st.grants ?? 0)}</strong><small>已吊销 ${fmtNum(st.grantsRevoked ?? 0)} 条</small></div>
+      <div class="stat-card"><small>功能开关</small><strong>${esc((s.settings?.externalAuthEnabled === false) ? '已关闭' : '开启')}</strong><small>全局设置可切换</small></div>
+    </div>
+    <div class="card"><h3 class="card-title">创建外部应用</h3><p class="card-sub">纯前端应用选「公共客户端」（仅 client_id，无密钥）；有后端的服务选「机密客户端」（额外签发 client_secret，仅显示一次）</p>
+      <div class="form-grid">
+        <div class="field"><label>应用名称</label><input class="input" id="extAppName" placeholder="例如 chat-deepseek 网关" /></div>
+        <div class="field"><label>客户端类型</label><select class="input" id="extAppPublic"><option value="true" selected>公共客户端（仅 client_id）</option><option value="false">机密客户端（client_id + secret）</option></select></div>
+        <div class="field"><label>备注（可选）</label><input class="input" id="extAppNote" placeholder="用途说明" /></div>
+      </div>
+      <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="create-extapp">创建应用</button></div>
+      <div id="extAppSecretSlot"></div>
+    </div>
+    <div class="card"><h3 class="card-title">应用列表（${apps.length}）</h3>
+      ${apps.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>应用</th><th>Client ID</th><th>类型</th><th>状态</th><th>待确认 / 授权</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
+      ${apps.map((a) => `<tr><td><strong>${esc(a.name)}</strong><br><span class="muted" style="font-size:10.5px">${esc(a.note || '')}</span></td>
+        <td class="mono" style="font-size:11px">${esc(a.clientId)}</td>
+        <td>${a.publicClient ? '<span class="tag builtin">公共</span>' : `<span class="tag ok">机密</span><br><span class="muted mono" style="font-size:10.5px">${esc(a.clientSecretMask || '')}</span>`}</td>
+        <td><span class="tag ${a.enabled ? 'ok' : 'off'}">${a.enabled ? '启用' : '禁用'}</span></td>
+        <td>${fmtNum(a.pending ?? 0)} / ${fmtNum(a.grants ?? 0)}</td>
+        <td>${fmtTime(a.createdAt)}</td>
+        <td><button type="button" class="btn btn-soft btn-sm" data-action="toggle-extapp" data-value="${esc(a.id)}" data-on="${a.enabled ? '1' : '0'}">${a.enabled ? '禁用' : '启用'}</button>
+          <button type="button" class="btn btn-danger btn-sm" data-action="delete-extapp" data-value="${esc(a.id)}" data-name="${esc(a.name)}">删除</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">还没有外部应用，先创建一个</div>'}</div>
+    <div class="card"><h3 class="card-title">最近授权请求（${reqs.length}）</h3>
+      ${reqs.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>验证码</th><th>应用 / 设备</th><th>状态</th><th>发起 IP</th><th>发起时间</th><th>授权用户</th></tr></thead><tbody>
+      ${reqs.map((r) => `<tr><td class="mono">${esc(r.userCode)}</td><td><strong>${esc(r.appName)}</strong><br><span class="muted" style="font-size:10.5px">${esc(r.deviceName || '—')}</span></td>
+        <td><span class="tag ${r.pending ? 'builtin' : r.status === 'consumed' || r.status === 'authorized' ? 'ok' : 'off'}">${esc(EXTREQ_STATUS_LABEL[r.status] || r.status)}</span></td>
+        <td class="mono" style="font-size:11px">${esc(r.ip || '—')}</td><td>${fmtTime(r.createdAt)}</td>
+        <td>${esc(r.authorizedUsername || '—')}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无授权请求</div>'}</div>
+    <div class="card"><h3 class="card-title">全部授权记录（${grants.length}）</h3>
+      ${grants.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>应用</th><th>用户</th><th>专用 Key</th><th>授权时间</th><th>最近使用</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      ${grants.map((g) => `<tr><td>${esc(g.appName)}<br><span class="muted" style="font-size:10.5px">${esc(g.deviceName || g.clientId)}</span></td>
+        <td>${esc(g.username)}</td><td class="mono" style="font-size:11px">${esc(g.keyMask || g.keyName)}</td>
+        <td>${fmtTime(g.createdAt)}</td><td>${fmtTime(g.lastUsedAt)}</td>
+        <td><span class="tag ${g.revokedAt ? 'off' : (g.keyEnabled ? 'ok' : 'off')}">${g.revokedAt ? '已吊销' : (g.keyEnabled ? '有效' : 'Key 已禁用')}</span></td>
+        <td>${g.revokedAt ? '—' : `<button type="button" class="btn btn-danger btn-sm" data-action="revoke-extgrant" data-value="${esc(g.id)}">吊销</button>`}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无授权记录</div>'}</div>`;
   } else if (state.adminTab === 'settings') {
     const st = s.settings;
     const costs = st.apiCosts || {};
@@ -2837,10 +2920,11 @@ function renderAdmin() {
         ['registrationEnabled', '开放用户注册', '关闭后新用户无法自助注册'],
         ['strictCredits', '积分严格校验', '积分不足时拒绝调用'],
         ['checkinEnabled', '每日签到', '开启后用户可答题签到领取随机积分'],
+        ['externalAuthEnabled', '外部登录授权', '允许第三方应用通过设备授权流获取用户凭据（用户中心确认）'],
       ].map(([k, label, desc]) => `<div class="switch-row"><div><strong>${label}</strong><small>${desc}</small></div>
         <input type="checkbox" data-setting="${k}" ${st[k] ? 'checked' : ''} /></div>`).join('')}
       <div class="form-grid" style="margin-top:16px">
-        ${[['defaultCredits', '新用户注册赠送积分'], ['inviteRewardInviter', '邀请人奖励积分'], ['inviteRewardInvitee', '被邀请人额外奖励积分'], ['checkinMin', '签到最低积分'], ['checkinMax', '签到最高积分'], ['emailCooldownSeconds', '邮箱验证码冷却（秒）'], ['emailHourlyLimit', '同邮箱每小时发码上限'], ['ipEmailHourlyLimit', '同 IP 每小时发码上限'], ['emailCodeTtlMinutes', '验证码有效期（分钟）'], ['emailCodeMaxAttempts', '验证码最多错误次数'], ['defaultQps', '新用户 QPS（次/分）'], ['globalQps', '平台全局 QPS（次/分）'], ['creditCostPerCall', '默认单次扣费（仅接口未单独定价时生效）'], ['webhookCostPerDelivery', 'Webhook 每条推送积分（0=免费）'], ['dailyRegisterLimit', '每日注册上限'], ['autoBanThreshold', '登录失败自动封禁阈值']]
+        ${[['defaultCredits', '新用户注册赠送积分'], ['inviteRewardInviter', '邀请人奖励积分'], ['inviteRewardInvitee', '被邀请人额外奖励积分'], ['checkinMin', '签到最低积分'], ['checkinMax', '签到最高积分'], ['emailCooldownSeconds', '邮箱验证码冷却（秒）'], ['emailHourlyLimit', '同邮箱每小时发码上限'], ['ipEmailHourlyLimit', '同 IP 每小时发码上限'], ['emailCodeTtlMinutes', '验证码有效期（分钟）'], ['emailCodeMaxAttempts', '验证码最多错误次数'], ['defaultQps', '新用户 QPS（次/分）'], ['globalQps', '平台全局 QPS（次/分）'], ['creditCostPerCall', '默认单次扣费（仅接口未单独定价时生效）'], ['webhookCostPerDelivery', 'Webhook 每条推送积分（0=免费）'], ['externalAuthCost', '外部登录授权费（积分/次，0=免费；每应用首次免费）'], ['dailyRegisterLimit', '每日注册上限'], ['autoBanThreshold', '登录失败自动封禁阈值']]
           .map(([k, label]) => `<div class="field"><label>${label}</label><input class="input" type="number" min="0" ${['defaultCredits', 'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax', 'creditCostPerCall', 'webhookCostPerDelivery'].includes(k) ? 'step="0.0001"' : 'step="1"'} data-setting="${k}" value="${Number(st[k] ?? 0)}" /></div>`).join('')}
         <div class="field"><label>IP 黑名单（逗号分隔）</label><input class="input" data-setting="ipBlacklist" value="${esc((st.ipBlacklist || []).join(', '))}" /></div>
       </div>
@@ -3703,7 +3787,7 @@ document.addEventListener('click', async (e) => {
     renderNav();
     closeSidebar();
     renderView();
-    if (['campaigns', 'orders', 'affiliate', 'reports', 'deliveries', 'batch', 'health', 'loginalerts'].includes(value)) void loadExtras();
+    if (['campaigns', 'orders', 'affiliate', 'reports', 'deliveries', 'batch', 'health', 'loginalerts', 'extapps'].includes(value)) void loadExtras();
     return;
   }
   if (action === 'dtab') {
@@ -4008,6 +4092,75 @@ document.addEventListener('click', async (e) => {
     const res = await api(`/api/user/shares/${encodeURIComponent(value)}`, { method: 'DELETE' });
     if (!res.ok) return toast(res.message || '删除失败', true);
     toast('分享已删除'); return refreshState();
+  }
+  if (action === 'query-extauth') {
+    const code = $('#extCode')?.value.trim() || '';
+    if (!code) return toast('请输入授权验证码', true);
+    const res = await api(`/api/user/external-auth/pending?code=${encodeURIComponent(code)}`);
+    if (!res.ok) {
+      state.extAuthPending = null;
+      renderView();
+      return toast(res.message || '未找到待授权请求', true);
+    }
+    state.extAuthPending = { ...res.data, code: res.data.code };
+    return renderView();
+  }
+  if (action === 'confirm-extauth') {
+    const approve = el.dataset.approve === 'true';
+    if (!approve && !confirm(translateText('确认拒绝该授权请求？', getLang()))) return;
+    const res = await api('/api/user/external-auth/confirm', { method: 'POST', body: { code: value, approve } });
+    if (!res.ok) return toast(res.message || '操作失败', true);
+    toast(approve ? `已授权，外部应用轮询后即可换取凭据${pd?.authCost > 0 ? `（已扣 ${fmtNum(pd.authCost)} 积分）` : ''}` : '已拒绝该授权请求');
+    state.extAuthPending = null;
+    return refreshState();
+  }
+  if (action === 'revoke-extauth') {
+    if (!confirm(translateText('确认吊销该授权？对应的专用 API Key 将被禁用。', getLang()))) return;
+    const res = await api(`/api/user/external-auth/grants/${encodeURIComponent(value)}`, { method: 'DELETE' });
+    if (!res.ok) return toast(res.message || '吊销失败', true);
+    toast('授权已吊销'); return refreshState();
+  }
+  if (action === 'create-extapp') {
+    const name = $('#extAppName')?.value.trim();
+    if (!name) return toast('请填写应用名称', true);
+    const res = await api('/admin/api/external-auth/apps', { method: 'POST', body: {
+      name,
+      publicClient: ($('#extAppPublic')?.value || 'true') === 'true',
+      note: $('#extAppNote')?.value.trim() || '',
+    } });
+    if (!res.ok) return toast(res.message || '创建失败', true);
+    const slot = $('#extAppSecretSlot');
+    if (slot) {
+      const a = res.data.app;
+      const secret = res.data.clientSecret || '';
+      slot.innerHTML = `<div class="warn-box" style="margin-top:12px">
+        <div>创建成功：<strong>${esc(a.name)}</strong> · clientId <code class="mono">${esc(a.clientId)}</code>
+          <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(a.clientId)}">复制 Client ID</button></div>
+        ${secret ? `<div style="margin-top:8px">client_secret（仅显示一次，请立即保存）：<code class="mono" style="word-break:break-all">${esc(secret)}</code>
+          <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(secret)}">复制 Secret</button></div>` : ''}
+      </div>`;
+    }
+    toast('外部应用已创建');
+    await refreshState();
+    return;
+  }
+  if (action === 'toggle-extapp') {
+    const enable = el.dataset.on !== '1';
+    const res = await api(`/admin/api/external-auth/apps/${encodeURIComponent(value)}`, { method: 'POST', body: { enabled: enable } });
+    if (!res.ok) return toast(res.message || '操作失败', true);
+    toast(enable ? '应用已启用' : '应用已禁用'); return refreshState();
+  }
+  if (action === 'delete-extapp') {
+    if (!confirm(translateText(`确认删除应用「${el.dataset.name || value}」？其全部授权将被吊销并禁用对应 Key。`, getLang()))) return;
+    const res = await api(`/admin/api/external-auth/apps/${encodeURIComponent(value)}`, { method: 'DELETE' });
+    if (!res.ok) return toast(res.message || '删除失败', true);
+    toast('应用已删除，授权已吊销'); return refreshState();
+  }
+  if (action === 'revoke-extgrant') {
+    if (!confirm(translateText('确认吊销该授权？对应 API Key 将被禁用。', getLang()))) return;
+    const res = await api(`/admin/api/external-auth/grants/${encodeURIComponent(value)}/revoke`, { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '吊销失败', true);
+    toast('授权已吊销'); return refreshState();
   }
   if (action === 'create-task') {
     const res = await api('/api/user/tasks', { method: 'POST', body: { name: $('#taskName')?.value.trim(), text: $('#taskText')?.value.trim(), intervalMinutes: Number($('#taskInterval')?.value) || 60 } });

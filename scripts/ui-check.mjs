@@ -137,8 +137,8 @@ for (const [route, expect] of routes) {
 }
 // 逐一切换页面内标签页，检查溢出与渲染异常
 const tabCases = [
-  ['/user', 'utab', ['overview', 'checkin', 'analytics', 'logs', 'keys', 'examples', 'cache', 'downloads', 'billing', 'webhooks', 'tasks', 'profile', 'batchjobs', 'shares', 'recharge', 'affiliate', 'transfer', 'reports', 'security']],
-  ['/admin', 'atab', ['overview', 'analytics', 'logs', 'users', 'groups', 'invites', 'campaigns', 'orders', 'affiliate', 'reports', 'deliveries', 'batch', 'health', 'loginalerts', 'settings', 'system']],
+  ['/user', 'utab', ['overview', 'checkin', 'analytics', 'logs', 'keys', 'examples', 'cache', 'downloads', 'billing', 'webhooks', 'tasks', 'profile', 'batchjobs', 'shares', 'recharge', 'affiliate', 'transfer', 'reports', 'security', 'extauth']],
+  ['/admin', 'atab', ['overview', 'analytics', 'logs', 'users', 'groups', 'invites', 'campaigns', 'orders', 'affiliate', 'reports', 'deliveries', 'batch', 'health', 'loginalerts', 'extapps', 'settings', 'system']],
   ['/#/docs', 'dtab', ['spec', 'examples', 'try', 'openapi', 'faq']],
   ['/#/prices', 'price-filter', ['all', 'custom', 'builtin', 'ext']],
   ['/#/rankings', 'rank-range', ['today', 'week', 'month', 'year']],

@@ -11,6 +11,7 @@ import { handleOpenApi } from './server/open-api.mjs';
 import { handleAuthApi } from './server/auth-api.mjs';
 import { handleUserApi } from './server/user-api.mjs';
 import { handleAdminApi } from './server/admin-api.mjs';
+import { handleExternalAuthApi } from './server/external-auth-api.mjs';
 import { sendJson, okEnvelope, errEnvelope, baseUrlOf, requestId, clientIp, readTextBody } from './http.mjs';
 import { ensureTutorialZip, takeTutorialDownload } from './tutorial-download.mjs';
 import { tutorialFiles, EXTRA_TUTORIALS } from './tutorial-catalog.mjs';
@@ -353,6 +354,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p.startsWith('/api/v1/') || getApiByPath(p)) return await handleOpenApi(req, res, url);
     if (p.startsWith('/api/auth/')) return await handleAuthApi(req, res, url);
+    if (p.startsWith('/api/external-auth/')) return await handleExternalAuthApi(req, res, url);
     if (p.startsWith('/api/user/')) return await handleUserApi(req, res, url);
     if (p.startsWith('/admin/api/')) return await handleAdminApi(req, res, url);
     if (p.startsWith('/api/') || p.startsWith('/admin/')) {

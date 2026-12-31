@@ -556,6 +556,10 @@ export const DEFAULT_SETTINGS = {
   aiSummaryEnabled: true,
   // 用量报表订阅邮件定时发送
   reportSchedulerEnabled: true,
+  // 外部应用设备授权登录（Device Authorization Flow）
+  externalAuthEnabled: true,
+  // 外部应用授权登录费用（积分/次，0 = 免费）；同一用户对同一应用首次授权免费
+  externalAuthCost: 100,
   strictCredits: true,
   // 用户组 / 折扣 / 缓存价 / 代理下载
   groups: [],
@@ -625,10 +629,13 @@ const NUMERIC_SETTINGS = new Set([
   'autoBanDurationMs', 'proxyMaxMB', 'directCreditPerMB',
   'affiliateRate', 'affiliateWithdrawMin', 'transferFeeRate', 'transferDailyLimit', 'transferMin',
   'healthCheckIntervalMin', 'healthCheckSampleSize', 'healthAlertSuccessRate',
+  'externalAuthCost',
+  'externalAuthEnabled',
 ]);
 const BOOLEAN_SETTINGS = new Set([
   'apiEnabled', 'homepageEnabled', 'demoEnabled', 'registrationEnabled', 'strictCredits', 'checkinEnabled',
   'rechargeEnabled', 'affiliateEnabled', 'transferEnabled', 'healthCheckEnabled', 'aiSummaryEnabled', 'reportSchedulerEnabled',
+  'externalAuthEnabled',
 ]);
 
 function emptyDb() {

@@ -26,6 +26,7 @@ import { healthStatus, runHealthCheck } from '../health-check.mjs';
 import { listAllLoginAlerts, freezeAllSessions } from '../login-security.mjs';
 import { listJobs } from '../queue.mjs';
 import { listTasks } from '../scheduler.mjs';
+import { listExternalApps, createExternalApp, updateExternalApp, deleteExternalApp, externalAuthStats, listRecentRequests, listAllGrants, revokeGrant } from '../external-auth.mjs';
 import { cacheStats, cacheClear, concurrencyStats } from '../cache.mjs';
 import { statusCatalog } from '../status-codes.mjs';
 import {
@@ -639,6 +640,47 @@ export async function handleAdminApi(req, res, url) {
     if (!deleted) return send(404, errEnvelope({ code: 40401, message: '活动不存在', rid }));
     audit({ action: 'campaign.delete', target: campaignMatch[1], ip: 'console' });
     return send(200, okEnvelope({ data: { deleted: true, campaigns: listCampaigns() }, api: 'admin.campaign.delete', version: VERSION, elapsedMs: 0, rid }));
+  }
+
+  // ── 外部应用设备授权（应用注册 / 授权记录 / 吊销） ──
+  if (path === '/admin/api/external-auth' && method === 'GET') {
+    const reqLimit = Number(url.searchParams.get('requestLimit')) || 60;
+    return send(200, okEnvelope({
+      data: {
+        stats: externalAuthStats(),
+        apps: listExternalApps(),
+        requests: listRecentRequests(reqLimit),
+        grants: listAllGrants(Number(url.searchParams.get('grantLimit')) || 100),
+      },
+      api: 'admin.externalauth', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/admin/api/external-auth/apps' && method === 'POST') {
+    try {
+      const r = createExternalApp({ name: body.name, note: body.note, publicClient: body.publicClient });
+      audit({ action: 'externalauth.app.create', target: r.app.clientId, result: r.app.name, ip: 'console' });
+      return send(200, okEnvelope({ data: r, api: 'admin.externalauth.app.create', version: VERSION, elapsedMs: 0, rid }));
+    } catch (e) {
+      return send(e.status || 400, errEnvelope({ code: e.code || 40001, message: e.message || '创建失败', rid }));
+    }
+  }
+  const extAppId = /^\/admin\/api\/external-auth\/apps\/([A-Za-z0-9_-]+)$/.exec(path);
+  if (extAppId && method === 'POST') {
+    const app = updateExternalApp(extAppId[1], body);
+    if (!app) return send(404, errEnvelope({ code: 40401, message: '应用不存在', rid }));
+    audit({ action: 'externalauth.app.update', target: app.clientId, result: app.enabled ? 'enabled' : 'disabled', ip: 'console' });
+    return send(200, okEnvelope({ data: { app }, api: 'admin.externalauth.app.update', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (extAppId && method === 'DELETE') {
+    const r = deleteExternalApp(extAppId[1]);
+    if (!r.ok) return send(404, errEnvelope({ code: 40401, message: '应用不存在', rid }));
+    return send(200, okEnvelope({ data: r, api: 'admin.externalauth.app.delete', version: VERSION, elapsedMs: 0, rid }));
+  }
+  const extGrantAdmin = /^\/admin\/api\/external-auth\/grants\/([A-Za-z0-9_-]+)\/revoke$/.exec(path);
+  if (extGrantAdmin && method === 'POST') {
+    const r = revokeGrant(extGrantAdmin[1], { actor: 'admin', ip: 'console' });
+    if (!r.ok) return send(404, errEnvelope({ code: 40401, message: r.message, rid }));
+    return send(200, okEnvelope({ data: r, api: 'admin.externalauth.grant.revoke', version: VERSION, elapsedMs: 0, rid }));
   }
 
   // ── 分销返佣 / 积分转赠 ──

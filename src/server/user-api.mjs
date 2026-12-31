@@ -25,6 +25,7 @@ import { createShare, listShares, deleteShare } from '../shares.mjs';
 import { listJobs, getJob, exportJobZip, exportJob, createBatchJob } from '../queue.mjs';
 import { parseBatchContent } from '../registry/media-batch.mjs';
 import { listTasks, addTask, deleteTask, runTaskNow } from '../scheduler.mjs';
+import { getRequestByUserCode, pendingRequestView, confirmAuthRequest, listUserGrants, revokeGrant } from '../external-auth.mjs';
 import { buildAnalytics } from '../analytics.mjs';
 import { cacheStats, cacheClear } from '../cache.mjs';
 import { resolveUserGroup, effectiveUserQps, effectiveProxyThreads, proxyThreadMultiplier, PROXY_THREAD_MAX, bestDiscount, proxyCharge, directCharge } from '../pricing.mjs';
@@ -801,6 +802,31 @@ export async function handleUserApi(req, res, url) {
     if (!r.ok) return send(400, errEnvelope({ code: 40001, message: r.message, rid, data: { dailyUsed: r.dailyUsed, dailyLimit: r.dailyLimit } }));
     audit({ action: 'user.transfer', target: r.transfer.toUsername, result: String(r.transfer.amount), ip: clientIp(req) });
     return send(200, okEnvelope({ data: r, api: 'user.transfer', version: '1.0', elapsedMs: 0, rid }));
+  }
+
+  // ── 外部登录授权（设备授权流确认端） ──
+  if (path === '/api/user/external-auth/pending' && method === 'GET') {
+    const code = String(url.searchParams.get('code') || '');
+    const r = getRequestByUserCode(code);
+    if (!r) return send(404, errEnvelope({ code: 40410, message: '验证码不存在或已过期，请让外部应用重新发起', rid }));
+    return send(200, okEnvelope({ data: pendingRequestView(r, user.id), api: 'user.extauth.pending', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/external-auth/confirm' && method === 'POST') {
+    const code = String(body.code || '');
+    const approve = body.approve !== false;
+    const r = confirmAuthRequest(user.id, code, approve, { ip: clientIp(req) });
+    if (!r.ok) return send(410, errEnvelope({ code: 41010, message: r.message || '验证码不存在或已过期', rid }));
+    audit({ action: approve ? 'user.extauth.confirm' : 'user.extauth.deny', target: code, username: user.username, result: r.status, ip: clientIp(req) });
+    return send(200, okEnvelope({ data: r, api: 'user.extauth.confirm', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/external-auth/grants' && method === 'GET') {
+    return send(200, okEnvelope({ data: { grants: listUserGrants(user.id) }, api: 'user.extauth.grants', version: '1.0', elapsedMs: 0, rid }));
+  }
+  const extGrantRevoke = /^\/api\/user\/external-auth\/grants\/([A-Za-z0-9_-]+)$/.exec(path);
+  if (extGrantRevoke && method === 'DELETE') {
+    const r = revokeGrant(extGrantRevoke[1], { userId: user.id, actor: 'user', ip: clientIp(req) });
+    if (!r.ok) return send(404, errEnvelope({ code: 40401, message: r.message, rid }));
+    return send(200, okEnvelope({ data: r, api: 'user.extauth.revoke', version: '1.0', elapsedMs: 0, rid }));
   }
 
   // ── 多货币充值 ──

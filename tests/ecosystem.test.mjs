@@ -845,3 +845,131 @@ test('限时活动：双倍积分入账、限时折扣与公开活动摘要', as
   const list = await req('/admin/api/campaigns', { token: adminToken });
   assert.ok(!list.json.data.campaigns.some((c) => c.id === bonusId || c.id === discId));
 });
+
+test('外部应用设备授权与云端 KV 存储', async () => {
+  const conf = await req('/admin/api/external-auth/apps', { method: 'POST', token: adminToken, body: { name: '机密网关', publicClient: false, note: 'confidential' } });
+  assert.equal(conf.status, 200, conf.text.slice(0, 200));
+  const confApp = conf.json.data.app;
+  const confSecret = conf.json.data.clientSecret;
+  assert.ok(String(confSecret).startsWith('eas_'), '机密客户端应签发 client_secret');
+
+  const pub = await req('/admin/api/external-auth/apps', { method: 'POST', token: adminToken, body: { name: '前端演示', publicClient: true } });
+  assert.equal(pub.status, 200);
+  const pubApp = pub.json.data.app;
+  assert.equal(pub.json.data.clientSecret, '');
+
+  const badSecret = await req('/api/external-auth/start', { method: 'POST', body: { clientId: confApp.clientId, clientSecret: 'wrong' } });
+  assert.equal(badSecret.status, 401, '机密客户端 secret 错误应 401');
+
+  const start = await req('/api/external-auth/start', { method: 'POST', body: { clientId: pubApp.clientId, deviceName: 'e2e-browser' } });
+  assert.equal(start.status, 200, start.text.slice(0, 200));
+  const sd = start.json.data;
+  assert.match(sd.user_code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  assert.ok(String(sd.device_code).length >= 30);
+
+  const buyer = users.buyer;
+  const pend = await req(`/api/user/external-auth/pending?code=${encodeURIComponent(sd.user_code)}`, { token: buyer.token });
+  assert.equal(pend.status, 200);
+  assert.equal(pend.json.data.appName, '前端演示');
+  assert.equal(pend.json.data.deviceName, 'e2e-browser');
+
+  const poll1 = await req('/api/external-auth/poll', { method: 'POST', body: { clientId: pubApp.clientId, deviceCode: sd.device_code } });
+  assert.equal(poll1.status, 200);
+  assert.equal(poll1.json.data.status, 'pending');
+
+  const confirm = await req('/api/user/external-auth/confirm', { method: 'POST', token: buyer.token, body: { code: sd.user_code, approve: true } });
+  assert.equal(confirm.status, 200, confirm.text.slice(0, 200));
+  assert.equal(confirm.json.data.status, 'authorized');
+
+  const poll2 = await req('/api/external-auth/poll', { method: 'POST', body: { clientId: pubApp.clientId, deviceCode: sd.device_code } });
+  assert.equal(poll2.status, 200);
+  const pd = poll2.json.data;
+  assert.equal(pd.status, 'authorized');
+  assert.ok(String(pd.apiKey.secret).startsWith('apk_'), '应签发专用 API Key');
+  assert.ok(String(pd.sessionToken).length > 40, '应签发会话 Token');
+  assert.equal(pd.user.username, 'buyer');
+  assert.equal(pd.free, true, '同一应用首次授权应免费');
+  assert.equal(pd.creditsCost, 0);
+
+  const poll3 = await req('/api/external-auth/poll', { method: 'POST', body: { clientId: pubApp.clientId, deviceCode: sd.device_code } });
+  assert.equal(poll3.status, 410, 'device_code 只能换取一次');
+  assert.equal(poll3.json.data.status, 'used');
+
+  const keyCall = await req('/api/v1/media/audio', { method: 'POST', key: pd.apiKey.secret, body: { text: 'https://www.bilibili.com/video/BV1xx411c7mD', sandbox: true } });
+  assert.equal(keyCall.status, 200, '新签发的 Key 应立即可用');
+
+  const me = await req('/api/auth/me', { token: pd.sessionToken });
+  assert.equal(me.status, 200);
+  assert.equal(me.json.data.user.username, 'buyer');
+
+  const verify = await req('/api/external-auth/token/verify', { method: 'POST', body: { clientId: pubApp.clientId, token: pd.sessionToken } });
+  assert.equal(verify.status, 200, `verify 应成功：${verify.text.slice(0, 200)}`);
+  assert.equal(verify.json.data.valid, true);
+  assert.equal(verify.json.data.userId, buyer.id);
+  const verifyBad = await req('/api/external-auth/token/verify', { method: 'POST', body: { clientId: pubApp.clientId, token: 'broken' } });
+  assert.equal(verifyBad.status, 401);
+
+  const start2 = await req('/api/external-auth/start', { method: 'POST', body: { clientId: confApp.clientId, clientSecret: confSecret, deviceName: 'gateway' } });
+  assert.equal(start2.status, 200);
+  const sd2 = start2.json.data;
+  await req('/api/user/external-auth/confirm', { method: 'POST', token: buyer.token, body: { code: sd2.user_code, approve: true } });
+  const poll4 = await req('/api/external-auth/poll', { method: 'POST', body: { clientId: confApp.clientId, clientSecret: confSecret, deviceCode: sd2.device_code } });
+  assert.equal(poll4.status, 200);
+  assert.equal(poll4.json.data.status, 'authorized');
+  const token2 = poll4.json.data.sessionToken;
+  const apiKey2 = poll4.json.data.apiKey.secret;
+
+  const noAuth = await req('/api/external-auth/cloud/sessions', { headers: { 'X-Client-Id': pubApp.clientId } });
+  assert.equal(noAuth.status, 401, '云端接口缺会话 Token 应 401');
+  const put = await req('/api/external-auth/cloud/sessions/sess_1', {
+    method: 'PUT', token: token2,
+    headers: { 'X-Client-Id': confApp.clientId, 'X-Client-Secret': confSecret },
+    body: { value: { schemaVersion: 1, id: 'sess_1', title: 'hi' } },
+  });
+  assert.equal(put.status, 200, put.text.slice(0, 200));
+  const get = await req('/api/external-auth/cloud/sessions/sess_1', { token: token2, headers: { 'X-Client-Id': confApp.clientId, 'X-Client-Secret': confSecret } });
+  assert.equal(get.status, 200, `get 应成功：${get.text.slice(0, 300)}`);
+  assert.equal(get.json.data.value.id, 'sess_1', `get value：${get.text.slice(0, 300)}`);
+  const list = await req('/api/external-auth/cloud/sessions', { token: token2, headers: { 'X-Client-Id': confApp.clientId, 'X-Client-Secret': confSecret } });
+  assert.equal(list.status, 200);
+  assert.equal(list.json.data.count, 1);
+  const cloudNoSecret = await req('/api/external-auth/cloud/sessions', { token: token2, headers: { 'X-Client-Id': confApp.clientId } });
+  assert.equal(cloudNoSecret.status, 401, '机密客户端云端接口缺 secret 应拒绝');
+
+  const grants = await req('/api/user/external-auth/grants', { token: buyer.token });
+  assert.equal(grants.status, 200);
+  const g = grants.json.data.grants.find((x) => x.appId === pubApp.id);
+  assert.ok(g, '应存在公共客户端授权记录');
+  assert.equal(g.keyEnabled, true);
+  const revoke = await req(`/api/user/external-auth/grants/${g.id}`, { method: 'DELETE', token: buyer.token });
+  assert.equal(revoke.status, 200);
+  const keyAfter = await req('/api/v1/media/audio', { method: 'POST', key: pd.apiKey.secret, body: { text: 'https://www.bilibili.com/video/BV1xx411c7mD', sandbox: true } });
+  assert.equal(keyAfter.status, 403, '吊销后专用 Key 应失效');
+
+  // 吊销后再次授权：按 externalAuthCost（默认 100）扣费
+  const bal0 = (await req('/api/auth/me', { token: buyer.token })).json.data.user.credits;
+  const start3 = await req('/api/external-auth/start', { method: 'POST', body: { clientId: pubApp.clientId, deviceName: 'second' } });
+  assert.equal(start3.status, 200);
+  assert.equal(start3.json.data.auth_cost, 100, 'start 响应应告知授权费用');
+  const sd3 = start3.json.data;
+  const pend3 = await req(`/api/user/external-auth/pending?code=${encodeURIComponent(sd3.user_code)}`, { token: buyer.token });
+  assert.equal(pend3.json.data.firstFree, false, '非首次授权不再免费');
+  assert.equal(pend3.json.data.authCost, 100);
+  const confirm3 = await req('/api/user/external-auth/confirm', { method: 'POST', token: buyer.token, body: { code: sd3.user_code, approve: true } });
+  assert.equal(confirm3.status, 200, `confirm3 应成功：${confirm3.text.slice(0, 200)}`);
+  const poll5 = await req('/api/external-auth/poll', { method: 'POST', body: { clientId: pubApp.clientId, deviceCode: sd3.device_code } });
+  assert.equal(poll5.status, 200, poll5.text.slice(0, 200));
+  assert.equal(poll5.json.data.status, 'authorized', `poll5: ${poll5.text.slice(0, 200)}`);
+  assert.equal(poll5.json.data.free, false);
+  assert.equal(poll5.json.data.creditsCost, 100);
+  const bal1 = (await req('/api/auth/me', { token: buyer.token })).json.data.user.credits;
+  assert.equal(Math.round((bal0 - bal1) * 10000) / 10000, 100, '应扣除 100 积分授权费');
+
+  const ov = await req('/admin/api/external-auth', { token: adminToken });
+  assert.equal(ov.status, 200);
+  assert.ok(ov.json.data.stats.apps >= 2);
+  const delApp = await req(`/admin/api/external-auth/apps/${confApp.id}`, { method: 'DELETE', token: adminToken });
+  assert.equal(delApp.status, 200);
+  const key2After = await req('/api/v1/media/audio', { method: 'POST', key: apiKey2, body: { text: 'https://www.bilibili.com/video/BV1xx411c7mD', sandbox: true } });
+  assert.equal(key2After.status, 403, '删除应用应吊销其全部授权');
+});
