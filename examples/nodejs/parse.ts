@@ -1,5 +1,5 @@
 // TypeScript 示例（Node.js 18+）：保存为 parse.ts 后可用 tsx parse.ts 运行
-// 完整接口地址（域名 + 路径）：POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+// 完整接口地址（域名 + 路径）：POST https://api.xiaoqirui.top/api/v1/media/parse
 // 用法：API_KEY=apk_xxx npx tsx examples/nodejs/parse.ts "https://www.bilibili.com/video/BV..."
 interface Envelope<T> {
   code: number;
@@ -24,7 +24,7 @@ interface MediaData {
   downloadHeaders?: Record<string, string>;
 }
 
-const baseUrl = process.env.API_BASE_URL ?? 'https://api.xiaoxiaoqi.xyz';
+const baseUrl = process.env.API_BASE_URL ?? 'https://api.xiaoqirui.top';
 const apiKey = process.env.API_KEY ?? 'YOUR_API_KEY';
 const text = process.argv[2] ?? '粘贴分享链接或含链接文本';
 

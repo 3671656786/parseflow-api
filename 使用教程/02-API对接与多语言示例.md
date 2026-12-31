@@ -1,16 +1,16 @@
 # 02 · API 接入文档与多语言示例
 
-> 官方完整接口地址（域名 + 路径）：`POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse`
+> 官方完整接口地址（域名 + 路径）：`POST https://api.xiaoqirui.top/api/v1/media/parse`
 
 ## 一、接入前准备
 
-1. 访问 `https://api.xiaoxiaoqi.xyz`，注册并登录（邮箱验证码注册，新用户默认赠送积分）。
+1. 访问 `https://api.xiaoqirui.top`，注册并登录（邮箱验证码注册，新用户默认赠送积分）。
 2. 进入「用户中心 → API 密钥」，创建密钥（`apk_` 开头）。**完整密钥仅在创建时显示一次**，请保存到环境变量或密钥管理器。
 3. 确认账户积分充足；可在首页「实时价格」查看每个接口、每个平台与 Webhook 推送的当前积分消耗。
 4. 建议将地址与密钥配置为环境变量，不要写死在代码或前端页面：
 
 ```bash
-export API_BASE_URL="https://api.xiaoxiaoqi.xyz"
+export API_BASE_URL="https://api.xiaoqirui.top"
 export API_KEY="apk_你的密钥"
 ```
 
@@ -18,7 +18,7 @@ export API_KEY="apk_你的密钥"
 
 | 项目 | 说明 |
 | --- | --- |
-| 完整调用地址（域名 + 路径） | `POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse`（兼容 `GET` 与 `OPTIONS`；域名 `https://api.xiaoxiaoqi.xyz` + 路径 `/api/v1/media/parse`） |
+| 完整调用地址（域名 + 路径） | `POST https://api.xiaoqirui.top/api/v1/media/parse`（兼容 `GET` 与 `OPTIONS`；域名 `https://api.xiaoqirui.top` + 路径 `/api/v1/media/parse`） |
 | 内容类型 | `application/json; charset=utf-8` |
 | 鉴权 | `Authorization: Bearer <API_KEY>`，或 `X-API-Key: <API_KEY>`，或 `?key=<API_KEY>` |
 | CORS | 已开放，浏览器 / 后端 / 移动端均可调用 |
@@ -153,7 +153,7 @@ curl -G "$API_BASE_URL/api/v1/media/parse" \
 | 500 | 50000 | 服务内部错误 |
 | 503 | 50300 | API 总开关已关闭或依赖不可用 |
 
-完整码表：`GET https://api.xiaoxiaoqi.xyz/status-codes.json`。
+完整码表：`GET https://api.xiaoqirui.top/status-codes.json`。
 
 ## 四、限流、计费与安全
 
@@ -163,7 +163,7 @@ curl -G "$API_BASE_URL/api/v1/media/parse" \
 - **缓存**：相同链接默认缓存 5 分钟，`skipCache: true` 可跳过；**命中缓存按实时价格的 5% 扣费**（精确到 0.0001）。
 - **折扣与用户组**：折扣活动可通过下拉栏选择「指定平台」或「全部平台」，可设持续时间；平台/全局折扣与用户组专属折扣**不叠加，取折扣更高者**。管理员可在「管理后台 → 用户组与折扣」设置折扣、限流、并发、到期时间并手动调整用户归属；账号 QPS 默认跟随全局「新用户 QPS」，仅单独设置时固定。
 - **积分有效期与套餐**：签到 7 天 / 邀请 90 天 / 注册赠送 90 天 / 套餐及其他 30 天（后台可按来源配置），FIFO 优先扣最早到期批次；管理员可按月给指定用户开通套餐，每月月初东八区自动重置套餐积分，到期策略（降级免费 / 免费续期 / 仅提醒）可在后台设置。用户中心「套餐与积分」可查看积分批次、到期提醒与近 7 天用量预测。
-- **天气查询**：`GET https://api.xiaoxiaoqi.xyz/api/weather?dz=广州市&hours=24&return=json`，支持 `dz`/`ip`/`adm`/`hours`/`from`/`return`，可在网站「API 文档 → 在线调试」直接体验。
+- **天气查询**：`GET https://api.xiaoqirui.top/api/weather?dz=广州市&hours=24&return=json`，支持 `dz`/`ip`/`adm`/`hours`/`from`/`return`，可在网站「API 文档 → 在线调试」直接体验。
 - **代理下载**：网站解析结果提供「代理下载」，先 `GET /api/user/proxy-download/info` 探测大小与预计积分，确认后 Range 分片流式下载（普通用户最多 2 线程、管理员组可设 1–10），按实际传输字节每 256KB 增量扣费（多线程按固定倍率 1=1.00 / 2=1.02 / 5=1.05 / 10=1.10），不预扣、不多扣、失败只扣已消耗；支持断点重试、全程禁缓存与下载任务中心。
 - **非法路径记录**：404 探测与扫描行为会被标记并记录到后台「概览 → 非法路径访问记录」，支持一键拉黑来源 IP。
 - **并发提升**：如需更高并发 / QPS，可联系管理员按需调整用户组。
@@ -174,7 +174,7 @@ curl -G "$API_BASE_URL/api/v1/media/parse" \
 ### 1. cURL
 
 ```bash
-export API_BASE_URL="https://api.xiaoxiaoqi.xyz"
+export API_BASE_URL="https://api.xiaoqirui.top"
 export API_KEY="apk_你的密钥"
 
 curl -X POST "$API_BASE_URL/api/v1/media/parse" \
@@ -188,7 +188,7 @@ curl -X POST "$API_BASE_URL/api/v1/media/parse" \
 保存为 `parse.mjs` 后执行 `API_KEY=apk_xxx node parse.mjs "粘贴任意链接或分享文案"`：
 
 ```js
-const BASE = process.env.API_BASE_URL || 'https://api.xiaoxiaoqi.xyz';
+const BASE = process.env.API_BASE_URL || 'https://api.xiaoqirui.top';
 const KEY = process.env.API_KEY || '';
 const TEXT = process.argv[2];
 if (!KEY || !TEXT) throw new Error('请设置 API_KEY 并传入链接');
@@ -219,7 +219,7 @@ console.log('本次消耗积分：', json.meta.creditsCost, '| 账号剩余积�
 ```python
 import json, os, sys, urllib.request, urllib.error
 
-BASE = os.environ.get("API_BASE_URL", "https://api.xiaoxiaoqi.xyz").rstrip("/")
+BASE = os.environ.get("API_BASE_URL", "https://api.xiaoqirui.top").rstrip("/")
 API_KEY = os.environ.get("API_KEY", "")
 TEXT = sys.argv[1]
 req = urllib.request.Request(
@@ -240,11 +240,11 @@ except urllib.error.HTTPError as e:
 ### 4. TypeScript（Node.js 18+，可用 `node --experimental-strip-types` 或 `npx tsx` 运行）
 
 ```bash
-API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_你的密钥 npx tsx examples/nodejs/parse.ts "粘贴任意链接"
+API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_你的密钥 npx tsx examples/nodejs/parse.ts "粘贴任意链接"
 ```
 
 ```ts
-const BASE = process.env.API_BASE_URL ?? 'https://api.xiaoxiaoqi.xyz';
+const BASE = process.env.API_BASE_URL ?? 'https://api.xiaoqirui.top';
 const API_KEY = process.env.API_KEY ?? 'YOUR_API_KEY';
 const text = process.argv[2] ?? 'https://www.bilibili.com/video/BV1GJ411x7h7';
 const res = await fetch(`${BASE}/api/v1/media/parse`, {
@@ -260,12 +260,12 @@ console.log(json.data.platformName, json.data.title, json.data.videoUrl, json.me
 ### 5. PHP 8.0+（cURL 扩展）
 
 ```bash
-API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_你的密钥 php examples/php/parse.php "粘贴任意链接"
+API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_你的密钥 php examples/php/parse.php "粘贴任意链接"
 ```
 
 ```php
 <?php
-$base = getenv('API_BASE_URL') ?: 'https://api.xiaoxiaoqi.xyz';
+$base = getenv('API_BASE_URL') ?: 'https://api.xiaoqirui.top';
 $key  = getenv('API_KEY') ?: 'YOUR_API_KEY';
 $text = $argv[1] ?? 'https://www.bilibili.com/video/BV1GJ411x7h7';
 $ch = curl_init($base . '/api/v1/media/parse');

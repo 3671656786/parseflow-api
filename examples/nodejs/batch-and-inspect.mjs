@@ -2,15 +2,15 @@
  * 批量解析 + 直链可用性诊断示例（Node.js 18+，零依赖）
  *
  * 完整接口地址（域名 + 路径）：
- *   POST https://api.xiaoxiaoqi.xyz/api/v1/media/batch
- *   GET  https://api.xiaoxiaoqi.xyz/api/v1/media/batch?jobId=<jobId>&format=csv
- *   POST https://api.xiaoxiaoqi.xyz/api/v1/media/inspect
+ *   POST https://api.xiaoqirui.top/api/v1/media/batch
+ *   GET  https://api.xiaoqirui.top/api/v1/media/batch?jobId=<jobId>&format=csv
+ *   POST https://api.xiaoqirui.top/api/v1/media/inspect
  *
  * 用法：
  *   API_KEY=apk_xxx node examples/nodejs/batch-and-inspect.mjs "链接1" "链接2"
  *   API_KEY=apk_xxx node examples/nodejs/batch-and-inspect.mjs --inspect "https://cdn.example.com/video.mp4" blbl
  */
-const BASE_URL = (process.env.API_BASE_URL || 'https://api.xiaoxiaoqi.xyz').replace(/\/+$/, '');
+const BASE_URL = (process.env.API_BASE_URL || 'https://api.xiaoqirui.top').replace(/\/+$/, '');
 const API_KEY = (process.env.API_KEY || '').trim();
 
 if (!API_KEY) {

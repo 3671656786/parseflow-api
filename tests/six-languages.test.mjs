@@ -19,7 +19,7 @@ const EXAMPLES = [
 test('六语言示例文件齐全且包含完整接口地址与环境变量配置', () => {
   for (const f of EXAMPLES) {
     const s = read(f);
-    assert.ok(s.includes('https://api.xiaoxiaoqi.xyz/api/v1/media/parse'), f + ' 缺少完整 URL');
+    assert.ok(s.includes('https://api.xiaoqirui.top/api/v1/media/parse'), f + ' 缺少完整 URL');
     assert.ok(s.includes('API_KEY'), f + ' 缺少 API_KEY');
     assert.ok(s.includes('API_BASE_URL'), f + ' 缺少 API_BASE_URL');
     assert.ok(s.includes('/api/v1/media/parse'), f + ' 缺少接口路径');

@@ -44,7 +44,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-const DEFAULT_BASE_URL = 'https://api.xiaoxiaoqi.xyz';
+const DEFAULT_BASE_URL = 'https://api.xiaoqirui.top';
 const DEFAULT_TRIGGER = '解析';
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const REQUEST_TIMEOUT_MS = 60000;      // ParseFlow 解析接口单次请求超时
@@ -271,8 +271,8 @@ export const plugin_config_schema = [
   },
   {
     key: 'baseUrl', type: 'string', label: 'ParseFlow 地址',
-    description: '填 API 域名（带 https://），默认官方 https://api.xiaoxiaoqi.xyz（自部署可填自己的域名）；完整解析接口为 https://api.xiaoxiaoqi.xyz/api/v1/media/parse，插件自动拼接，末尾不要带 /',
-    default: DEFAULT_BASE_URL, placeholder: 'https://api.xiaoxiaoqi.xyz',
+    description: '填 API 域名（带 https://），默认官方 https://api.xiaoqirui.top（自部署可填自己的域名）；完整解析接口为 https://api.xiaoqirui.top/api/v1/media/parse，插件自动拼接，末尾不要带 /',
+    default: DEFAULT_BASE_URL, placeholder: 'https://api.xiaoqirui.top',
   },
   {
     key: 'supremeOwner', type: 'string', label: '最高主人 openid',

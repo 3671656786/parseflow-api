@@ -1,10 +1,10 @@
 /**
  * ParseFlow API · Java 11+ 示例（零第三方依赖，仅 JDK 标准库）
- * 完整接口地址（域名 + 路径）：POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+ * 完整接口地址（域名 + 路径）：POST https://api.xiaoqirui.top/api/v1/media/parse
  *
  * 编译运行：
- *   API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_xxx javac ParseFlowClient.java
- *   API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_xxx java ParseFlowClient "粘贴任意链接或含链接文本"
+ *   API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_xxx javac ParseFlowClient.java
+ *   API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_xxx java ParseFlowClient "粘贴任意链接或含链接文本"
  *
  * 说明：
  * - 仅以 HTTP 状态码判断成败（200-299 成功），响应不含 ok 字段；code=0 表示业务成功。
@@ -22,7 +22,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class ParseFlowClient {
-    private static final String DEFAULT_BASE = "https://api.xiaoxiaoqi.xyz";
+    private static final String DEFAULT_BASE = "https://api.xiaoqirui.top";
     private static final String PATH = "/api/v1/media/parse";
 
     public static void main(String[] args) {

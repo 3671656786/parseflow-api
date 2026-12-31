@@ -1,8 +1,8 @@
 //! ParseFlow API · Rust 示例（reqwest blocking + serde_json）
-//! 完整接口地址（域名 + 路径）：POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+//! 完整接口地址（域名 + 路径）：POST https://api.xiaoqirui.top/api/v1/media/parse
 //!
 //! 运行：
-//!   API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_xxx cargo run -- "粘贴任意链接或含链接文本"
+//!   API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_xxx cargo run -- "粘贴任意链接或含链接文本"
 //!
 //! 说明：仅以 HTTP 状态码判断成败（200-299 成功），响应不含 ok 字段；
 //! meta.creditsCost / creditsRemaining 为本次消耗与剩余积分，失败不扣费。
@@ -13,7 +13,7 @@ use std::env;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let base = env::var("API_BASE_URL")
-        .unwrap_or_else(|_| "https://api.xiaoxiaoqi.xyz".to_string())
+        .unwrap_or_else(|_| "https://api.xiaoqirui.top".to_string())
         .trim_end_matches('/')
         .to_string();
     let api_key = env::var("API_KEY").unwrap_or_else(|_| "YOUR_API_KEY".to_string());

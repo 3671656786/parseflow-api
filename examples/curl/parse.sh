@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # ParseFlow cURL 示例（零依赖）
-# 完整接口地址（域名 + 路径）：POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+# 完整接口地址（域名 + 路径）：POST https://api.xiaoqirui.top/api/v1/media/parse
 # 用法：API_KEY=apk_xxx bash examples/curl/parse.sh "分享链接或含链接文本"
 set -euo pipefail
 
-BASE="${API_BASE_URL:-https://api.xiaoxiaoqi.xyz}"
+BASE="${API_BASE_URL:-https://api.xiaoqirui.top}"
 BASE="${BASE%/}"
 API_KEY="${API_KEY:-YOUR_API_KEY}"
 TEXT="${1:-7.22 复制打开抖音，看看【示例】https://v.douyin.com/xxxxx/}"

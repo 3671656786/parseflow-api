@@ -1,8 +1,8 @@
 # Java 与 Rust 接入指南
 
-> 官方 API 地址：`https://api.xiaoxiaoqi.xyz`
-> 媒体解析完整接口：`POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse`
-> 天气查询完整接口：`GET https://api.xiaoxiaoqi.xyz/api/weather`
+> 官方 API 地址：`https://api.xiaoqirui.top`
+> 媒体解析完整接口：`POST https://api.xiaoqirui.top/api/v1/media/parse`
+> 天气查询完整接口：`GET https://api.xiaoqirui.top/api/weather`
 
 本教程适用于 Java 11+ 与 Rust 1.70+，零业务框架依赖；稍作修改即可接入任意 `/api/v1/*` 接口。完整可运行工程文件位于离线包 `示例/java/ParseFlowClient.java` 与 `示例/rust/`。
 
@@ -19,8 +19,8 @@
 保存为 `ParseFlowClient.java`：
 
 ```bash
-API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_你的密钥 javac ParseFlowClient.java
-API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_你的密钥 java ParseFlowClient "粘贴任意链接或含链接文本"
+API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_你的密钥 javac ParseFlowClient.java
+API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_你的密钥 java ParseFlowClient "粘贴任意链接或含链接文本"
 ```
 
 ```java
@@ -29,7 +29,7 @@ import java.util.regex.*;
 
 public class ParseFlowClient {
   public static void main(String[] args) throws Exception {
-    String base = System.getenv().getOrDefault("API_BASE_URL", "https://api.xiaoxiaoqi.xyz").replaceAll("/+$", "");
+    String base = System.getenv().getOrDefault("API_BASE_URL", "https://api.xiaoqirui.top").replaceAll("/+$", "");
     String key = System.getenv().getOrDefault("API_KEY", "YOUR_API_KEY");
     String text = args.length > 0 ? args[0] : "https://www.bilibili.com/video/BV1xx411c7mD";
     HttpURLConnection c = (HttpURLConnection) new URL(base + "/api/v1/media/parse").openConnection();
@@ -77,7 +77,7 @@ use reqwest::blocking::Client;
 use serde_json::{json, Value};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let base = std::env::var("API_BASE_URL").unwrap_or_else(|_| "https://api.xiaoxiaoqi.xyz".into());
+    let base = std::env::var("API_BASE_URL").unwrap_or_else(|_| "https://api.xiaoqirui.top".into());
     let key = std::env::var("API_KEY").unwrap_or_else(|_| "YOUR_API_KEY".into());
     let text = std::env::args().nth(1).unwrap_or_else(|| "https://www.bilibili.com/video/BV1xx411c7mD".into());
     let res = Client::new()
@@ -97,7 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 运行：
 
 ```bash
-API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_你的密钥 cargo run -- "粘贴任意链接或含链接文本"
+API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_你的密钥 cargo run -- "粘贴任意链接或含链接文本"
 ```
 
 > 异步项目可改用 `reqwest` 默认异步特性 + `tokio`，并把超时、重试与限流响应头 `X-RateLimit-Remaining` 纳入客户端逻辑。
@@ -106,11 +106,11 @@ API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_你的密钥 cargo run -- "�
 
 | 语言 | 下载地址 |
 |---|---|
-| Java | `GET https://api.xiaoxiaoqi.xyz/sdk/java` → `parseflow-java.java` |
-| Rust | `GET https://api.xiaoxiaoqi.xyz/sdk/rust` → `parseflow-rust.rs` |
-| Node.js | `GET https://api.xiaoxiaoqi.xyz/sdk/nodejs` |
-| TypeScript | `GET https://api.xiaoxiaoqi.xyz/sdk/typescript` |
-| PHP | `GET https://api.xiaoxiaoqi.xyz/sdk/php` |
+| Java | `GET https://api.xiaoqirui.top/sdk/java` → `parseflow-java.java` |
+| Rust | `GET https://api.xiaoqirui.top/sdk/rust` → `parseflow-rust.rs` |
+| Node.js | `GET https://api.xiaoqirui.top/sdk/nodejs` |
+| TypeScript | `GET https://api.xiaoqirui.top/sdk/typescript` |
+| PHP | `GET https://api.xiaoqirui.top/sdk/php` |
 
 也可在网站「API 文档 → 完整示例」切换 Java 11+ / Rust 标签直接复制代码。
 
@@ -134,7 +134,7 @@ API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_你的密钥 cargo run -- "�
 
 ## 七、其他新能力速览（1.3.6）
 
-- **天气查询**：`GET https://api.xiaoxiaoqi.xyz/api/weather?dz=广州市&hours=24&return=json`，支持 `dz`/`ip`/`adm`/`hours`/`from`/`return`。
+- **天气查询**：`GET https://api.xiaoqirui.top/api/weather?dz=广州市&hours=24&return=json`，支持 `dz`/`ip`/`adm`/`hours`/`from`/`return`。
 - **积分有效期**：签到 7 天 / 邀请 90 天 / 注册 90 天 / 套餐及其他 30 天（后台可配置），FIFO 扣最早到期批次；管理员可按月给用户开通套餐并月初重置积分。
 - **用户组与折扣**：后台可按组设置折扣、QPS、并发、日调用、日积分、Key 上限、缓存系数与代理线程，并设「用户在组内的到期时间」。
 - **在线体验**：网站「API 文档 → 在线调试」支持媒体解析与天气查询，登录态无需 Key 即可体验。

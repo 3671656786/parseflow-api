@@ -99,8 +99,8 @@ Both scripts preserve existing `data/` and `.env` on update.
 npm install --omit=dev       # install backend deps (also automated by setup/update scripts)
 cp .env.example .env         # optional: port & initial admin password
 node src/main.mjs
-# Console: https://api.xiaoxiaoqi.xyz
-# API:     https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+# Console: https://api.xiaoqirui.top
+# API:     https://api.xiaoqirui.top/api/v1/media/parse
 ```
 
 On Windows run `onekey.bat`; on Linux run `apikzt` for the colored ops menu.
@@ -138,7 +138,7 @@ Auth: `Authorization: Bearer <API_KEY>`, `X-API-Key: <API_KEY>`, or `?key=<API_K
 | `url` / `link` | string | Alias of `text` |
 
 ```bash
-curl -X POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse \
+curl -X POST https://api.xiaoqirui.top/api/v1/media/parse \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer apk_YOUR_KEY' \
   -d '{"text":"Check out this video https://www.bilibili.com/video/BV1xx411c7mD"}'
@@ -175,14 +175,14 @@ Error codes: `40001–40003` bad request · `40101` invalid key · `40301–4030
 | Rust | `examples/rust/src/main.rs` | `cargo run --manifest-path examples/rust/Cargo.toml -- "link"` |
 | Java 11+ | `examples/java/ParseFlowClient.java` | `javac examples/java/ParseFlowClient.java && java -cp examples/java ParseFlowClient "link"` |
 
-Set `API_BASE_URL=https://api.xiaoxiaoqi.xyz` and `API_KEY=apk_YOUR_KEY`. All six languages plus cURL are also copy-paste ready in **API Docs → Examples** on the website, with single-file SDKs at `/sdk/{nodejs|typescript|php|java|rust}`. See `使用教程/en/03-Java-Rust.md`.
+Set `API_BASE_URL=https://api.xiaoqirui.top` and `API_KEY=apk_YOUR_KEY`. All six languages plus cURL are also copy-paste ready in **API Docs → Examples** on the website, with single-file SDKs at `/sdk/{nodejs|typescript|php|java|rust}`. See `使用教程/en/03-Java-Rust.md`.
 
 ## kakake Plugin Adapter
 
-`integrations/kakake-plugin/GF-plugin-parseflow` is a complete, ready-to-use QQ Official Bot (API v2) plugin with zero third-party dependencies. Copy the **entire folder** into kakake's `plugins/` (folder name must start with `GF-` and match `package.json.name` and `plugin.json.name`), set your API key and `https://api.xiaoxiaoqi.xyz` in the console (the plugin appends `/api/v1/media/parse` automatically), or edit `data/<account>/GF-plugin-parseflow/config.json`:
+`integrations/kakake-plugin/GF-plugin-parseflow` is a complete, ready-to-use QQ Official Bot (API v2) plugin with zero third-party dependencies. Copy the **entire folder** into kakake's `plugins/` (folder name must start with `GF-` and match `package.json.name` and `plugin.json.name`), set your API key and `https://api.xiaoqirui.top` in the console (the plugin appends `/api/v1/media/parse` automatically), or edit `data/<account>/GF-plugin-parseflow/config.json`:
 
 ```json
-{ "apiKey": "apk_YOUR_KEY", "baseUrl": "https://api.xiaoxiaoqi.xyz" }
+{ "apiKey": "apk_YOUR_KEY", "baseUrl": "https://api.xiaoqirui.top" }
 ```
 
 Includes `解析帮助` (Markdown button menu), `解析 <link>`, `解析视频` (official chunked upload), `解析图集`, per-group toggles, auto-parse, group whitelist, asset reuse and `我的openid`; other plugins can reuse `ctx.getPluginExports('GF-plugin-parseflow').parse(text)`. The full config table, command list and FAQ are displayed directly on the website Tutorials page and included in the downloadable ZIP.

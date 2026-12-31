@@ -28,7 +28,7 @@
 - 服务端入口：src/main.mjs、src/server/open-api.mjs、src/registry/media-parse.mjs
 
 【三、ParseFlow API 约定（必须严格遵守）】
-- 完整调用地址（域名 + 路径）：POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse（亦支持 GET；域名 https://api.xiaoxiaoqi.xyz + 路径 /api/v1/media/parse，自部署时替换域名部分）。
+- 完整调用地址（域名 + 路径）：POST https://api.xiaoqirui.top/api/v1/media/parse（亦支持 GET；域名 https://api.xiaoqirui.top + 路径 /api/v1/media/parse，自部署时替换域名部分）。
 - 鉴权（三选一，推荐 Bearer）：
   Authorization: Bearer <API_KEY>
   或 X-API-Key: <API_KEY>
@@ -53,7 +53,7 @@
   - plugin_get_config(ctx) / plugin_set_config(ctx, config) / plugin_on_config_change(ctx, ui, key, value)：控制台配置钩子，保存后即时生效
   - parse(text, options = {})：供本插件与第三方插件调用
 - 配置字段：
-  - baseUrl（string，默认 https://api.xiaoxiaoqi.xyz）
+  - baseUrl（string，默认 https://api.xiaoqirui.top）
   - apiKey（string，默认空，apk_ 开头）
   - trigger（string，默认 "解析|视频解析|parse"，多个用 | 分隔）
   - showRawLinks（boolean，默认 true）
@@ -100,8 +100,8 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 完整调用地址（域名 + 路径） | `POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse` |
-| 域名 / 路径 | `https://api.xiaoxiaoqi.xyz` + `/api/v1/media/parse` |
+| 完整调用地址（域名 + 路径） | `POST https://api.xiaoqirui.top/api/v1/media/parse` |
+| 域名 / 路径 | `https://api.xiaoqirui.top` + `/api/v1/media/parse` |
 | 鉴权头 | `Authorization: Bearer <API_KEY>` / `X-API-Key: <API_KEY>` |
 | 请求体 | `{"text":"链接或含链接文本"}` |
 | 成功判定 | HTTP 200–299（响应无 `ok` 字段） |

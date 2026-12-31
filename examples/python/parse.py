@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ParseFlow Python 3 示例（仅标准库，零依赖）
 
-完整接口地址（域名 + 路径）：POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+完整接口地址（域名 + 路径）：POST https://api.xiaoqirui.top/api/v1/media/parse
 用法：API_KEY=apk_xxx python3 examples/python/parse.py "分享链接或含链接文本"
 """
 import json
@@ -10,7 +10,7 @@ import sys
 import urllib.error
 import urllib.request
 
-BASE_URL = os.environ.get("API_BASE_URL", "https://api.xiaoxiaoqi.xyz").rstrip("/")
+BASE_URL = os.environ.get("API_BASE_URL", "https://api.xiaoqirui.top").rstrip("/")
 API_KEY = os.environ.get("API_KEY", "YOUR_API_KEY").strip()
 ENDPOINT = BASE_URL + "/api/v1/media/parse"
 TEXT = sys.argv[1] if len(sys.argv) > 1 else "7.22 复制打开抖音，看看【示例】https://v.douyin.com/xxxxx/"

@@ -305,11 +305,11 @@ if ($status >= 200 && $status < 300) {
       java: `
 /**
  * ParseFlow API · Java 11+ 示例（零第三方依赖，仅 JDK 标准库）
- * 完整接口地址（域名 + 路径）：POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+ * 完整接口地址（域名 + 路径）：POST https://api.xiaoqirui.top/api/v1/media/parse
  *
  * 编译运行：
- *   API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_xxx javac ParseFlowClient.java
- *   API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_xxx java ParseFlowClient "粘贴任意链接或含链接文本"
+ *   API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_xxx javac ParseFlowClient.java
+ *   API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_xxx java ParseFlowClient "粘贴任意链接或含链接文本"
  *
  * 说明：
  * - 仅以 HTTP 状态码判断成败（200-299 成功），响应不含 ok 字段；code=0 表示业务成功。
@@ -411,10 +411,10 @@ public class ParseFlowClient {
 
       rust: `
 //! ParseFlow API · Rust 示例（reqwest blocking + serde_json）
-//! 完整接口地址（域名 + 路径）：POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+//! 完整接口地址（域名 + 路径）：POST https://api.xiaoqirui.top/api/v1/media/parse
 //!
 //! 运行：
-//!   API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_xxx cargo run -- "粘贴任意链接或含链接文本"
+//!   API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_xxx cargo run -- "粘贴任意链接或含链接文本"
 //!
 //! 说明：仅以 HTTP 状态码判断成败（200-299 成功），响应不含 ok 字段；
 //! meta.creditsCost / creditsRemaining 为本次消耗与剩余积分，失败不扣费。

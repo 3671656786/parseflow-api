@@ -108,8 +108,8 @@ Invoke-WebRequest -Uri https://raw.githubusercontent.com/3671656786/parseflow-ap
 npm install --omit=dev       # 自动安装后端依赖（脚本也会自动执行/更新）
 cp .env.example .env         # 可选：设置端口与初始管理员密码
 node src/main.mjs
-# 控制台: https://api.xiaoxiaoqi.xyz
-# 接口:   https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+# 控制台: https://api.xiaoqirui.top
+# 接口:   https://api.xiaoqirui.top/api/v1/media/parse
 ```
 
 Windows 也可双击 `onekey.bat`，Linux 可执行 `apikzt` 打开彩色运维菜单。
@@ -147,7 +147,7 @@ sudo bash scripts/register-cli.sh /opt/parseflow-api
 | `url` / `link` | string | `text` 的别名，方便直接传 URL |
 
 ```bash
-curl -X POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse \
+curl -X POST https://api.xiaoqirui.top/api/v1/media/parse \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer apk_你的密钥' \
   -d '{"text":"7.22 复制打开抖音，看看【示例作品】https://v.douyin.com/xxxxx/"}'
@@ -184,14 +184,14 @@ curl -X POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse \
 | Rust | `examples/rust/src/main.rs` | `cargo run --manifest-path examples/rust/Cargo.toml -- "链接"` |
 | Java | `examples/java/ParseFlowClient.java` | `javac examples/java/ParseFlowClient.java && java -cp examples/java ParseFlowClient "链接"` |
 
-统一设置 `API_BASE_URL=https://api.xiaoxiaoqi.xyz` 与 `API_KEY=apk_你的密钥`；网站「API 文档 → 完整示例」也提供六语言完整代码一键复制，并支持 `/sdk/{nodejs|typescript|php|java|rust}` 单文件下载。详见 `使用教程/03-Java与Rust接入.md`。
+统一设置 `API_BASE_URL=https://api.xiaoqirui.top` 与 `API_KEY=apk_你的密钥`；网站「API 文档 → 完整示例」也提供六语言完整代码一键复制，并支持 `/sdk/{nodejs|typescript|php|java|rust}` 单文件下载。详见 `使用教程/03-Java与Rust接入.md`。
 
 ## 咔咔珂（kakake）插件适配
 
-`integrations/kakake-plugin/GF-plugin-parseflow` 是完整可直接使用的 QQ 官方机器人（API v2）解析插件，零第三方依赖。把**整个文件夹**拷进 kakake 的 `plugins/`（文件夹名须以 `GF-` 开头，且与 `package.json.name`、`plugin.json.name` 一致），在控制台配置 API Key 与 `https://api.xiaoxiaoqi.xyz`（插件自动拼接 `/api/v1/media/parse`），或编辑 `data/<账号>/GF-plugin-parseflow/config.json`：
+`integrations/kakake-plugin/GF-plugin-parseflow` 是完整可直接使用的 QQ 官方机器人（API v2）解析插件，零第三方依赖。把**整个文件夹**拷进 kakake 的 `plugins/`（文件夹名须以 `GF-` 开头，且与 `package.json.name`、`plugin.json.name` 一致），在控制台配置 API Key 与 `https://api.xiaoqirui.top`（插件自动拼接 `/api/v1/media/parse`），或编辑 `data/<账号>/GF-plugin-parseflow/config.json`：
 
 ```json
-{ "apiKey": "apk_你的密钥", "baseUrl": "https://api.xiaoxiaoqi.xyz" }
+{ "apiKey": "apk_你的密钥", "baseUrl": "https://api.xiaoqirui.top" }
 ```
 
 支持 `解析帮助`（Markdown 蓝字按钮菜单）、`解析 <链接>`、`解析视频 <链接>`（官方分片上传）、`解析图集`、按群独立开关、自动解析、群白名单、素材复用与 `我的openid`；其它插件可通过 `ctx.getPluginExports('GF-plugin-parseflow').parse(text)` 复用。完整配置表、全部指令与 FAQ 已直接在网站「使用教程」页展示，并打包进一键下载的 ZIP。
@@ -212,7 +212,7 @@ Docker Compose：
 API_PLATFORM_ADMIN_PASSWORD='你的初始密码' docker compose up -d --build
 ```
 
-Nginx 反代参考 `deploy/nginx-parseflow.conf`（默认示例域名 `api.xiaoxiaoqi.xyz`，按实际域名与证书调整），并设置可信代理来源：
+Nginx 反代参考 `deploy/nginx-parseflow.conf`（默认示例域名 `api.xiaoqirui.top`，按实际域名与证书调整），并设置可信代理来源：
 
 ```env
 API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
@@ -230,7 +230,7 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 | `API_PLATFORM_RATE_LIMIT` | `60` | 单 Key 默认 QPS（次/分） |
 | `API_PLATFORM_CORS_ORIGINS` | `*` | 跨域来源，逗号分隔 |
 | `API_PLATFORM_TRUSTED_PROXIES` | 空 | 可信 Nginx 代理 IP/CIDR |
-| `API_PLATFORM_PUBLIC_URL` | 按请求 Host | 文档展示的对外地址（线上部署示例 `https://api.xiaoxiaoqi.xyz`） |
+| `API_PLATFORM_PUBLIC_URL` | 按请求 Host | 文档展示的对外地址（线上部署示例 `https://api.xiaoqirui.top`） |
 | `API_PLATFORM_DATA_DIR` | `./data` | 数据目录 |
 
 ## 静态资源缓存策略

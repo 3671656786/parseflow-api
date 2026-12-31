@@ -1,8 +1,8 @@
 # Java & Rust Integration Guide
 
-> Official API base: `https://api.xiaoxiaoqi.xyz`
-> Media parse full endpoint: `POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse`
-> Weather full endpoint: `GET https://api.xiaoxiaoqi.xyz/api/weather`
+> Official API base: `https://api.xiaoqirui.top`
+> Media parse full endpoint: `POST https://api.xiaoqirui.top/api/v1/media/parse`
+> Weather full endpoint: `GET https://api.xiaoqirui.top/api/weather`
 
 This guide targets Java 11+ and Rust 1.70+. Runnable files are bundled in the offline ZIP under `示例/java/ParseFlowClient.java` and `示例/rust/`.
 
@@ -17,8 +17,8 @@ This guide targets Java 11+ and Rust 1.70+. Runnable files are bundled in the of
 ## 2. Java 11+ (Zero Dependencies)
 
 ```bash
-API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_YOUR_KEY javac ParseFlowClient.java
-API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_YOUR_KEY java ParseFlowClient "paste any share text or URL"
+API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_YOUR_KEY javac ParseFlowClient.java
+API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_YOUR_KEY java ParseFlowClient "paste any share text or URL"
 ```
 
 ```java
@@ -27,7 +27,7 @@ import java.util.regex.*;
 
 public class ParseFlowClient {
   public static void main(String[] args) throws Exception {
-    String base = System.getenv().getOrDefault("API_BASE_URL", "https://api.xiaoxiaoqi.xyz").replaceAll("/+$", "");
+    String base = System.getenv().getOrDefault("API_BASE_URL", "https://api.xiaoqirui.top").replaceAll("/+$", "");
     String key = System.getenv().getOrDefault("API_KEY", "YOUR_API_KEY");
     String text = args.length > 0 ? args[0] : "https://www.bilibili.com/video/BV1xx411c7mD";
     HttpURLConnection c = (HttpURLConnection) new URL(base + "/api/v1/media/parse").openConnection();
@@ -75,7 +75,7 @@ use reqwest::blocking::Client;
 use serde_json::{json, Value};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let base = std::env::var("API_BASE_URL").unwrap_or_else(|_| "https://api.xiaoxiaoqi.xyz".into());
+    let base = std::env::var("API_BASE_URL").unwrap_or_else(|_| "https://api.xiaoqirui.top".into());
     let key = std::env::var("API_KEY").unwrap_or_else(|_| "YOUR_API_KEY".into());
     let text = std::env::args().nth(1).unwrap_or_else(|| "https://www.bilibili.com/video/BV1xx411c7mD".into());
     let res = Client::new()
@@ -93,18 +93,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 ```bash
-API_BASE_URL=https://api.xiaoxiaoqi.xyz API_KEY=apk_YOUR_KEY cargo run -- "paste any share text or URL"
+API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_YOUR_KEY cargo run -- "paste any share text or URL"
 ```
 
 ## 4. Direct SDK Downloads
 
 | Language | URL |
 |---|---|
-| Java | `GET https://api.xiaoxiaoqi.xyz/sdk/java` (`parseflow-java.java`) |
-| Rust | `GET https://api.xiaoxiaoqi.xyz/sdk/rust` (`parseflow-rust.rs`) |
-| Node.js | `GET https://api.xiaoxiaoqi.xyz/sdk/nodejs` |
-| TypeScript | `GET https://api.xiaoxiaoqi.xyz/sdk/typescript` |
-| PHP | `GET https://api.xiaoxiaoqi.xyz/sdk/php` |
+| Java | `GET https://api.xiaoqirui.top/sdk/java` (`parseflow-java.java`) |
+| Rust | `GET https://api.xiaoqirui.top/sdk/rust` (`parseflow-rust.rs`) |
+| Node.js | `GET https://api.xiaoqirui.top/sdk/nodejs` |
+| TypeScript | `GET https://api.xiaoqirui.top/sdk/typescript` |
+| PHP | `GET https://api.xiaoqirui.top/sdk/php` |
 
 You can also switch to Java 11+ / Rust tabs under **API Docs → Examples** on the website.
 
@@ -125,7 +125,7 @@ Some CDNs require custom headers from `data.downloadHeaders`; logged-in users ca
 
 ## 7. Other Capabilities (1.3.6)
 
-- **Weather**: `GET https://api.xiaoxiaoqi.xyz/api/weather?dz=Guangzhou&hours=24&return=json`.
+- **Weather**: `GET https://api.xiaoqirui.top/api/weather?dz=Guangzhou&hours=24&return=json`.
 - **Credit expiry**: check-in 7d / invite 90d / registration 90d / plan & other 30d (configurable), FIFO deduction; admin-assigned monthly plans reset on the 1st.
 - **User groups & discounts**: per-group discount, QPS, concurrency, quotas, cache factor, proxy threads, per-user membership expiry.
 - **Live playground**: API Docs → Live console supports both media parse and weather with login session.

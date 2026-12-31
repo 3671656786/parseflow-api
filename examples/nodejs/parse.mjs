@@ -1,7 +1,7 @@
 // Node.js 18+ 示例：零依赖，直接运行
-// 完整接口地址（域名 + 路径）：POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+// 完整接口地址（域名 + 路径）：POST https://api.xiaoqirui.top/api/v1/media/parse
 // 用法：API_KEY=apk_xxx node examples/nodejs/parse.mjs "https://www.bilibili.com/video/BV..."
-const baseUrl = process.env.API_BASE_URL || 'https://api.xiaoxiaoqi.xyz';
+const baseUrl = process.env.API_BASE_URL || 'https://api.xiaoqirui.top';
 const apiKey = process.env.API_KEY || 'YOUR_API_KEY';
 const text = process.argv[2] || '7.22 复制打开抖音，看看【示例作品】https://v.douyin.com/xxxxx/';
 

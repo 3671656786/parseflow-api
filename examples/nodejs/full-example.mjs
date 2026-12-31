@@ -5,17 +5,17 @@
  *   export API_KEY="apk_你的密钥"
  *   node examples/nodejs/full-example.mjs "粘贴任意平台的分享链接或含链接文本"
  *
- * 完整接口地址（域名 + 路径）：POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+ * 完整接口地址（域名 + 路径）：POST https://api.xiaoqirui.top/api/v1/media/parse
  *
  * 可选环境变量：
- *   API_BASE_URL  默认 https://api.xiaoxiaoqi.xyz
+ *   API_BASE_URL  默认 https://api.xiaoqirui.top
  *   API_SAVE_DIR  默认 ./parseflow-output（保存结果 JSON 与下载文件）
  *   API_DOWNLOAD  设为 1 时自动下载首条视频/音频/图片（按 downloadHeaders 请求）
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
-const BASE_URL = (process.env.API_BASE_URL || 'https://api.xiaoxiaoqi.xyz').replace(/\/+$/, '');
+const BASE_URL = (process.env.API_BASE_URL || 'https://api.xiaoqirui.top').replace(/\/+$/, '');
 const API_KEY = (process.env.API_KEY || '').trim();
 const SAVE_DIR = path.resolve(process.env.API_SAVE_DIR || './parseflow-output');
 const DO_DOWNLOAD = process.env.API_DOWNLOAD === '1';

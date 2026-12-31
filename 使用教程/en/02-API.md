@@ -1,7 +1,7 @@
 # 02 · API Integration
 
 ## Endpoint
-Full URL (domain + path): `POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse` (also `GET`), auth header `Authorization: Bearer <API_KEY>`.
+Full URL (domain + path): `POST https://api.xiaoqirui.top/api/v1/media/parse` (also `GET`), auth header `Authorization: Bearer <API_KEY>`.
 Parameter `text` accepts a URL or full share text containing a URL; `url` / `link` are aliases.
 
 ## HTTP status codes (no `ok` field)
@@ -12,7 +12,7 @@ Full catalog: `GET /status-codes.json`.
 All examples read the base URL and API key from environment variables and accept any link as a CLI argument, so you can switch between localhost, a domain, or a reverse proxy without editing code:
 
 ```bash
-export API_BASE_URL="https://api.xiaoxiaoqi.xyz"   # or your self-hosted domain
+export API_BASE_URL="https://api.xiaoqirui.top"   # or your self-hosted domain
 export API_KEY="apk_your_key"
 
 node examples/nodejs/parse.mjs "paste any link or share text"
@@ -57,7 +57,7 @@ node examples/nodejs/local-player-proxy.mjs
 ## Complete runnable example (Node.js 20+, zero deps)
 
 ```bash
-export API_BASE_URL="https://api.xiaoxiaoqi.xyz"
+export API_BASE_URL="https://api.xiaoqirui.top"
 export API_KEY="apk_your_key"
 node examples/nodejs/full-example.mjs "paste any link or share text"
 ```
@@ -72,5 +72,5 @@ node examples/nodejs/full-example.mjs "paste any link or share text"
 - Webhook delivery costs credits per successful push (default 1, admin configurable); failed pushes are free.
 - Response `meta` also includes `cached`, `originalCost`, `listedCost`, `discount` (0.0001 precision), `discountSource`, `groupId`, `groupName`, `pricing`. Cache hits cost 5% of the live price; global and group discounts never stack (the higher discount wins).
 - Credit expiry: check-in 7d / invite 90d / registration 90d / plan & other 30d (admin configurable), FIFO by earliest expiry. Admin-assigned monthly plans reset on the 1st of each month.
-- Weather API: `GET https://api.xiaoxiaoqi.xyz/api/weather?dz=Guangzhou&hours=24&return=json`, also available in the site's Live Console.
+- Weather API: `GET https://api.xiaoqirui.top/api/weather?dz=Guangzhou&hours=24&return=json`, also available in the site's Live Console.
 - Proxy download: `/api/user/proxy-download/info` probes size/cost first, then `/api/user/proxy-download` streams Range chunks with multi-threading (1–10), billed per actual transferred byte, no prepayment or overcharge.

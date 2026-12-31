@@ -1,7 +1,7 @@
 # ParseFlow 调用示例
 
-> 官方完整接口地址（域名 + 路径）：`POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse`
-> 域名 `https://api.xiaoxiaoqi.xyz` + 路径 `/api/v1/media/parse`；自部署时把域名替换为你的服务地址，路径保持不变。
+> 官方完整接口地址（域名 + 路径）：`POST https://api.xiaoqirui.top/api/v1/media/parse`
+> 域名 `https://api.xiaoqirui.top` + 路径 `/api/v1/media/parse`；自部署时把域名替换为你的服务地址，路径保持不变。
 
 六种语言（py / js / ts / php / rust / java）均提供可直接复制运行的完整示例，统一以 **HTTP 状态码**判断成败（响应无 `ok` 字段，`code=0` 表示成功）。请先注册登录并在「用户中心 → API 密钥」创建密钥。
 
@@ -23,7 +23,7 @@
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
-| `API_BASE_URL` | API 域名（Base URL），与路径拼接成完整地址 | `https://api.xiaoxiaoqi.xyz` |
+| `API_BASE_URL` | API 域名（Base URL），与路径拼接成完整地址 | `https://api.xiaoqirui.top` |
 | `API_KEY` | 在用户中心创建的 `apk_` 开头密钥 | 必填 |
 | `API_SAVE_DIR` | `full-example.mjs` 输出目录 | `./parseflow-output` |
 | `API_DOWNLOAD` | `full-example.mjs` 设为 `1` 时自动下载首条媒体 | 关闭 |
@@ -32,13 +32,13 @@
 
 ## 其他接口完整地址
 
-- 批量解析：`POST https://api.xiaoxiaoqi.xyz/api/v1/media/batch`
-- 批量进度 / 导出：`GET https://api.xiaoxiaoqi.xyz/api/v1/media/batch?jobId=<jobId>&format=csv`
-- 直链诊断：`POST https://api.xiaoxiaoqi.xyz/api/v1/media/inspect`
-- 天气查询：`GET https://api.xiaoxiaoqi.xyz/api/weather?dz=广州市&hours=24&return=json`
-- 公开定价：`GET https://api.xiaoxiaoqi.xyz/api/auth/public`
-- 状态码表：`GET https://api.xiaoxiaoqi.xyz/status-codes.json`
-- 单文件 SDK 下载：`GET https://api.xiaoxiaoqi.xyz/sdk/{nodejs|typescript|php|java|rust}`
+- 批量解析：`POST https://api.xiaoqirui.top/api/v1/media/batch`
+- 批量进度 / 导出：`GET https://api.xiaoqirui.top/api/v1/media/batch?jobId=<jobId>&format=csv`
+- 直链诊断：`POST https://api.xiaoqirui.top/api/v1/media/inspect`
+- 天气查询：`GET https://api.xiaoqirui.top/api/weather?dz=广州市&hours=24&return=json`
+- 公开定价：`GET https://api.xiaoqirui.top/api/auth/public`
+- 状态码表：`GET https://api.xiaoqirui.top/status-codes.json`
+- 单文件 SDK 下载：`GET https://api.xiaoqirui.top/sdk/{nodejs|typescript|php|java|rust}`
 
 响应 `meta` 新增字段：`cached`（是否命中缓存）、`originalCost`（原价）、`listedCost`（折后实时价）、`discount`（折扣乘数，0.0001 精度）、`discountSource`（global/group/none/admin）、`groupId`、`groupName`、`pricing`（完整明细）。缓存命中按实时价 5% 扣费；全局折扣与用户组折扣不叠加，取更优。
 

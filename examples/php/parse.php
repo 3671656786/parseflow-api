@@ -1,12 +1,12 @@
 <?php
 /**
  * PHP 8.0+ 示例（已在 PHP 8.3.38 验证）
- * 完整接口地址（域名 + 路径）：POST https://api.xiaoxiaoqi.xyz/api/v1/media/parse
+ * 完整接口地址（域名 + 路径）：POST https://api.xiaoqirui.top/api/v1/media/parse
  * 用法：API_KEY=apk_xxx php examples/php/parse.php "https://www.bilibili.com/video/BV..."
  */
 declare(strict_types=1);
 
-$baseUrl = getenv('API_BASE_URL') ?: 'https://api.xiaoxiaoqi.xyz';
+$baseUrl = getenv('API_BASE_URL') ?: 'https://api.xiaoqirui.top';
 $apiKey = getenv('API_KEY') ?: 'YOUR_API_KEY';
 $text = $argv[1] ?? '粘贴分享链接或含链接文本';
 
