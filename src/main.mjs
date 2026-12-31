@@ -11,7 +11,7 @@ import { handleOpenApi } from './server/open-api.mjs';
 import { handleAuthApi } from './server/auth-api.mjs';
 import { handleUserApi } from './server/user-api.mjs';
 import { handleAdminApi } from './server/admin-api.mjs';
-import { sendJson, okEnvelope, baseUrlOf, requestId, clientIp } from './http.mjs';
+import { sendJson, okEnvelope, errEnvelope, baseUrlOf, requestId, clientIp, readTextBody } from './http.mjs';
 import { ensureTutorialZip, takeTutorialDownload } from './tutorial-download.mjs';
 import { tutorialFiles, EXTRA_TUTORIALS } from './tutorial-catalog.mjs';
 import { getApiByPath, APIS } from './registry/index.mjs';
@@ -24,6 +24,12 @@ import { startAutoBackup } from './remote-backup.mjs';
 import { dataPath } from './data-paths.mjs';
 import { runCompatMigration } from './data-compat.mjs';
 import { injectHtml, injectModule, etagOf, notModified } from './asset-version.mjs';
+import { sdkExtraSource } from './sdk-extra.mjs';
+import { getShare, qrSvg, renderSharePage, renderShareGate, unlockShare, verifyShareUnlock, shareCookieName } from './shares.mjs';
+import { resumeWebhookDeliveries } from './webhooks.mjs';
+import { startHealthScheduler } from './health-check.mjs';
+import { startReportScheduler } from './reports.mjs';
+import { handlePaymentCallback } from './payments.mjs';
 
 const WEB_DIR = path.join(ROOT, 'web');
 const MIME = {
@@ -138,6 +144,133 @@ const server = http.createServer(async (req, res) => {
       const payload = okEnvelope({ data: await buildRankings({ range }), api: 'rankings', version: VERSION, elapsedMs: 0, rid: requestId() });
       return sendJson(res, 200, payload);
     }
+    if (p.startsWith('/s/') && (req.method === 'GET' || req.method === 'POST')) {
+      const code = decodeURIComponent(p.slice(3)).replace(/\/+$/, '');
+      const cookieName = shareCookieName(code);
+      let cookieVal = '';
+      for (const part of String(req.headers.cookie || '').split(';')) {
+        const idx = part.indexOf('=');
+        if (idx < 0) continue;
+        if (part.slice(0, idx).trim() === cookieName) {
+          try { cookieVal = decodeURIComponent(part.slice(idx + 1).trim()); } catch { cookieVal = part.slice(idx + 1).trim(); }
+          break;
+        }
+      }
+      const htmlHeaders = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+      if (req.method === 'POST') {
+        let raw = '';
+        try { raw = await readTextBody(req, 4096); } catch { /* 超限按空密码处理 */ }
+        const form = new URLSearchParams(raw);
+        const r = unlockShare(code, form.get('password') || '');
+        if (!r.ok) {
+          if (r.limitReached) {
+            const page = renderSharePage({ title: '分享浏览次数已达上限' }, { notice: '分享浏览次数已达上限', noticeDesc: '该分享设置的浏览次数已用完，请联系分享者获取新的分享。' });
+            res.writeHead(410, htmlHeaders);
+            return res.end(page);
+          }
+          if (r.notFound || r.expired) {
+            const title = r.expired ? '分享已过期' : '分享不存在';
+            const page = renderSharePage({ title }, { notice: title, noticeDesc: r.expired ? '该分享链接已超过有效期，请向分享者获取新的链接。' : '该分享不存在或已被删除。' });
+            res.writeHead(r.expired ? 410 : 404, htmlHeaders);
+            return res.end(page);
+          }
+          res.writeHead(401, htmlHeaders);
+          return res.end(renderShareGate(code, { error: r.message || '访问密码错误' }));
+        }
+        const headers = { ...htmlHeaders, Location: `/s/${encodeURIComponent(r.code)}` };
+        if (r.token) headers['Set-Cookie'] = `${cookieName}=${encodeURIComponent(r.token)}; Path=/s/${encodeURIComponent(r.code)}; Max-Age=86400; HttpOnly; SameSite=Lax`;
+        res.writeHead(303, headers);
+        return res.end();
+      }
+      const unlocked = verifyShareUnlock(code, cookieVal);
+      const r = getShare(code, { unlocked });
+      if (!r.ok) {
+        if (r.needPassword) {
+          res.writeHead(401, htmlHeaders);
+          return res.end(renderShareGate(code));
+        }
+        const notice = r.limitReached ? '分享浏览次数已达上限' : r.expired ? '分享已过期' : '分享不存在';
+        const noticeDesc = r.limitReached
+          ? '该分享设置的浏览次数已用完，请联系分享者获取新的分享。'
+          : r.expired ? '该分享链接已超过有效期，请向分享者获取新的链接。' : '该分享不存在或已被删除。';
+        const page = renderSharePage({ title: notice }, { notice, noticeDesc });
+        res.writeHead(r.limitReached || r.expired ? 410 : 404, htmlHeaders);
+        return res.end(page);
+      }
+      const share = r.share;
+      const base = baseUrlOf(req);
+      const target = share.url || `${base}${share.path}`;
+      const page = renderSharePage({ ...share, views: share.views }, { baseUrl: base, qrSvgText: qrSvg(target, { pixelSize: 220 }) });
+      res.writeHead(200, htmlHeaders);
+      return res.end(page);
+    }
+    if (p.startsWith('/api/share/')) {
+      const m = /^\/api\/share\/([A-Za-z0-9]+)(\/qr\.svg)?$/.exec(p);
+      if (!m) return sendJson(res, 404, { code: 40401, message: '分享不存在', requestId: requestId(), data: null });
+      if (m[2]) {
+        const r = getShare(m[1], { countView: false, unlocked: true });
+        if (!r.ok) {
+          const st = r.expired || r.limitReached ? 410 : 404;
+          return sendJson(res, st, { code: st === 410 ? 41001 : 40401, message: r.message, requestId: requestId(), data: null });
+        }
+        const target = r.share.url || `${baseUrlOf(req)}${r.share.path}`;
+        const svg = qrSvg(target, { pixelSize: Math.min(600, Math.max(120, Number(url.searchParams.get('size')) || 220)) });
+        return sendCached(req, res, 200, 'image/svg+xml; charset=utf-8', Buffer.from(svg, 'utf8'), 'public, max-age=3600');
+      }
+      if (req.method !== 'GET') return sendJson(res, 405, { code: 40501, message: '仅支持 GET', requestId: requestId(), data: null });
+      const r = getShare(m[1], { countView: false, password: url.searchParams.get('password') || '' });
+      if (!r.ok) {
+        if (r.needPassword) return sendJson(res, 403, { code: 40305, message: '该分享需要访问密码，请通过 ?password= 提供', requestId: requestId(), data: { needPassword: true } });
+        if (r.limitReached) return sendJson(res, 410, { code: 41002, message: '分享浏览次数已达上限', requestId: requestId(), data: { limitReached: true } });
+        return sendJson(res, r.expired ? 410 : 404, { code: r.expired ? 41001 : 40401, message: r.message, requestId: requestId(), data: null });
+      }
+      const base = baseUrlOf(req);
+      const payload = okEnvelope({
+        data: {
+          ...r.share,
+          shareUrl: `${base}${r.share.path}`,
+          qrUrl: `${base}/api/share/${r.share.code}/qr.svg`,
+        },
+        api: 'share.get', version: VERSION, elapsedMs: 0, rid: requestId(),
+      });
+      return sendJson(res, 200, payload);
+    }
+    if (p.startsWith('/api/payments/callback/')) {
+      const rid = requestId();
+      const method = (req.method || 'GET').toUpperCase();
+      if (method !== 'POST') {
+        return sendJson(res, 405, { code: 40501, message: '支付回调仅支持 POST', requestId: rid, data: null });
+      }
+      const channel = decodeURIComponent(p.slice('/api/payments/callback/'.length)).replace(/\/+$/, '').toLowerCase();
+      let rawBody = '';
+      try {
+        rawBody = await readTextBody(req, 64 * 1024);
+      } catch (e) {
+        return sendJson(res, e.status || 400, errEnvelope({ code: 40003, message: e.message || '请求体读取失败', rid }));
+      }
+      let payload = {};
+      try {
+        payload = rawBody.trim() ? JSON.parse(rawBody) : {};
+      } catch {
+        return sendJson(res, 400, errEnvelope({ code: 40003, message: '请求体不是合法 JSON', rid }));
+      }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return sendJson(res, 400, errEnvelope({ code: 40003, message: '请求体必须是 JSON 对象', rid }));
+      }
+      const r = handlePaymentCallback(channel, {
+        rawBody, payload,
+        signature: req.headers['x-pay-signature'] || req.headers['x-signature'] || '',
+        ip: clientIp(req),
+      });
+      if (!r.ok) {
+        const code = r.status === 401 ? 40110 : r.status === 403 ? 40310 : r.status === 404 ? 40401 : 40001;
+        return sendJson(res, r.status || 400, errEnvelope({ code, message: r.message, rid, data: r.order || null }));
+      }
+      return sendJson(res, 200, okEnvelope({
+        data: r,
+        api: 'payments.callback', version: VERSION, elapsedMs: 0, rid, message: r.message || 'ok',
+      }));
+    }
     if (p === '/api/downloads/tutorials') {
       if (req.method !== 'GET') {
         return sendJson(res, 405, { code: 40501, message: '仅支持 GET', requestId: requestId(), data: null });
@@ -191,12 +324,15 @@ const server = http.createServer(async (req, res) => {
       return sendCached(req, res, 200, 'application/json; charset=utf-8',
         Buffer.from(JSON.stringify(payload), 'utf8'), REVALIDATE, { 'Vary': 'Origin' });
     }
-    const sdkMatch = /^\/sdk\/(nodejs|typescript|php|java|rust|cpp)$/.exec(p);
+    const sdkMatch = /^\/sdk\/(nodejs|typescript|php|java|rust|cpp|go|csharp|kotlin)$/.exec(p);
     if (sdkMatch) {
       const lang = sdkMatch[1];
-      const ext = ({ nodejs: 'mjs', typescript: 'ts', php: 'php', java: 'java', rust: 'rs', cpp: 'cpp' })[lang];
+      const ext = ({ nodejs: 'mjs', typescript: 'ts', php: 'php', java: 'java', rust: 'rs', cpp: 'cpp', go: 'go', csharp: 'cs', kotlin: 'kt' })[lang];
+      const source = ['go', 'csharp', 'kotlin'].includes(lang)
+        ? sdkExtraSource(lang, baseUrlOf(req))
+        : sdkSource(lang, baseUrlOf(req));
       return sendCached(req, res, 200, 'text/plain; charset=utf-8',
-        Buffer.from(sdkSource(lang, baseUrlOf(req)), 'utf8'), REVALIDATE, {
+        Buffer.from(source, 'utf8'), REVALIDATE, {
           'Content-Disposition': `attachment; filename="parseflow-${lang}.${ext}"`,
         });
     }
@@ -244,6 +380,12 @@ const migratedFreePlan = migrateFreePlanForUsers();
 if (migratedFreePlan) console.log(`[INFO] 已为 ${migratedFreePlan} 个存量用户补发免费套餐月度积分`);
 loadTasks();
 startAutoBackup();
+// 恢复进程重启前未完成的 Webhook 投递（重试队列持久化）
+resumeWebhookDeliveries();
+// 直链健康巡检定时任务（按后台配置间隔抽样验证各平台直链可用性）
+startHealthScheduler();
+// 用量报表订阅邮件定时发送（每小时检查到期订阅）
+startReportScheduler();
 // Redis 开启时启动批量任务队列 worker（未开启自动空转，不影响本地队列）
 startQueueWorker();
 // 未启用 Redis 时：验证码存本地数据库表，定期清理过期行（每 10 分钟）

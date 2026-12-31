@@ -14,6 +14,12 @@ import { ledger } from '../billing.mjs';
 import { publicApiList } from '../registry/index.mjs';
 import { getUptimeMs } from '../uptime.mjs';
 import { activeDiscounts, bestDiscount, priceBreakdown } from '../pricing.mjs';
+import { inspectLogin, freezeSessionByToken } from '../login-security.mjs';
+import { bindAffiliate, findAffiliateByCode } from '../affiliate.mjs';
+import { publicCampaigns } from '../campaigns.mjs';
+import { publicPaymentConfig } from '../payments.mjs';
+import { transferConfig } from '../transfers.mjs';
+import { listWebhookEvents } from '../webhooks.mjs';
 
 function setSessionCookie(res, token) {
   res.setHeader('Set-Cookie', `ap_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
@@ -53,6 +59,16 @@ export async function handleAuthApi(req, res, url) {
           ? s.announcements
           : (s.announcement ? [{ id: 'legacy', title: '站点公告', content: s.announcement, createdAt: 0 }] : []),
         smtpConfigured: smtpConfig().enabled,
+        campaigns: publicCampaigns(),
+        recharge: publicPaymentConfig(),
+        affiliate: {
+          enabled: s.affiliateEnabled !== false,
+          rate: Math.max(0, Math.min(1, Number(s.affiliateRate) || 0)),
+          withdrawMin: Number(s.affiliateWithdrawMin) || 0,
+        },
+        transfer: transferConfig(),
+        aiSummaryEnabled: s.aiSummaryEnabled !== false,
+        webhookEvents: listWebhookEvents(),
         apis: publicApiList(),
         uptimeSeconds: Math.floor(getUptimeMs() / 1000),
         pricing: {
@@ -176,6 +192,14 @@ export async function handleAuthApi(req, res, url) {
       if (!inviter) return send(400, errEnvelope({ code: 40006, message: '邀请码无效，请核对后重试', rid }));
     }
 
+    // 分销推广码：可选；填写后新用户与推广者建立绑定关系（后续消费按比例返佣）
+    const affiliateInput = String(body.affiliateCode || body.ref || '').trim();
+    let affiliateAcc = null;
+    if (affiliateInput) {
+      affiliateAcc = findAffiliateByCode(affiliateInput);
+      if (!affiliateAcc) return send(400, errEnvelope({ code: 40007, message: '推广码无效，请核对后重试', rid }));
+    }
+
     try {
       const user = createUser({
         username: body.username, password: body.password, email, emailVerified: true,
@@ -198,6 +222,12 @@ export async function handleAuthApi(req, res, url) {
         if (rewardInviter > 0) ledger(inviter.id, rewardInviter, `邀请好友注册：${user.username}`, user.username);
         updateUser(inviter.id, { invitedCount: (Number(inviter.invitedCount) || 0) + 1 });
       }
+      let affiliateInfo = null;
+      if (affiliateAcc) {
+        const bound = bindAffiliate(user.id, affiliateInput);
+        if (bound.ok) affiliateInfo = { code: bound.code, inviter: bound.inviter };
+        audit({ action: 'affiliate.bind', target: user.username, result: bound.ok ? bound.code : 'failed', ip: clientIp(req) });
+      }
       const token = signSessionToken(user.id);
       setSessionCookie(res, token);
       await sessionCreate(token, user.id);
@@ -207,7 +237,8 @@ export async function handleAuthApi(req, res, url) {
         data: {
           token,
           user: publicUserView(fresh),
-          rewards: { base: baseCredits, inviteExtra, total: fresh.credits, invitedBy: inviter ? inviter.username : '' },
+          rewards: { base: baseCredits, inviteExtra, total: fresh.credits, invitedBy: inviter ? inviter.username : '', affiliate: affiliateInfo ? affiliateInfo.inviter : '' },
+          affiliate: affiliateInfo,
         },
         api: 'auth.register', version: '1.0', elapsedMs: 0, rid,
       }));
@@ -232,11 +263,49 @@ export async function handleAuthApi(req, res, url) {
     clearFailedLogin(ip);
     ensureInviteCode(user);
     updateUser(user.id, { lastLoginAt: Date.now() });
+    // 异常登录检测：新 IP / 新设备生成告警并按配置发送含一键冻结链接的邮件（不阻塞登录）
+    let loginInspect = null;
+    try {
+      loginInspect = await inspectLogin(user, { ip, userAgent: String(req.headers['user-agent'] || ''), now: Date.now() });
+    } catch { /* 告警检测失败不影响登录 */ }
     const token = signSessionToken(user.id);
     setSessionCookie(res, token);
     await sessionCreate(token, user.id);
     audit({ action: 'auth.login', target: user.username, ip });
-    return send(200, okEnvelope({ data: { token, user: publicUserView(getUserByName(user.username)) }, api: 'auth.login', version: '1.0', elapsedMs: 0, rid }));
+    return send(200, okEnvelope({
+      data: {
+        token,
+        user: publicUserView(getUserByName(user.username)),
+        security: {
+          newIp: Boolean(loginInspect?.newIp),
+          newDevice: Boolean(loginInspect?.newDevice),
+          alertId: loginInspect?.alert?.id || '',
+          alertEmailSent: Boolean(loginInspect?.alert?.emailSent),
+        },
+      },
+      api: 'auth.login', version: '1.0', elapsedMs: 0, rid,
+    }));
+  }
+
+  // 异常登录告警邮件中的一键冻结链接（GET 打开；令牌一次性，冻结后此前签发的全部会话立即失效）
+  if (path === '/api/auth/login-alert/freeze' && method === 'GET') {
+    const token = String(url.searchParams.get('token') || '').trim();
+    const alertId = String(url.searchParams.get('id') || '').trim();
+    const r = freezeSessionByToken(token, alertId);
+    const title = r.ok ? (r.already ? '会话已冻结' : '已冻结全部会话') : '冻结链接无效';
+    const desc = r.ok
+      ? (r.already
+        ? `账号 ${r.alert?.username || ''} 的此次告警已处理，全部旧会话均已失效。`
+        : `账号 ${r.username || ''} 此前签发的全部登录会话已立即失效，请使用新密码重新登录；如非本人操作，建议尽快修改密码并开启 2FA。`)
+      : '该冻结链接无效或已使用，请登录用户中心 → 登录安全 手动冻结全部会话。';
+    const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · ParseFlow</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f3ec;font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1d2b25;padding:24px}.card{max-width:520px;background:#fffdf8;border:1px solid #e8dfd0;border-radius:18px;padding:28px;box-shadow:0 16px 44px rgba(31,77,61,.08)}h1{margin:0 0 12px;font-size:22px;color:${r.ok ? '#1f4d3d' : '#9a3b2f'}}p{margin:0 0 14px;color:#4b5a53}a{display:inline-block;margin-top:6px;padding:10px 18px;border-radius:10px;background:#1f4d3d;color:#fff;text-decoration:none;font-size:14px}.tip{font-size:12.5px;color:#7a8a83}</style></head><body><div class="card"><h1>${title}</h1><p>${desc}</p><p class="tip">如非本人登录，请立即修改密码并检查 API Key 与 Webhook 配置。</p><a href="/">返回 ParseFlow 首页</a></div></body></html>`;
+    res.writeHead(r.ok ? 200 : 400, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Request-Id': rid,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.end(html);
   }
 
   if (path === '/api/auth/logout' && method === 'POST') {

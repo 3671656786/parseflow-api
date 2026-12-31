@@ -7,8 +7,10 @@ const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
 export function signSessionToken(userId) {
   const user = getUserById(userId);
+  // iat 必须晚于最近一次会话冻结时间，确保冻结后重新登录签发的新会话立即可用
+  const iat = Math.max(Date.now(), Number(user?.sessionFrozenAt || 0) + 1);
   const payload = Buffer.from(JSON.stringify({
-    uid: userId, exp: Date.now() + TOKEN_TTL_MS, pv: Number(user?.passwordChangedAt || 0),
+    uid: userId, iat, exp: Date.now() + TOKEN_TTL_MS, pv: Number(user?.passwordChangedAt || 0),
   })).toString('base64url');
   const sig = createHmac('sha256', getServerSecret()).update(payload).digest('base64url');
   return `${payload}.${sig}`;
@@ -30,6 +32,9 @@ export function verifySessionToken(token) {
     if (!user?.enabled) return null;
     // 密码重置后旧会话立即失效，必须用新密码重新登录
     if (Number(user.passwordChangedAt || 0) && Number(data.pv || 0) !== Number(user.passwordChangedAt)) return null;
+    // 异常登录告警：一键冻结会话后，冻结时间之前签发的会话全部失效
+    const frozenAt = Number(user.sessionFrozenAt || 0);
+    if (frozenAt && Number(data.iat || 0) <= frozenAt) return null;
     return user;
   } catch {
     return null;

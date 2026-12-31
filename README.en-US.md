@@ -14,6 +14,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 - 🔗 **Multi-platform parsing**: 8 built-in platforms + 42 local extended platforms ported per-parser from the official Python `ucmao/media-parser` (185-domain official detection catalog, short-link resolution, official field semantics)
 - 🧩 **Share-text input**: pass an entire share message containing a URL; the link is extracted automatically
 - 🛡️ **Complete SaaS ops**: landing demo page, user center, admin console, registration/login, API keys, credit billing, 3-tier QPS rate limiting, call logs
+- 🚀 **Growth & open-platform features**: affiliate commission & withdrawal, credit transfers, limited-time campaigns & discounts, multi-currency top-up orders with signed payment-gateway callbacks, Go / C# / Kotlin SDKs, OpenAPI 3.1 (with `webhooks` and `X-Sandbox` parameter) plus in-page online debugging, `X-Sandbox` dry-run mode, Webhook event center (5 events, retries & replay), usage reports (JSON / CSV / PDF and scheduled email subscription), direct-link health checks, suspicious-login alerts & session freeze, audio/subtitle extraction, AI summaries, batch job center (txt/csv lists, persisted progress, ZIP export), and short-link shares with optional access password / view limit and QR codes
 - 📚 **Built-in API docs**: full reference, runnable Python / JavaScript / TypeScript / PHP / Rust / Java / C++ examples + cURL, live playground
 - ▶️ **In-page playback**: results play directly from the CDN in the browser (no server relay); Bilibili uses the official embed player, other platforms stream directly; for 403 hotlink-protected CDN links use `examples/nodejs/local-player-proxy.mjs` as a local-only proxy
 - ⬇️ **Browser-direct download + original proxy**: parse results offer **browser-direct download** — the browser requests the CDN directly with **zero server bandwidth**, charged a **0.1 credit/MB** service fee by file size; the original **proxy download** is retained — relayed by the server at 1 credit/MB charged live by actual bytes, with multi-threading, resume, and pay-only-for-transferred-bytes on failure; when hotlink (Referer) protection is detected it automatically switches to proxy download so the file stays downloadable
@@ -184,7 +185,7 @@ Error codes: `40001–40003` bad request · `40101` invalid key · `40301–4030
 | Java 11+ | `examples/java/ParseFlowClient.java` | `javac examples/java/ParseFlowClient.java && java -cp examples/java ParseFlowClient "link"` |
 | C++ 17 | `examples/cpp/parse.cpp` | `cd examples/cpp && make && ./parseflow-parse "link"` |
 
-Set `API_BASE_URL=https://api.xiaoqirui.top` and `API_KEY=apk_YOUR_KEY`. All seven languages plus cURL are also copy-paste ready in **API Docs → Examples** on the website, with single-file SDKs at `/sdk/{nodejs|typescript|php|java|rust|cpp}`. See `使用教程/en/03-Java-Rust.md`.
+Set `API_BASE_URL=https://api.xiaoqirui.top` and `API_KEY=apk_YOUR_KEY`. All seven languages plus cURL are also copy-paste ready in **API Docs → Examples** on the website, with single-file SDKs at `/sdk/{nodejs|typescript|php|java|rust|cpp|go|csharp|kotlin}` (plus Go / C# / Kotlin and in-page OpenAPI 3.1 debugging). See `使用教程/en/03-Java-Rust.md`.
 
 ## kakake Plugin Adapter
 
@@ -271,7 +272,7 @@ The platform uses a declarative registry; start from `src/registry/api-template.
 ## Tests
 
 ```bash
-npm test          # Functional & integration tests (67 cases)
+npm test          # Functional & integration tests (189 cases)
 npm run stress    # High-concurrency stress test, verified up to 1000 concurrent requests
 ```
 

@@ -528,11 +528,34 @@ export const DEFAULT_SETTINGS = {
   defaultQps: 30,
   globalQps: 600,
   creditCostPerCall: 1,
-  apiCosts: { 'media.parse': 1, 'media.batch': 2, 'media.inspect': 1 },
+  apiCosts: {
+    'media.parse': 1, 'media.batch': 2, 'media.inspect': 1,
+    'media.audio': 1, 'media.summarize': 1, 'media.share': 0,
+  },
   // 按平台单独定价（键为平台名称，如 '抖音'、'快手'）；未配置的平台回退接口基础积分
   platformCosts: {},
   // Webhook 推送：每条成功推送消耗的积分（管理员可修改，0 = 免费）
   webhookCostPerDelivery: 1,
+  // 多货币充值
+  rechargeEnabled: true,
+  // 分销返佣：下级消费返佣比例（0-1）与提现门槛（积分）
+  affiliateEnabled: true,
+  affiliateRate: 0.1,
+  affiliateWithdrawMin: 100,
+  // 积分转赠：手续费比例（0-0.5）、单日转出上限（0 = 不限）与单次最小额
+  transferEnabled: true,
+  transferFeeRate: 0.01,
+  transferDailyLimit: 1000,
+  transferMin: 1,
+  // 直链健康巡检
+  healthCheckEnabled: true,
+  healthCheckIntervalMin: 30,
+  healthCheckSampleSize: 3,
+  healthAlertSuccessRate: 0.5,
+  // AI 内容摘要（平台托管通道，用户无需自备密钥；未配置远端时走本地摘要）
+  aiSummaryEnabled: true,
+  // 用量报表订阅邮件定时发送
+  reportSchedulerEnabled: true,
   strictCredits: true,
   // 用户组 / 折扣 / 缓存价 / 代理下载
   groups: [],
@@ -592,15 +615,20 @@ const CREDIT_SETTINGS = new Set([
   'defaultCredits', 'creditCostPerCall', 'webhookCostPerDelivery',
   'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax',
   'cacheCostFactor', 'proxyCreditPerMB', 'directCreditPerMB', 'freePlanCredits',
+  'affiliateRate', 'affiliateWithdrawMin', 'transferFeeRate', 'transferDailyLimit', 'transferMin',
+  'healthAlertSuccessRate',
 ]);
 const NUMERIC_SETTINGS = new Set([
   'dailyRegisterLimit', 'defaultCredits', 'defaultQps', 'globalQps', 'creditCostPerCall', 'webhookCostPerDelivery', 'lowCreditAlert',
   'autoBanThreshold', 'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax',
   'emailCooldownSeconds', 'emailHourlyLimit', 'ipEmailHourlyLimit', 'emailCodeTtlMinutes', 'emailCodeMaxAttempts',
   'autoBanDurationMs', 'proxyMaxMB', 'directCreditPerMB',
+  'affiliateRate', 'affiliateWithdrawMin', 'transferFeeRate', 'transferDailyLimit', 'transferMin',
+  'healthCheckIntervalMin', 'healthCheckSampleSize', 'healthAlertSuccessRate',
 ]);
 const BOOLEAN_SETTINGS = new Set([
   'apiEnabled', 'homepageEnabled', 'demoEnabled', 'registrationEnabled', 'strictCredits', 'checkinEnabled',
+  'rechargeEnabled', 'affiliateEnabled', 'transferEnabled', 'healthCheckEnabled', 'aiSummaryEnabled', 'reportSchedulerEnabled',
 ]);
 
 function emptyDb() {
@@ -1136,6 +1164,8 @@ export function createUser({ username, password, role = 'user', email = '', emai
     defaultKeyRateLimit: 0,
     inviteCode: generateInviteCode(),
     invitedBy: String(invitedBy || ''),
+    affiliateBy: '',
+    affiliateByUserId: '',
     invitedCount: 0,
     plan: {
       id: 'free', name: '免费套餐', price: 0,
@@ -1208,6 +1238,7 @@ export function publicUserView(u) {
     defaultKeyRateLimit: u.defaultKeyRateLimit || 0,
     inviteCode: u.inviteCode || '',
     invitedBy: u.invitedBy || '',
+    affiliateBy: u.affiliateBy || '',
     invitedCount: u.invitedCount || 0,
     createdAt: u.createdAt,
     lastLoginAt: u.lastLoginAt,
@@ -1935,7 +1966,13 @@ export function clearProxyTasks(userId) {
 /* ───────────── 站点设置 ───────────── */
 
 export function getSettings() {
-  return { ...DEFAULT_SETTINGS, ...(db().settings || {}) };
+  const raw = db().settings || {};
+  return {
+    ...DEFAULT_SETTINGS,
+    ...raw,
+    // 新增接口定价键（如 media.audio / media.summarize）在旧数据中不存在时自动补齐
+    apiCosts: { ...DEFAULT_SETTINGS.apiCosts, ...(raw.apiCosts || {}) },
+  };
 }
 
 export function updateSettings(patch) {

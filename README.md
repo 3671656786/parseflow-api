@@ -24,6 +24,7 @@
 - ⬆️ **一键脚本**：Windows / Linux 双端 `install.*` 与 `onekey.*`，Linux 注册系统命令 `apikzt`
 - 🌏 **跨系统与反代**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真实 IP 识别（防伪造）
 - 📦 **完整运营能力**：批量解析队列、直链诊断（零流量代理）、OpenAPI / Postman / SDK、套餐与积分流水、Webhook 回调、统计看板、Key 精细化权限、热点缓存与并发控制、定时监控、自愿开启的 2FA 与审计、注册邮箱验证码
+- 🚀 **增长与开放能力**：分销返佣与提现、积分转赠、限时活动与折扣、多货币充值订单与支付网关验签回调、Go / C# / Kotlin SDK、OpenAPI 3.1（含 `webhooks` 与 `X-Sandbox` 参数）与文档页在线调试、`X-Sandbox` 沙箱调用、Webhook 事件订阅中心（5 类事件、失败重试与重放）、用量报表（JSON / CSV / PDF 与定时邮件订阅）、直链健康巡检、异常登录告警与会话冻结、音频 / 字幕提取、AI 内容摘要、批量任务中心（txt / csv 清单、进度持久化、ZIP 导出）、解析结果短链分享（可选访问密码 / 浏览上限）与二维码
 - 💾 **远程自动备份**：每天凌晨 04:00 自动备份 1 次（时间/保留份数可改，默认保留 14 份），支持远端目录 / WebDAV / S3 兼容存储 / SSH 密钥同步，后台可一键测试与修改
 - 🗄️ **SQLite 历史归档（可选，默认开启）**：调用日志 / 积分流水 / 审计完整历史旁路归档到 `data/core/archive.db`（Node 22.5+ 内置零依赖），主存储保持权威、保留策略不变；批量异步写入不影响解析性能，Node 版本过低或出错自动禁用降级，备份前自动合并 WAL
 - 🚀 **可选 Redis 统一加速（总开关 `OTP_REDIS_ENABLED`）**：开启后验证码、解析结果热点缓存、QPS/限流计数、登录会话（登出/失效即时生效）、批量任务队列与实时排行榜全部接入 Redis 并在多实例间共享；默认关闭使用本地实现，Redis 临时不可用自动熔断并回退本地，不影响正常使用
@@ -181,6 +182,49 @@ curl -X POST https://api.xiaoqirui.top/api/v1/media/parse \
 
 错误码：`40001/40002/40003` 参数错误 · `40101` 密钥无效 · `40301–40304` 禁用/积分不足/黑名单 · `42201–42203` 解析失败 · `42901–42903` 三级限流 · `50300` 总开关关闭。
 
+### 媒体扩展接口与沙箱
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /api/v1/media/parse` | 多平台媒体解析（已有） |
+| `POST /api/v1/media/inspect` | 直链诊断（HEAD/Range 探测，零流量代理） |
+| `POST /api/v1/media/audio` | 音频与字幕提取（按平台源数据返回，部分平台无独立音频流返回 `42205`） |
+| `POST /api/v1/media/summarize` | AI 内容摘要（未配置模型自动回退本地抽取式摘要） |
+| `POST /api/v1/media/share` | 用标题 / 直链 / 描述等真实字段生成短链分享（不触发解析） |
+| `POST /api/v1/media/batch` | 批量解析任务（`items` 数组，202 受理，配合任务中心查询与导出） |
+
+- **沙箱模式**：请求头 `X-Sandbox: true`、查询参数 `?sandbox=true` 或请求体 `sandbox: true` 任一命中即可。跳过积分预检与扣费，**不消耗 QPS 与单 Key 单日额度**（响应头 `X-RateLimit-Sandbox: skipped`），返回结构一致的模拟数据：`meta.creditsCost = 0`、`data.sandbox = true`，响应头 `X-ParseFlow-Sandbox: true`；真实参数校验（如空请求体）仍会返回 400。
+- **接口计费**：`apiCosts` 新增 `media.audio`、`media.summarize`、`media.share`、`media.batch`、`media.inspect` 独立定价，后台「全局设置 → 接口计费」可逐项修改；`/api/auth/public` 与 OpenAPI 3.1 自动反映。
+
+### 用户中心与后台新接口速查
+
+| 模块 | 用户接口 | 管理后台接口 |
+| --- | --- | --- |
+| 分销返佣 | `GET /api/user/affiliate`、`POST /api/user/affiliate/bind`、`POST /api/user/affiliate/withdraw` | `GET /admin/api/affiliate`、`POST /admin/api/affiliate/settings` |
+| 积分转赠 | `GET /api/user/transfers`、`POST /api/user/transfer` | `GET /admin/api/transfers` |
+| 多货币充值 | `GET /api/user/recharges`、`POST /api/user/recharge`、`POST /api/user/recharge/:id/cancel` | `GET /admin/api/orders`、`POST /admin/api/orders/:id/confirm`、`GET/POST /admin/api/payments/config`（公开回调 `POST /api/payments/callback/:channel`） |
+| 限时活动 | 公开摘要见 `GET /api/auth/public` | `GET/POST/DELETE /admin/api/campaigns` |
+| Webhook 事件中心 | `GET /api/user/webhook-events`、`CRUD /api/user/webhooks`、`GET /api/user/webhook-deliveries`、`POST /api/user/webhook-deliveries/:id/replay` | `GET /admin/api/webhook-deliveries`、`POST /admin/api/webhook-deliveries/prune` |
+| 用量报表 | `GET /api/user/reports?period=daily\|weekly\|monthly\|yearly&format=json\|csv\|pdf`、`GET/POST /api/user/reports/pref` | `GET /admin/api/reports`、`POST /admin/api/reports/run` |
+| 登录安全 | `GET /api/user/security/login-alerts`、`POST /api/user/security/freeze-sessions` | `GET /admin/api/ops/login-alerts`、`POST /admin/api/ops/login-alerts/freeze` |
+| 直链巡检 | — | `GET /admin/api/ops/health`、`POST /admin/api/ops/health/check` |
+| 批量任务中心 | `GET/POST /api/user/batch/jobs`、`GET /api/user/batch/jobs/:id`、`GET /api/user/batch/jobs/:id/export?format=zip\|csv\|json` | `GET /admin/api/batch/jobs` |
+| 短链分享 | `GET/POST /api/user/shares`（支持 `password` / `maxViews`）、`DELETE /api/user/shares/:code` | —（公开访问 `/s/:code`、`/api/share/:code`、二维码 `/api/share/:code/qr.svg`） |
+| 多语言 SDK | `GET /sdk/{nodejs\|typescript\|php\|java\|rust\|cpp\|go\|csharp\|kotlin}` | — |
+| 开放规范 | `GET /openapi.json`（OpenAPI 3.1.0，含 `webhooks`、`components.securitySchemes.ApiKeyAuth`） | — |
+
+**Webhook 事件**：`parse.success`、`parse.failed`、`credits.changed`、`key.alert`、`task.changed`；每次投递带 `X-ParseFlow-Event` 与 HMAC `X-ParseFlow-Signature` 头，失败按 `WEBHOOK_RETRY_BASE_MS`（默认 1000ms，间隔 base / base×5 / base×30，最多 4 次尝试）退避重试，成功与失败记录均可在用户中心 / 后台重放。`credits.changed` 由积分入账触发，内部记账使用 `silent` 标志避免递归派发。
+
+**限时活动**：`type: 'bonus'` 对正向积分入账按 `multiplier` 加成（兑换码 / 邀请码入账返回 `entry.bonusExtra`，余额同时增加），可选 `sources`（`checkin` / `invite` / `register` / `plan` / `redeem` / `other`）限定只对指定来源生效，留空表示全部正向来源；`type: 'discount'` 按接口（`apiIds`）与平台（`platforms`）覆盖折扣，`pricing.priceBreakdown` 返回 `discount / discountSource: 'campaign' / listedCost`，公开价格与真实扣费同源。
+
+**支付网关回调**：在后台「充值订单 → 支付币种与渠道配置」为渠道填写「回调密钥」后，网关可向 `POST /api/payments/callback/:channel` 发送 JSON：`{ orderId, amount, tradeNo, status: "paid", sign }`。`sign` 为使用该渠道回调密钥对 `orderId|amount|tradeNo|status` 计算的 HMAC-SHA256 十六进制摘要（可带 `sha256=` 前缀）；也支持对原始请求体签名并通过 `X-Pay-Signature` 请求头传递。验签通过、订单渠道一致且金额匹配时自动确认到账并开通套餐；重复回调幂等返回 `alreadyPaid: true`，不重复发放积分。未配置回调密钥的渠道无法使用该入口（403），公开充值配置不会返回密钥。
+
+**短链分享保护**：创建分享（或 `media.share`）可选传 `password`（最长 64 位，加盐 scrypt 存储）与 `maxViews`（0 表示不限）。带密码的 `/s/:code` 首次访问返回密码输入页（不泄露标题/直链），提交正确密码后写入按分享隔离的 HttpOnly 解锁 Cookie；`/api/share/:code` 可通过 `?password=` 访问，未授权返回 `40305`；超过浏览次数返回 `41002`（页面 410）。二维码生成不校验密码也不计入浏览次数，只有 `/s/:code` 页面访问才累加浏览数。
+
+**直链健康巡检**：只保留最近 7 天内的解析直链样本（自动淘汰过期样本），每条探测超时 6 秒，避免失效直链长期污染平台健康度。
+
+**环境变量补充**：`WEBHOOK_RETRY_BASE_MS`（Webhook 重试基础延迟）；`AI_SUMMARY_API_URL`、`AI_SUMMARY_API_KEY`、`AI_SUMMARY_MODEL`、`AI_SUMMARY_TIMEOUT_MS`（OpenAI 兼容 `/chat/completions`，留空使用本地摘要）。返佣比例 / 门槛、转赠费率 / 日限额、充值开关与支付配置、巡检开关等运营参数均保存在后台设置中，无需重启。
+
 ## 七语言调用示例（均可直接复制运行、已实测通过）
 
 | 语言 | 文件 | 运行命令 |
@@ -193,7 +237,7 @@ curl -X POST https://api.xiaoqirui.top/api/v1/media/parse \
 | Java | `examples/java/ParseFlowClient.java` | `javac examples/java/ParseFlowClient.java && java -cp examples/java ParseFlowClient "链接"` |
 | C++ 17 | `examples/cpp/parse.cpp` | `cd examples/cpp && make && ./parseflow-parse "链接"` |
 
-统一设置 `API_BASE_URL=https://api.xiaoqirui.top` 与 `API_KEY=apk_你的密钥`；网站「API 文档 → 完整示例」也提供七语言完整代码一键复制，并支持 `/sdk/{nodejs|typescript|php|java|rust|cpp}` 单文件下载。详见 `使用教程/03-Java与Rust接入.md`。
+统一设置 `API_BASE_URL=https://api.xiaoqirui.top` 与 `API_KEY=apk_你的密钥`；网站「API 文档 → 完整示例」也提供七语言完整代码一键复制，并支持 `/sdk/{nodejs|typescript|php|java|rust|cpp|go|csharp|kotlin}` 单文件下载（新增 Go / C# / Kotlin 与 OpenAPI 3.1 文档页在线调试）。详见 `使用教程/03-Java与Rust接入.md`。
 
 ## 咔咔珂（kakake）插件适配
 
@@ -241,6 +285,11 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 | `API_PLATFORM_TRUSTED_PROXIES` | 空 | 可信 Nginx 代理 IP/CIDR |
 | `API_PLATFORM_PUBLIC_URL` | 按请求 Host | 文档展示的对外地址（线上部署示例 `https://api.xiaoqirui.top`） |
 | `API_PLATFORM_DATA_DIR` | `./data` | 数据目录 |
+| `WEBHOOK_RETRY_BASE_MS` | `1000` | Webhook 失败重试基础延迟（毫秒），间隔 base / base×5 / base×30，最多 4 次尝试 |
+| `AI_SUMMARY_API_URL` | 空 | OpenAI 兼容 `/chat/completions` 地址；留空使用本地抽取式摘要 |
+| `AI_SUMMARY_API_KEY` | 空 | 外部摘要模型密钥 |
+| `AI_SUMMARY_MODEL` | `gpt-4o-mini` | 外部摘要模型名称 |
+| `AI_SUMMARY_TIMEOUT_MS` | `15000` | 外部摘要调用超时（毫秒），失败自动回退本地摘要 |
 
 ## 静态资源缓存策略
 
@@ -276,7 +325,7 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 ## 测试
 
 ```bash
-npm test          # 功能与集成测试（67 项）
+npm test          # 功能与集成测试（189 项）
 npm run stress    # 高并发压力测试，最高已测试 1000 并发
 ```
 

@@ -1,5 +1,6 @@
 /** 用户组 / 全局折扣 / 缓存价 / 价格明细（全局与用户组折扣不叠加，取更优） */
 import { roundCredits, effectiveCost } from './store.mjs';
+import { activeCampaignDiscounts } from './campaigns.mjs';
 
 export const DEFAULT_GROUP_ID = 'default';
 export const DEFAULT_GROUP = Object.freeze({
@@ -141,6 +142,15 @@ export function bestDiscount(settings, user = null, apiId = '', now = Date.now()
     }
     if (d.apiIds.length && apiId && !d.apiIds.includes(apiId)) continue;
     list.push({ multiplier: d.multiplier, source: 'global', discountId: d.id, label: d.name || `全局 ${fmtDiscount(d.multiplier)}` });
+  }
+  // 限时折扣活动（与用户组/全局折扣不叠加，统一取最优）
+  for (const d of activeCampaignDiscounts(now)) {
+    if (d.platforms.length) {
+      if (!pName && !pKey) continue;
+      if (!d.platforms.includes(pName) && !d.platforms.includes(pKey)) continue;
+    }
+    if (d.apiIds.length && apiId && !d.apiIds.includes(apiId)) continue;
+    list.push({ multiplier: d.multiplier, source: 'campaign', discountId: d.id, campaignId: d.id, label: d.name || `限时活动 ${fmtDiscount(d.multiplier)}` });
   }
   list.sort((a, b) => a.multiplier - b.multiplier);
   return list[0] || { multiplier: 1, source: 'none', label: '' };

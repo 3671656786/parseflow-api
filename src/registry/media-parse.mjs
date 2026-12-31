@@ -11,6 +11,9 @@ import { UCMao_PLATFORMS } from './ucmao-catalog.mjs';
 import { cacheGet, cacheSet, cacheKey, withPlatformSlot } from '../cache.mjs';
 import { dispatchWebhooks } from '../webhooks.mjs';
 import { withVideoSizeMb } from '../video-size.mjs';
+import { recordHealthSample } from '../health-check.mjs';
+import { createShare } from '../shares.mjs';
+import { baseUrlOf } from '../http.mjs';
 
 /** C++ 示例与 examples/cpp/parse.cpp 同源：读取文件并替换默认域名与示例密钥，避免双份维护 */
 function cppExample(baseUrl, apiKey) {
@@ -151,11 +154,54 @@ export const mediaParseApi = {
         source: LOCAL_EXT_PLATFORMS.some((e) => e.name === p.name && e.handler) ? '本地扩展' : '本地通用',
       })),
   ],
-  async handler({ params, key, user }) {
+  sandbox: true,
+  async handler({ params, key, user, req, sandbox = false }) {
     const raw = params.text ?? params.url ?? params.link;
     const text = typeof raw === 'string' ? raw.trim() : '';
     if (!text) {
       return { status: 400, code: 40001, message: '缺少参数 text（或 url）：请传入分享链接或含链接文本' };
+    }
+    const wantSandbox = Boolean(sandbox || params.sandbox === true || params.sandbox === 'true' || params.sandbox === 1 || params.sandbox === '1');
+    if (wantSandbox) {
+      // 沙箱模式：不访问外部平台、不扣积分，返回结构一致的模拟数据
+      const sbBuiltin = detectPlatform(text);
+      const sbExt = sbBuiltin ? null : detectExtPlatform(text);
+      const sbPlatform = sbBuiltin || sbExt || 'sandbox';
+      const sbName = sbBuiltin ? (BUILTIN_NAMES[sbBuiltin] || sbBuiltin) : (sbExt || '沙箱示例平台');
+      const headers = DOWNLOAD_HEADERS[sbBuiltin] || { 'User-Agent': 'Mozilla/5.0' };
+      return {
+        status: 200, code: 0, message: 'ok（沙箱模拟数据，未扣积分）',
+        data: {
+          source: 'sandbox',
+          sandbox: true,
+          platform: sbPlatform,
+          platformName: sbName,
+          type: 'video',
+          title: `【沙箱】${sbName} 示例视频标题`,
+          description: '这是沙箱模式返回的模拟解析结果，用于联调字段与错误处理，不会访问平台也不会消耗积分。',
+          author: '沙箱示例作者',
+          authorId: 'sandbox-author',
+          avatar: '',
+          duration: 120,
+          publishTime: '2026-01-01 12:00:00',
+          sizeText: '8.50MB',
+          videoSizeMb: 8.5,
+          cover: 'https://example.com/sandbox/cover.jpg',
+          videoUrl: 'https://example.com/sandbox/video.mp4',
+          videoList: ['https://example.com/sandbox/video.mp4'],
+          audioUrl: 'https://example.com/sandbox/audio.mp3',
+          images: [],
+          liveItems: [],
+          music: null,
+          stats: { views: 1000, likes: 100 },
+          tags: ['沙箱', '示例'],
+          subtitles: [{ lang: 'zh', label: '中文', url: 'https://example.com/sandbox/zh.vtt' }],
+          message: '沙箱模拟数据',
+          downloadHeaders: headers,
+          cached: false,
+          sandboxNotice: '当前为测试模式（X-Sandbox: true），未扣积分，返回模拟数据',
+        },
+      };
     }
     if (text.length > 4096) {
       return { status: 400, code: 40002, message: '链接文本过长（上限 4096 字符）' };
@@ -172,14 +218,54 @@ export const mediaParseApi = {
     }
 
     const done = (result) => {
+      let out = result;
+      if (result.status === 200 && result.data) {
+        const d = { ...result.data };
+        // 健康巡检样本：记录真实成功解析得到的直链（每平台保留最近若干条）
+        try {
+          const sampleUrl = d.videoUrl || d.audioUrl || (Array.isArray(d.images) ? d.images[0] : '');
+          if (sampleUrl) {
+            recordHealthSample({
+              platform: d.platform || platform,
+              platformName: d.platformName || platformName,
+              url: sampleUrl,
+              headers: d.downloadHeaders || {},
+              title: d.title || '',
+            });
+          }
+        } catch { /* 巡检采样失败不影响解析 */ }
+        // 短链分享：仅当显式传入 share=true/自定义有效期时创建，避免每次解析都落盘
+        const wantShare = params.share === true || params.share === 'true' || params.share === 1 || params.share === '1'
+          || params.shareHours !== undefined || params.expiresInHours !== undefined;
+        if (wantShare && user?.id) {
+          try {
+            const r = createShare({
+              userId: user.id,
+              username: user.username || '',
+              data: d,
+              expiresInHours: params.shareHours ?? params.expiresInHours ?? 168,
+              note: params.shareNote || '',
+            });
+            if (r.ok) {
+              const origin = req ? baseUrlOf(req) : '';
+              d.share = {
+                ...r.share,
+                url: `${origin}${r.share.path}`,
+                qrUrl: `${origin}/api/share/${r.share.code}/qr.svg`,
+              };
+            }
+          } catch { /* 分享创建失败不影响解析结果 */ }
+        }
+        out = { ...result, data: d };
+      }
       if (user?.id) {
         dispatchWebhooks({
           userId: user.id,
-          event: result.status === 200 ? 'parse.success' : 'parse.failed',
-          payload: { input: text, platform: platformName, status: result.status, code: result.code, data: result.data || null },
+          event: out.status === 200 ? 'parse.success' : 'parse.failed',
+          payload: { input: text, platform: platformName, status: out.status, code: out.code, data: out.data || null },
         });
       }
-      return result;
+      return out;
     };
 
     // 热点缓存（成功结果，5 分钟；Redis 开启时多实例共享）

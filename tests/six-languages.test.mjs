@@ -37,7 +37,7 @@ test('网页完整示例覆盖七语言并可直接复制', () => {
 
 test('SDK 下载路由支持 Java / Rust / C++ 且示例与网页同源', () => {
   const main = read('src/main.mjs');
-  assert.match(main, /\/sdk\\\/\(nodejs\|typescript\|php\|java\|rust\|cpp\)\$/);
+  assert.match(main, /\/sdk\\\/\(nodejs\|typescript\|php\|java\|rust\|cpp\|go\|csharp\|kotlin\)\$/);
   assert.match(main, /rust: 'rs', cpp: 'cpp'/);
   const reg = read('src/registry/media-parse.mjs');
   assert.match(reg, /\n\s+java: `/);

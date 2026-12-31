@@ -26,6 +26,7 @@ const state = {
   exampleBase: PUBLIC_API_BASE,
   tryApi: 'media.parse',
   tryWeather: {},
+  trySandbox: false,
   redisTest: null,
   ledgerFilter: '',
   ledgerType: 'all',
@@ -45,6 +46,17 @@ const state = {
   uptimeStartedAt: 0,
   checkinCaptcha: null,
   pendingInvite: '',
+  pendingAffiliate: '',
+  docsTab: 'spec',
+  reportData: null,
+  reportPeriod: 'monthly',
+  orderFilter: '',
+  campaignEditId: '',
+  webhookEditId: '',
+  openapiSpec: null,
+  openapiOp: '',
+  openapiResult: null,
+  _openapiLoading: false,
   lastInvites: [],
   sysMessage: null,
   notifTab: 'notices',
@@ -680,16 +692,23 @@ function renderNav() {
       { key: 'examples', label: '调用示例', icon: '⌘', action: 'utab', value: 'examples' },
       { key: 'cache', label: '缓存管理', icon: '◌', action: 'utab', value: 'cache' },
       { key: 'downloads', label: '下载任务', icon: '⇩', action: 'utab', value: 'downloads' },
+      { key: 'batchjobs', label: '批量任务', icon: '▥', action: 'utab', value: 'batchjobs' },
+      { key: 'shares', label: '分享管理', icon: '⤴', action: 'utab', value: 'shares' },
     ], tab) + sidebarGroup('运营', [
       { key: 'billing', label: '套餐与积分', icon: '▣', action: 'utab', value: 'billing' },
+      { key: 'recharge', label: '充值中心', icon: '¥', action: 'utab', value: 'recharge' },
+      { key: 'affiliate', label: '分销返佣', icon: '◇', action: 'utab', value: 'affiliate' },
+      { key: 'transfer', label: '积分转赠', icon: '⇄', action: 'utab', value: 'transfer' },
       { key: 'webhooks', label: 'Webhook', icon: '↗', action: 'utab', value: 'webhooks' },
       { key: 'tasks', label: '定时任务', icon: '◷', action: 'utab', value: 'tasks' },
     ], tab) + sidebarGroup('账户', [
+      { key: 'reports', label: '用量报表', icon: '▦', action: 'utab', value: 'reports' },
+      { key: 'security', label: '登录安全', icon: '◉', action: 'utab', value: 'security' },
       { key: 'profile', label: '个人资料与安全', icon: '◎', action: 'utab', value: 'profile' },
       { key: 'home', label: '返回前台', icon: '←', href: '/' },
       ...(state.user?.role === 'admin' ? [{ key: 'admin', label: '管理后台', icon: '⚙', href: '/admin' }] : []),
     ], tab);
-    crumb = '控制台 / 用户中心 / ' + ({ overview: '概览', checkin: '每日签到', analytics: '调用统计', keys: 'API 密钥', examples: '调用示例', logs: '调用日志', billing: '套餐与积分', webhooks: 'Webhook', tasks: '定时任务', cache: '缓存管理', downloads: '下载任务', profile: '个人资料' }[tab] || '概览');
+    crumb = '控制台 / 用户中心 / ' + ({ overview: '概览', checkin: '每日签到', analytics: '调用统计', keys: 'API 密钥', examples: '调用示例', logs: '调用日志', billing: '套餐与积分', webhooks: 'Webhook', tasks: '定时任务', cache: '缓存管理', downloads: '下载任务', batchjobs: '批量任务', shares: '分享管理', recharge: '充值中心', affiliate: '分销返佣', transfer: '积分转赠', reports: '用量报表', security: '登录安全', profile: '个人资料' }[tab] || '概览');
   } else if (PAGE === 'admin') {
     const tab = state.adminTab;
     groups = sidebarGroup('管理', [
@@ -700,14 +719,22 @@ function renderNav() {
       { key: 'users', label: '用户与积分', icon: '♙', action: 'atab', value: 'users' },
       { key: 'groups', label: '用户组与折扣', icon: '◈', action: 'atab', value: 'groups' },
       { key: 'invites', label: '兑换码与套餐', icon: '✉', action: 'atab', value: 'invites' },
+      { key: 'campaigns', label: '限时活动', icon: '✦', action: 'atab', value: 'campaigns' },
+      { key: 'orders', label: '充值订单', icon: '¥', action: 'atab', value: 'orders' },
+      { key: 'affiliate', label: '分销返佣', icon: '◇', action: 'atab', value: 'affiliate' },
+      { key: 'reports', label: '报表订阅', icon: '▦', action: 'atab', value: 'reports' },
+      { key: 'deliveries', label: 'Webhook 投递', icon: '↗', action: 'atab', value: 'deliveries' },
+      { key: 'batch', label: '批量任务', icon: '▥', action: 'atab', value: 'batch' },
       { key: 'settings', label: '全局设置', icon: '⚙', action: 'atab', value: 'settings' },
     ], tab) + sidebarGroup('系统', [
+      { key: 'health', label: '直链巡检', icon: '✚', action: 'atab', value: 'health' },
+      { key: 'loginalerts', label: '登录告警', icon: '⚑', action: 'atab', value: 'loginalerts' },
       { key: 'system', label: '系统维护', icon: '⟳', action: 'atab', value: 'system' },
     ], tab) + sidebarGroup('导航', [
       { key: 'home', label: '返回前台', icon: '←', href: '/' },
       { key: 'user', label: '用户中心', icon: '◎', href: '/user' },
     ], tab);
-    crumb = '控制台 / 管理后台 / ' + ({ overview: '概览', analytics: '全站统计', users: '用户与积分', invites: '兑换码与套餐', settings: '全局设置', logs: '全站日志', system: '系统维护' }[tab] || '概览');
+    crumb = '控制台 / 管理后台 / ' + ({ overview: '概览', analytics: '全站统计', users: '用户与积分', groups: '用户组与折扣', invites: '兑换码与套餐', campaigns: '限时活动', orders: '充值订单', affiliate: '分销返佣', reports: '报表订阅', deliveries: 'Webhook 投递', batch: '批量任务', health: '直链巡检', loginalerts: '登录告警', settings: '全局设置', logs: '全站日志', system: '系统维护' }[tab] || '概览');
   } else {
     groups = sidebarGroup('平台', [
       { key: 'home', label: '前台体验', icon: '◈', href: '/#/home' },
@@ -767,15 +794,87 @@ async function loadExtras() {
   const h = await api('/health').catch(() => null);
   if (h?.ok) { state.health = h.data; updateServiceUptime(); }
   if (state.user && (PAGE === 'user' || PAGE === 'admin')) {
-    const paths = PAGE === 'admin'
-      ? ['/admin/api/analytics', '/admin/api/invites', '/admin/api/system', '/admin/api/system/update-sources', '/admin/api/security/illegal-paths', '/admin/api/realtime', '/api/user/billing', '/api/user/cache']
-      : ['/api/user/analytics', '/api/user/billing', '/api/user/credits', '/api/user/webhooks', '/api/user/tasks', '/api/user/cache', '/api/user/proxy-tasks', '/api/user/checkin'];
+    const specs = PAGE === 'admin'
+      ? [
+          ['/admin/api/analytics', 'analytics'], ['/admin/api/invites', 'invites'], ['/admin/api/system', 'system'],
+          ['/admin/api/system/update-sources', 'update-sources'], ['/admin/api/security/illegal-paths', 'illegal-paths'],
+          ['/admin/api/realtime', 'realtime'], ['/api/user/billing', 'billing'], ['/api/user/cache', 'cache'],
+          ['/admin/api/campaigns', 'campaigns'], ['/admin/api/affiliate', 'affiliate'], ['/admin/api/orders', 'orders'],
+          ['/admin/api/payments/config', 'paymentsConfig'], ['/admin/api/webhook-deliveries', 'webhook-deliveries'],
+          ['/admin/api/reports', 'reports'], ['/admin/api/ops/health', 'opsHealth'],
+          ['/admin/api/ops/login-alerts', 'login-alerts'], ['/admin/api/transfers', 'transfers'],
+          ['/admin/api/batch/jobs', 'adminJobs'],
+        ]
+      : [
+          ['/api/user/analytics', 'analytics'], ['/api/user/billing', 'billing'], ['/api/user/credits', 'credits'],
+          ['/api/user/webhooks', 'webhooks'], ['/api/user/tasks', 'tasks'], ['/api/user/cache', 'cache'],
+          ['/api/user/proxy-tasks', 'proxy-tasks'], ['/api/user/checkin', 'checkin'],
+          ['/api/user/affiliate', 'affiliate'], ['/api/user/transfers', 'transfers'],
+          ['/api/user/recharges', 'recharges'], ['/api/user/reports/pref', 'pref'],
+          ['/api/user/security/login-alerts', 'login-alerts'], ['/api/user/webhook-deliveries', 'webhook-deliveries'],
+          ['/api/user/webhook-events', 'webhook-events'], ['/api/user/shares', 'shares'],
+          ['/api/user/batch/jobs', 'jobs'],
+        ];
+    const paths = specs.map(([p]) => p);
     const results = await Promise.all(paths.map((p) => api(p).catch(() => null)));
-    for (let i = 0; i < paths.length; i++) {
-      if (results[i]?.ok) state.userExtras[paths[i].split('/').pop()] = results[i].data;
+    for (let i = 0; i < specs.length; i++) {
+      if (results[i]?.ok) state.userExtras[specs[i][1]] = results[i].data;
     }
   }
   renderView();
+}
+
+/* ───────────── 新模块渲染辅助 ───────────── */
+
+const ORDER_STATUS_LABEL = { pending: '待支付', paid: '已支付', cancelled: '已取消', canceled: '已取消', expired: '已过期' };
+const DELIVERY_STATUS_LABEL = { success: '推送成功', pending: '重试中', failed: '推送失败', insufficient_credits: '积分不足' };
+const JOB_STATUS_LABEL = { queued: '排队中', running: '解析中', done: '已完成', failed: '失败' };
+const CAMPAIGN_STATE_LABEL = { active: '进行中', upcoming: '未开始', expired: '已结束', disabled: '已停用' };
+const HEALTH_STATUS_LABEL = { healthy: '健康', degraded: '降级', down: '不可用', unknown: '未知' };
+const ALERT_STATUS_LABEL = { active: '待处理', frozen: '已冻结', expired: '已失效', ignored: '已忽略' };
+
+function campaignScopeText(c) {
+  const apis = Array.isArray(c.apiIds) ? c.apiIds : [];
+  const platforms = Array.isArray(c.platforms) ? c.platforms : [];
+  const sources = Array.isArray(c.sources) ? c.sources : [];
+  if (c.type === 'bonus') return sources.length ? `积分来源：${sources.join('、')}` : '全部正向积分来源';
+  if (!apis.length && !platforms.length) return '全部接口 / 平台';
+  const parts = [];
+  if (apis.length) parts.push(`接口：${apis.join('、')}`);
+  if (platforms.length) parts.push(`平台：${platforms.join('、')}`);
+  return parts.join('；');
+}
+
+function campaignPeriodText(c) {
+  if (!c.startsAt && !c.endsAt) return '长期有效';
+  const f = (ts) => (ts ? fmtTime(ts).replace(/:\d{2}$/, '') : '');
+  if (c.startsAt && c.endsAt) return `${f(c.startsAt)} ~ ${f(c.endsAt)}`;
+  return c.startsAt ? `${f(c.startsAt)} 起` : `至 ${f(c.endsAt)}`;
+}
+
+function sampleFromSchema(schema, depth = 0) {
+  if (!schema || typeof schema !== 'object' || depth > 4) return {};
+  if (schema.example !== undefined) return schema.example;
+  if (schema.default !== undefined) return schema.default;
+  if (Array.isArray(schema.examples) && schema.examples.length) return schema.examples[0];
+  const t = Array.isArray(schema.type) ? schema.type.find((x) => x !== 'null') : schema.type;
+  if (t === 'object' || schema.properties) {
+    const out = {};
+    for (const [k, v] of Object.entries(schema.properties || {})) out[k] = sampleFromSchema(v, depth + 1);
+    return out;
+  }
+  if (t === 'array') return [sampleFromSchema(schema.items || {}, depth + 1)];
+  if (t === 'boolean') return false;
+  if (t === 'integer' || t === 'number') return schema.minimum ?? 0;
+  if (Array.isArray(schema.enum) && schema.enum.length) return schema.enum[0];
+  return '';
+}
+
+async function loadReport() {
+  const r = await api(`/api/user/reports?period=${encodeURIComponent(state.reportPeriod || 'monthly')}`);
+  if (r.ok) state.reportData = r.data;
+  else toast(r.message || '加载报表失败', true);
+  if (state.userTab === 'reports') renderView();
 }
 
 /* ───────────── 前台体验页（截图同款解析面板） ───────────── */
@@ -1791,22 +1890,270 @@ function renderUserCenter() {
       </tbody></table></div>${pagerHtml('user-lots', pageSlice(lots, 'user-lots'))}` : '<div class="empty">暂无积分批次</div>'}</div>`;
   } else if (state.userTab === 'webhooks') {
     const wh = state.userExtras.webhooks?.webhooks || [];
+    const whEvents = state.userExtras['webhook-events']?.events || state.userExtras.webhooks?.events || state.publicSettings.webhookEvents || [];
+    const deliveries = state.userExtras['webhook-deliveries']?.deliveries || [];
     const whCost = Math.max(0, Number(state.publicSettings.webhookCostPerDelivery ?? 1) || 0);
     const whStatus = (w) => ({
+      success: '<span class="tag ok">推送成功</span>',
       ok: '<span class="tag ok">推送成功</span>',
       fail: '<span class="tag off">推送失败</span>',
+      failed: '<span class="tag off">推送失败</span>',
       insufficient_credits: '<span class="tag off">积分不足</span>',
     }[w.lastStatus] || '—');
-    content = `<div class="card"><h3 class="card-title">新增 Webhook</h3><p class="card-sub">解析完成/失败时主动 POST 通知，支持 HMAC 签名验签；每条成功推送消耗 <strong>${fmtNum(whCost)}</strong> 积分${whCost ? '（推送失败不扣费，积分不足不推送）' : '（当前免费）'}</p>
+    const deliveryRows = deliveries.slice(0, 30);
+    content = `<div class="section-head"><div><h1>Webhook 事件订阅中心</h1><p>解析完成 / 失败、积分变动、Key 异常、任务状态等事件主动 POST 通知，支持 HMAC 签名、失败自动重试、投递日志与手动重放</p></div>
+      <span class="chip builtin">每条成功推送 ${fmtNum(whCost)} 积分</span></div>
+    <div class="card"><h3 class="card-title">新增 Webhook</h3><p class="card-sub">解析完成/失败时主动 POST 通知，支持 HMAC 签名验签；每条成功推送消耗 <strong>${fmtNum(whCost)}</strong> 积分${whCost ? '（推送失败不扣费，积分不足不推送）' : '（当前免费）'}</p>
       <div class="form-grid"><div class="field"><label>回调地址</label><input class="input" id="whUrl" placeholder="https://example.com/hook" /></div>
       <div class="field"><label>签名密钥（可选）</label><input class="input" id="whSecret" placeholder="留空自动生成" /></div></div>
+      <div class="field"><label>订阅事件（至少一项）</label><div style="display:flex;flex-wrap:wrap;gap:8px 14px">
+        ${whEvents.map((ev) => `<label class="switch-inline"><input type="checkbox" class="wh-event" value="${esc(ev.id)}" ${['parse.success', 'parse.failed'].includes(ev.id) ? 'checked' : ''} /> ${esc(ev.label)}</label>`).join('')}
+      </div><p class="muted" style="font-size:11px;margin:6px 0 0">${esc(whEvents.map((e) => `${e.id}：${e.description}`).join('；'))}</p></div>
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-webhook">添加 Webhook</button></div>
     </div>
     <div class="card"><h3 class="card-title">我的 Webhook（${wh.length}）</h3>${wh.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>地址</th><th>事件</th><th>状态</th><th>最近推送</th><th>操作</th></tr></thead><tbody>
-      ${pageSlice(wh, 'user-webhooks').items.map((w) => `<tr><td class="mono">${esc(w.url)}</td><td>${esc((w.events || []).join(', '))}</td><td><span class="tag ${w.enabled ? 'ok' : 'off'}">${w.enabled ? '启用' : '禁用'}</span></td>
+      ${pageSlice(wh, 'user-webhooks').items.map((w) => `<tr><td class="mono" style="overflow-wrap:anywhere">${esc(w.url)}</td><td>${esc((w.events || []).join(', '))}</td><td><span class="tag ${w.enabled ? 'ok' : 'off'}">${w.enabled ? '启用' : '禁用'}</span></td>
         <td>${whStatus(w)}${w.lastAt ? `<br><span class="muted" style="font-size:10.5px">${fmtTime(w.lastAt)}</span>` : ''}</td>
-        <td><button type="button" class="btn btn-danger btn-sm" data-action="delete-webhook" data-value="${esc(w.id)}">删除</button></td></tr>`).join('')}
-    </tbody></table></div>${pagerHtml('user-webhooks', pageSlice(wh, 'user-webhooks'))}` : '<div class="empty">暂无 Webhook</div>'}</div>`;
+        <td><button type="button" class="btn btn-soft btn-sm" data-action="edit-webhook" data-value="${esc(w.id)}">编辑</button>
+          <button type="button" class="btn btn-danger btn-sm" data-action="delete-webhook" data-value="${esc(w.id)}">删除</button></td></tr>`).join('')}
+    </tbody></table></div>${pagerHtml('user-webhooks', pageSlice(wh, 'user-webhooks'))}` : '<div class="empty">暂无 Webhook</div>'}</div>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">投递日志（最近 ${deliveryRows.length} 条）</h3><p class="card-sub">失败自动重试最多 4 次（1s / 5s / 30s 指数退避），也可手动重放；未成功推送不扣费</p></div></div>
+      ${deliveryRows.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>事件</th><th>回调地址</th><th>状态</th><th>尝试</th><th>HTTP</th><th>费用</th><th>错误 / 摘要</th><th>操作</th></tr></thead><tbody>
+      ${deliveryRows.map((d) => `<tr><td>${fmtTime(d.at || d.createdAt)}</td><td class="mono">${esc(d.event)}</td><td class="mono" style="overflow-wrap:anywhere">${esc(d.url || '')}</td>
+        <td><span class="tag ${d.status === 'success' ? 'ok' : d.status === 'pending' ? 'builtin' : 'off'}">${esc(DELIVERY_STATUS_LABEL[d.status] || d.status)}</span></td>
+        <td>${d.attempts || 0}/${d.maxAttempts || 4}</td><td class="mono">${d.statusCode || '—'}</td><td>${fmtNum(d.charged || 0)}</td>
+        <td title="${esc(d.error || '')}">${esc((d.error || d.payloadPreview || '').slice(0, 50))}</td>
+        <td>${d.status === 'success' ? '—' : `<button type="button" class="btn btn-soft btn-sm" data-action="replay-delivery" data-value="${esc(d.id)}">重放</button>`}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无投递记录</div>'}</div>`;
+  } else if (state.userTab === 'affiliate') {
+    const af = state.userExtras.affiliate || {};
+    const records = af.records || [];
+    const link = `${location.origin}${af.linkPath || `/?ref=${encodeURIComponent(af.code || '')}`}`;
+    const boundCode = state.user.affiliateBy || '';
+    content = `${af.enabled === false ? '<div class="warn-box" style="margin-bottom:14px">分销返佣功能已由管理员关闭，暂不可绑定或提现。</div>' : ''}
+    <div class="section-head"><div><h1>分销返佣</h1><p>分享推广码，好友通过你的推广码注册并消费后按比例获得返佣，满门槛可提现到积分账户</p></div>
+      <span class="chip builtin">返佣比例 ${fmtNum(Number(((af.rate || 0) * 100).toFixed(2)))}%</span></div>
+    <div class="grid-stats">
+      <div class="stat-card"><small>我的推广码</small><strong class="mono">${esc(af.code || '—')}</strong><small>${boundCode ? `已绑定上级：${esc(boundCode)}` : '未绑定上级推广人'}</small></div>
+      <div class="stat-card"><small>累计返佣</small><strong>${fmtNum(af.totalCommission || 0)}</strong><small>积分</small></div>
+      <div class="stat-card"><small>可提现返佣</small><strong>${fmtNum(af.available || 0)}</strong><small>满 ${fmtNum(af.withdrawMin || 0)} 积分可提现</small></div>
+      <div class="stat-card"><small>已提现 / 邀请人数</small><strong>${fmtNum(af.withdrawn || 0)} / ${fmtNum(af.invitedCount || 0)}</strong><small>提现进入积分账户（30 天有效）</small></div>
+    </div>
+    <div class="card"><h3 class="card-title">推广链接与提现</h3>
+      <p class="card-sub">好友通过推广链接注册会自动绑定推广关系（仅首次生效，不可绑定自己）；返佣在好友实际消费积分时按比例入账</p>
+      <div class="secret-box" style="flex-wrap:wrap"><code class="mono" style="flex:1;word-break:break-all">${esc(link)}</code>
+        <button type="button" class="btn btn-primary btn-sm" data-action="copy" data-value="${esc(link)}">复制推广链接</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(af.code || '')}">复制推广码</button></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="withdraw-affiliate" ${af.canWithdraw ? '' : 'disabled'}>提现 ${fmtNum(af.available || 0)} 积分</button></div>
+    </div>
+    ${boundCode ? '' : `<div class="card"><h3 class="card-title">绑定推广人</h3><p class="card-sub">填写推广员提供的推广码（AF-XXXXXX），绑定后不可修改；也可以直接通过推广链接注册自动绑定</p>
+      <div class="form-grid"><div class="field"><label>上级推广码</label><input class="input mono" id="affBindCode" placeholder="AF-XXXXXX" /></div></div>
+      <div class="btn-row"><button type="button" class="btn btn-soft" data-action="bind-affiliate">绑定推广码</button></div></div>`}
+    <div class="card"><h3 class="card-title">返佣记录（${records.length}）</h3>
+      ${records.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>类型</th><th>下级用户</th><th>消费积分</th><th>返佣 / 提现</th><th>说明</th></tr></thead><tbody>
+      ${records.map((r) => `<tr><td>${fmtTime(r.at)}</td><td><span class="tag ${r.type === 'withdraw' ? 'builtin' : 'ok'}">${r.type === 'withdraw' ? '提现' : '消费返佣'}</span></td>
+        <td>${esc(r.fromUsername || '—')}</td><td>${r.type === 'withdraw' ? '—' : fmtNum(r.amount || 0)}</td>
+        <td>${fmtNum(r.type === 'withdraw' ? (r.amount || 0) : (r.commission || 0))}</td>
+        <td>${esc(r.type === 'withdraw' ? '提现至积分账户' : `${r.source || '消费返佣'}${r.rate ? `（${fmtNum(Number((r.rate * 100).toFixed(2)))}%）` : ''}`)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无返佣记录，快去分享推广链接吧</div>'}</div>
+    ${(af.invitedUsers || []).length ? `<div class="card"><h3 class="card-title">已邀请用户（${fmtNum(af.invitedCount || 0)}）</h3>
+      <div class="table-wrap"><table class="data"><thead><tr><th>用户</th><th>绑定时间</th></tr></thead><tbody>
+      ${(af.invitedUsers || []).map((x) => `<tr><td>${esc(x.username)}</td><td>${fmtTime(x.at)}</td></tr>`).join('')}
+      </tbody></table></div></div>` : ''}`;
+  } else if (state.userTab === 'transfer') {
+    const tf = state.userExtras.transfers || {};
+    const cfg = tf.config || {};
+    const sent = tf.sent || [];
+    const received = tf.received || [];
+    content = `${cfg.enabled === false ? '<div class="warn-box" style="margin-bottom:14px">积分转赠功能已由管理员关闭。</div>' : ''}
+    <div class="section-head"><div><h1>积分转赠</h1><p>把积分转赠给其他用户：接收方到账所填积分，发送方额外支付手续费；转赠不参与活动加成、不计返佣</p></div>
+      <span class="chip builtin">今日已转 ${fmtNum(tf.dailyUsed || 0)}${cfg.dailyLimit > 0 ? ` / ${fmtNum(cfg.dailyLimit)}` : ''}</span></div>
+    <div class="grid-stats">
+      <div class="stat-card"><small>手续费率</small><strong>${fmtNum(Number(((cfg.feeRate || 0) * 100).toFixed(2)))}%</strong><small>按转赠积分计算，不返还</small></div>
+      <div class="stat-card"><small>单日转赠限额</small><strong>${cfg.dailyLimit > 0 ? fmtNum(cfg.dailyLimit) : '不限'}</strong><small>每日 0 点重置</small></div>
+      <div class="stat-card"><small>单次最小转赠</small><strong>${fmtNum(cfg.min ?? 1)}</strong><small>积分</small></div>
+      <div class="stat-card"><small>今日已转</small><strong>${fmtNum(tf.dailyUsed || 0)}</strong><small>按发出方统计</small></div>
+    </div>
+    <div class="card"><h3 class="card-title">转赠积分</h3>
+      <div class="form-grid">
+        <div class="field"><label>接收用户（用户名 / UID / 编号 / 邮箱）</label><input class="input mono" id="transferTo" placeholder="例如 alice 或 12345678" /></div>
+        <div class="field"><label>转赠积分（接收方到账数量）</label><input class="input" id="transferAmount" type="number" min="0.01" step="0.0001" placeholder="例如 100" /></div>
+        <div class="field"><label>备注（可选）</label><input class="input" id="transferNote" placeholder="例如 还款 / 活动奖励" /></div>
+      </div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="do-transfer">确认转赠</button></div>
+    </div>
+    <div class="card"><h3 class="card-title">我发出的转赠（${sent.length}）</h3>
+      ${sent.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>接收方</th><th>到账积分</th><th>手续费</th><th>实扣</th><th>备注</th></tr></thead><tbody>
+      ${sent.map((r) => `<tr><td>${fmtTime(r.at)}</td><td>${esc(r.toUsername)}</td><td>${fmtNum(r.amount)}</td><td>${fmtNum(r.fee || 0)}</td><td>${fmtNum(r.debit || (r.amount + (r.fee || 0)))}</td><td>${esc(r.note || '—')}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无转出记录</div>'}</div>
+    <div class="card"><h3 class="card-title">我收到的转赠（${received.length}）</h3>
+      ${received.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>发送方</th><th>到账积分</th><th>备注</th></tr></thead><tbody>
+      ${received.map((r) => `<tr><td>${fmtTime(r.at)}</td><td>${esc(r.fromUsername)}</td><td class="tag ok">+${fmtNum(r.amount)}</td><td>${esc(r.note || '—')}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无收到记录</div>'}</div>`;
+  } else if (state.userTab === 'recharge') {
+    const rc = state.userExtras.recharges || {};
+    const cfg = rc.config || {};
+    const currencies = cfg.currencies || [];
+    const channels = cfg.channels || [];
+    const plans = cfg.plans || [];
+    const orders = rc.orders || [];
+    content = `${cfg.rechargeEnabled === false ? '<div class="warn-box" style="margin-bottom:14px">在线充值功能已由管理员关闭。</div>' : ''}
+    <div class="section-head"><div><h1>充值中心</h1><p>多货币套餐充值：选择套餐、币种与支付渠道提交订单，管理员确认到账后自动开通套餐并发放积分</p></div>
+      <span class="chip builtin">${currencies.length} 种币种 · ${channels.length} 个渠道</span></div>
+    <div class="card"><h3 class="card-title">创建充值订单</h3>
+      <div class="form-grid">
+        <div class="field"><label>选择套餐</label><select class="input" id="rechargePlan">
+          ${plans.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} · ${fmtNum(p.credits)} 积分 · ¥${fmtNum(p.priceCny)}</option>`).join('') || '<option value="">暂无可充值套餐</option>'}
+        </select></div>
+        <div class="field"><label>支付币种</label><select class="input" id="rechargeCurrency">
+          ${currencies.map((c) => `<option value="${esc(c.code)}">${esc(c.name)}（${esc(c.symbol || '')}${esc(c.code)}）</option>`).join('') || '<option value="">暂无可用币种</option>'}
+        </select></div>
+        <div class="field"><label>支付渠道</label><select class="input" id="rechargeChannel">
+          ${channels.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('') || '<option value="">暂无可用渠道</option>'}
+        </select></div>
+      </div>
+      ${plans.length ? `<div class="table-wrap" style="margin-top:12px"><table class="data"><thead><tr><th>套餐</th><th>积分</th><th>有效期</th>${currencies.map((c) => `<th>${esc(c.code)}</th>`).join('')}</tr></thead><tbody>
+        ${plans.map((p) => `<tr><td>${esc(p.name)}</td><td>${fmtNum(p.credits)}</td><td>${p.validityDays ? `${p.validityDays} 天` : '永久'}</td>
+          ${currencies.map((c) => `<td class="mono">${esc((c.symbol || ''))}${fmtNum(p.prices?.[c.code] ?? 0)}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>` : ''}
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-recharge" ${plans.length && currencies.length && channels.length ? '' : 'disabled'}>提交充值订单</button></div>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">当前为人工确认模式：提交订单后请按订单说明完成转账或联系管理员，管理员确认后自动到账并开通套餐。</p>
+    </div>
+    <div class="card"><h3 class="card-title">我的充值订单（${orders.length}）</h3>
+      ${orders.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>订单号</th><th>套餐</th><th>金额</th><th>渠道</th><th>状态</th><th>创建 / 到期</th><th>说明</th><th>操作</th></tr></thead><tbody>
+      ${orders.map((o) => `<tr><td class="mono">${esc(o.id)}</td><td>${esc(o.planName)}<br><span class="muted" style="font-size:10.5px">${fmtNum(o.credits)} 积分${o.validityDays ? ` · ${o.validityDays} 天` : ''}</span></td>
+        <td class="mono">${esc(o.currency)} ${fmtNum(o.amount)}<br><span class="muted" style="font-size:10.5px">折合 ¥${fmtNum(o.basePrice)}</span></td>
+        <td>${esc(o.channelName || o.channel)}</td>
+        <td><span class="tag ${o.status === 'paid' ? 'ok' : o.status === 'pending' ? 'builtin' : 'off'}">${esc(ORDER_STATUS_LABEL[o.status] || o.status)}</span></td>
+        <td style="font-size:11px">${fmtTime(o.createdAt)}${o.expiresAt ? `<br><span class="muted">至 ${fmtTime(o.expiresAt)}</span>` : ''}</td>
+        <td style="max-width:220px;overflow-wrap:anywhere">${esc(o.instructions || o.note || '—')}</td>
+        <td>${o.status === 'pending' ? `<button type="button" class="btn btn-soft btn-sm" data-action="cancel-recharge" data-value="${esc(o.id)}">取消订单</button>` : '—'}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无充值订单</div>'}</div>`;
+  } else if (state.userTab === 'reports') {
+    const rd = state.reportData || {};
+    const rep = rd.report || null;
+    const pref = rd.pref || state.userExtras.pref?.pref || {};
+    const smtpOn = rd.smtpConfigured ?? state.userExtras.pref?.smtpConfigured ?? state.publicSettings.smtpConfigured;
+    const email = rd.email || state.user.email || '';
+    const t = rep?.totals || {};
+    content = `<div class="section-head"><div><h1>用量报表导出</h1><p>按日 / 周 / 月统计调用量、成功率、平台与接口分布、密钥用量，支持导出 CSV / PDF 并定时发送到邮箱</p></div>
+      <button type="button" class="btn btn-soft btn-sm" data-action="load-report">刷新报表</button></div>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">报表周期与导出</h3><p class="card-sub">${rep ? `${fmtTime(rep.from)} ~ ${fmtTime(rep.to)} · 共 ${fmtNum(rep.days)} 天` : '选择周期后自动加载'}</p></div>
+      <div class="btn-row">
+        <select class="input" id="reportPeriod" style="max-width:160px">
+          ${[['monthly', '本月'], ['weekly', '近 7 天'], ['daily', '今日']].map(([k, label]) => `<option value="${k}" ${state.reportPeriod === k ? 'selected' : ''}>${label}</option>`).join('')}
+        </select>
+        <button type="button" class="btn btn-soft btn-sm" data-action="export-report" data-format="csv">导出 CSV</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="export-report" data-format="pdf">导出 PDF</button>
+      </div></div>
+      <div class="grid-stats">
+        <div class="stat-card"><small>调用次数</small><strong>${fmtNum(t.calls ?? 0)}</strong><small>成功 ${fmtNum(t.success ?? 0)} / 失败 ${fmtNum(t.failed ?? 0)}</small></div>
+        <div class="stat-card"><small>成功率</small><strong>${fmtNum(t.successRate ?? 0)}%</strong><small>平均耗时 ${fmtNum(t.avgElapsedMs ?? 0)} ms</small></div>
+        <div class="stat-card"><small>消耗积分</small><strong>${fmtNum(t.creditsSpent ?? 0)}</strong><small>周期内实际扣费</small></div>
+        <div class="stat-card"><small>活跃天数</small><strong>${fmtNum(rep ? (rep.daily || []).filter((d) => d.calls > 0).length : 0)}</strong><small>${(rep?.keys || []).length} 个密钥有调用</small></div>
+      </div>
+    </div>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">报表订阅邮件</h3><p class="card-sub">开启后按频率自动生成报表并发送到绑定邮箱；当前邮箱：${esc(email || '未绑定')}${smtpOn === false ? '（邮件服务未配置，无法发送）' : ''}</p></div></div>
+      <div class="form-grid">
+        <div class="field"><label>订阅开关</label><label class="switch-inline"><input type="checkbox" id="reportPrefEnabled" ${pref.enabled ? 'checked' : ''} /> 启用定时报表邮件</label></div>
+        <div class="field"><label>发送频率</label><select class="input" id="reportPrefFreq">
+          ${[['daily', '每日'], ['weekly', '每周'], ['monthly', '每月']].map(([k, label]) => `<option value="${k}" ${(pref.frequency || 'weekly') === k ? 'selected' : ''}>${label}</option>`).join('')}
+        </select></div>
+        <div class="field"><label>附件格式</label><select class="input" id="reportPrefFormat">
+          <option value="pdf" ${(pref.format || 'pdf') === 'pdf' ? 'selected' : ''}>PDF</option>
+          <option value="csv" ${pref.format === 'csv' ? 'selected' : ''}>CSV</option>
+        </select></div>
+      </div>
+      <p class="muted" style="font-size:12px;margin:4px 0 0">上次发送：${pref.lastSentAt ? fmtTime(pref.lastSentAt) : '尚未发送'}${pref.enabled ? '' : ' · 当前未开启'}</p>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="save-report-pref">保存订阅设置</button>
+        <button type="button" class="btn btn-soft" data-action="send-report-test">立即发送测试邮件</button></div>
+    </div>
+    ${rep ? `<div class="card"><h3 class="card-title">按平台统计（${(rep.platforms || []).length}）</h3>
+      ${(rep.platforms || []).length ? `<div class="table-wrap"><table class="data"><thead><tr><th>平台</th><th>调用</th><th>成功</th><th>成功率</th><th>消耗积分</th></tr></thead><tbody>
+      ${(rep.platforms || []).map((p) => `<tr><td>${esc(p.platform)}</td><td>${fmtNum(p.calls)}</td><td>${fmtNum(p.success)}</td><td>${fmtNum(p.successRate)}%</td><td>${fmtNum(p.credits)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">周期内暂无平台调用</div>'}</div>
+    <div class="card"><h3 class="card-title">按接口统计（${(rep.apis || []).length}）</h3>
+      ${(rep.apis || []).length ? `<div class="table-wrap"><table class="data"><thead><tr><th>接口</th><th>调用</th><th>成功</th><th>成功率</th><th>消耗积分</th></tr></thead><tbody>
+      ${(rep.apis || []).map((a) => `<tr><td class="mono">${esc(a.api)}</td><td>${fmtNum(a.calls)}</td><td>${fmtNum(a.success)}</td><td>${fmtNum(a.successRate)}%</td><td>${fmtNum(a.credits)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">周期内暂无接口调用</div>'}</div>
+    <div class="card"><h3 class="card-title">按日明细（最近 14 天）</h3>
+      ${(rep.daily || []).length ? `<div class="table-wrap"><table class="data"><thead><tr><th>日期</th><th>调用</th><th>成功</th><th>失败</th><th>成功率</th><th>消耗积分</th></tr></thead><tbody>
+      ${(rep.daily || []).slice(-14).reverse().map((d) => `<tr><td class="mono">${esc(d.day)}</td><td>${fmtNum(d.calls)}</td><td>${fmtNum(d.success)}</td><td>${fmtNum(d.failed)}</td><td>${fmtNum(d.successRate)}%</td><td>${fmtNum(d.credits)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无日明细</div>'}</div>
+    <div class="card"><h3 class="card-title">按密钥统计（Top ${Math.min(20, (rep.keys || []).length)}）</h3>
+      ${(rep.keys || []).length ? `<div class="table-wrap"><table class="data"><thead><tr><th>密钥名称</th><th>调用</th><th>消耗积分</th></tr></thead><tbody>
+      ${(rep.keys || []).map((k) => `<tr><td>${esc(k.keyName)}</td><td>${fmtNum(k.calls)}</td><td>${fmtNum(k.credits)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无密钥统计</div>'}</div>` : '<div class="card"><div class="empty">正在加载报表数据…</div></div>'}`;
+  } else if (state.userTab === 'security') {
+    const sec = state.userExtras['login-alerts'] || {};
+    const alerts = sec.alerts || [];
+    const frozenAt = Number(sec.sessionFrozenAt) || 0;
+    content = `<div class="section-head"><div><h1>登录安全</h1><p>异常登录告警（新 IP / 新设备）与一键冻结全部登录会话</p></div>
+      <span class="chip builtin">${alerts.length} 条告警</span></div>
+    <div class="card"><h3 class="card-title">会话冻结</h3>
+      <p class="card-sub">检测到新 IP 或新设备登录时会记录告警并向绑定邮箱发送告警邮件，邮件内附一键冻结链接；也可以在此立即冻结全部会话（当前会话也会失效，需要重新登录）</p>
+      ${frozenAt ? `<div class="warn-box" style="margin-bottom:12px">上次冻结会话时间：${fmtTime(frozenAt)}</div>` : ''}
+      <div class="btn-row"><button type="button" class="btn btn-danger" data-action="freeze-sessions">冻结全部登录会话</button></div>
+    </div>
+    <div class="card"><h3 class="card-title">异常登录告警（${alerts.length}）</h3>
+      ${alerts.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>IP</th><th>设备</th><th>触发原因</th><th>状态</th><th>告警邮件</th><th>冻结时间</th></tr></thead><tbody>
+      ${alerts.map((a) => `<tr><td>${fmtTime(a.at)}</td><td class="mono">${esc(a.ip || '')}</td><td>${esc(a.device || '未知设备')}</td>
+        <td><span class="tag ${a.newIp && a.newDevice ? 'fail' : 'builtin'}">${a.newIp && a.newDevice ? '新 IP + 新设备' : a.newIp ? '新 IP' : '新设备'}</span></td>
+        <td><span class="tag ${a.status === 'active' ? 'builtin' : 'off'}">${esc(ALERT_STATUS_LABEL[a.status] || a.status)}</span></td>
+        <td>${a.emailSent ? '已发送' : '未发送'}</td><td>${a.frozenAt ? fmtTime(a.frozenAt) : '—'}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无异常登录告警</div>'}</div>`;
+  } else if (state.userTab === 'batchjobs') {
+    const jobs = state.userExtras.jobs?.jobs || [];
+    content = `<div class="section-head"><div><h1>批量解析任务</h1><p>上传 txt / csv 清单或粘贴多行链接，后台并发解析并持久化进度，完成后可导出 ZIP / CSV / JSON</p></div>
+      <span class="chip builtin">最多 100 条 / 次</span></div>
+    <div class="card"><h3 class="card-title">提交批量任务</h3><p class="card-sub">每行一条链接或含链接文本，也支持 CSV（表头 url / text / link / 链接 / 分享链接 / 内容）与 JSON 行，# 开头为注释；每个成功解析的链接扣 1 积分，失败不扣费</p>
+      <div class="field"><label>链接清单（txt / csv 内容）</label><textarea class="input" id="batchContent" rows="6" placeholder="https://www.bilibili.com/video/BV1xx411c7mD&#10;https://v.douyin.com/xxxxx/"></textarea></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-batch-job">提交批量任务</button></div>
+    </div>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">我的批量任务（${jobs.length}）</h3><p class="card-sub">任务进度实时写入存储，刷新页面或重启后仍可查询；导出 ZIP 包含 summary.csv、results.json 与每条结果 JSON</p></div>
+      <button type="button" class="btn btn-soft btn-sm" data-action="sys-refresh">刷新任务</button></div>
+      ${jobs.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>任务编号</th><th>状态</th><th>进度</th><th>成功 / 失败</th><th>创建时间</th><th>结果</th><th>导出 / 操作</th></tr></thead><tbody>
+      ${jobs.map((j) => `<tr><td class="mono">${esc(String(j.id).slice(0, 12))}</td>
+        <td><span class="tag ${j.status === 'done' ? 'ok' : j.status === 'failed' ? 'fail' : 'builtin'}">${esc(JOB_STATUS_LABEL[j.status] || j.status)}</span></td>
+        <td>${fmtNum(j.done || 0)} / ${fmtNum(j.total || 0)}</td><td>${fmtNum(j.success || 0)} / ${fmtNum(j.failed || 0)}</td>
+        <td>${fmtTime(j.createdAt)}</td>
+        <td><details><summary>查看（${(j.results || []).length}）</summary><div style="max-width:340px;max-height:200px;overflow:auto;font-size:11px">
+          ${(j.results || []).slice(0, 100).map((r) => `<div style="padding:3px 0;border-bottom:1px solid var(--border)"><span class="tag ${r.ok ? 'ok' : 'off'}">${r.ok ? '成功' : '失败'}</span> ${esc(r.platformName || '')} ${esc((r.title || r.input || '').slice(0, 60))}<br><span class="muted">${esc((r.message || '').slice(0, 80))}</span></div>`).join('') || '<div class="muted">暂无结果</div>'}
+        </div></details></td>
+        <td><button type="button" class="btn btn-primary btn-sm" data-action="export-batch" data-value="${esc(j.id)}" data-format="zip">ZIP</button>
+          <button type="button" class="btn btn-soft btn-sm" data-action="export-batch" data-value="${esc(j.id)}" data-format="csv">CSV</button>
+          <button type="button" class="btn btn-soft btn-sm" data-action="export-batch" data-value="${esc(j.id)}" data-format="json">JSON</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无批量任务</div>'}</div>`;
+  } else if (state.userTab === 'shares') {
+    const shares = state.userExtras.shares?.shares || [];
+    content = `<div class="section-head"><div><h1>分享管理</h1><p>把解析结果生成短链分享页（标题 / 封面 / 直链 / 二维码），可设置有效期并随时删除</p></div>
+      <span class="chip builtin">${shares.length} 条分享</span></div>
+    <div class="card"><h3 class="card-title">创建分享</h3><p class="card-sub">填写直链与标题即可生成分享页；调用 media.parse / media.share 接口时传 share: true 也会自动生成分享</p>
+      <div class="form-grid">
+        <div class="field"><label>标题</label><input class="input" id="shareTitle" placeholder="例如：示例视频" /></div>
+        <div class="field"><label>视频 / 音频 / 图片直链</label><input class="input mono" id="shareUrl" placeholder="https://..." /></div>
+        <div class="field"><label>封面图地址（可选）</label><input class="input mono" id="shareCover" placeholder="https://..." /></div>
+        <div class="field"><label>有效期（小时，0 = 永久，最长 720）</label><input class="input" id="shareHours" type="number" min="0" max="720" value="168" /></div>
+        <div class="field"><label>访问密码（可选，最长 64 位）</label><input class="input" id="sharePassword" maxlength="64" placeholder="留空表示公开访问" autocomplete="off" /></div>
+        <div class="field"><label>最大浏览次数（0 = 不限）</label><input class="input" id="shareMaxViews" type="number" min="0" max="100000" value="0" /></div>
+        <div class="field"><label>备注（可选）</label><input class="input" id="shareNote" placeholder="分享备注" /></div>
+        <div class="field"><label>简介（可选）</label><input class="input" id="shareDesc" placeholder="作品简介" /></div>
+      </div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-share">生成分享链接</button></div>
+      <div id="shareCreatedSlot"></div>
+    </div>
+    <div class="card"><h3 class="card-title">我的分享（${shares.length}）</h3>
+      ${shares.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>标题 / 备注</th><th>平台</th><th>创建时间</th><th>有效期</th><th>浏览</th><th>操作</th></tr></thead><tbody>
+      ${shares.map((s) => `<tr><td><strong>${esc(s.title || '未命名分享')}</strong> ${s.hasPassword ? '<span class="tag builtin">密码保护</span>' : ''} ${s.limitReached ? '<span class="tag off">已达浏览上限</span>' : (s.maxViews ? `<span class="tag builtin">限 ${fmtNum(s.maxViews)} 次</span>` : '')}<br><span class="muted" style="font-size:10.5px">${esc(s.note || s.author || '')}</span></td>
+        <td>${esc(s.platformName || '—')}</td><td>${fmtTime(s.createdAt)}</td>
+        <td>${s.expiresAt ? (s.expired ? `<span class="tag off">已过期</span>` : `<span class="tag ok">至 ${fmtTime(s.expiresAt)}</span>`) : '<span class="tag builtin">永久</span>'}</td>
+        <td>${fmtNum(s.views || 0)}</td>
+        <td><button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(`${location.origin}${s.path}`)}">复制短链</button>
+          <a class="btn btn-soft btn-sm" href="${esc(s.path)}" target="_blank" rel="noopener">打开</a>
+          <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(`${location.origin}/api/share/${s.code}/qr.svg`)}">复制二维码</button>
+          <a class="btn btn-soft btn-sm" href="/api/share/${esc(s.code)}/qr.svg?size=160" target="_blank" rel="noopener">二维码</a>
+          <button type="button" class="btn btn-danger btn-sm" data-action="delete-share" data-value="${esc(s.code)}">删除</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">还没有分享，创建一个吧</div>'}</div>`;
   } else if (state.userTab === 'tasks') {
     const tasks = state.userExtras.tasks?.tasks || [];
     content = `<div class="card"><h3 class="card-title">新增定时监控任务</h3><p class="card-sub">定时解析订阅链接并按 Webhook 推送变更</p>
@@ -1864,6 +2211,7 @@ function renderUserCenter() {
         <tr><td>积分余额</td><td>${fmtNum(state.user.credits)}</td></tr>
         <tr><td>我的邀请码</td><td class="mono">${esc(state.user.inviteCode || '—')} <button type="button" class="btn btn-soft btn-sm" style="margin-left:8px" data-action="copy" data-value="${esc(state.user.inviteCode || '')}">复制</button></td></tr>
         <tr><td>已邀请好友</td><td>${fmtNum(state.user.invitedCount || 0)} 人</td></tr>
+        <tr><td>推广关系</td><td>${state.user.affiliateBy ? `已绑定上级推广码 <span class="mono">${esc(state.user.affiliateBy)}</span>` : '未绑定推广人'}</td></tr>
         <tr><td>账号 QPS</td><td>${fmtNum(state.user.qps)} 次/分 <span class="muted">${state.user.qpsCustom ? '（单独设置）' : '（跟随全局 / 用户组）'}</span></td></tr>
       </tbody></table></div>
     </div>
@@ -2238,6 +2586,204 @@ function renderAdmin() {
           ${p.id !== 'free' ? `<button type="button" class="btn btn-danger btn-sm" data-action="delete-plan" data-value="${esc(p.id)}">删除</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">暂无套餐</div>'}
     </div>`;
+  } else if (state.adminTab === 'campaigns') {
+    const cm = state.userExtras.campaigns || {};
+    const list = cm.campaigns || [];
+    content = `<div class="section-head"><div><h1>限时活动中心</h1><p>节日双倍积分（积分加成）与限时折扣活动，到点自动生效 / 失效，无需手动开关</p></div>
+      <button type="button" class="btn btn-primary btn-sm" data-action="new-campaign">新建活动</button></div>
+    <div class="grid-stats">
+      <div class="stat-card"><small>全部活动</small><strong>${list.length}</strong><small>最多保留 200 个</small></div>
+      <div class="stat-card"><small>进行中 / 即将开始</small><strong>${(cm.active || []).filter((c) => c.state === 'active').length} / ${(cm.active || []).filter((c) => c.state === 'upcoming').length}</strong><small>公开接口同步展示</small></div>
+      <div class="stat-card"><small>当前积分加成</small><strong>×${fmtNum(cm.bonus || 1)}</strong><small>作用于正向积分入账</small></div>
+      <div class="stat-card"><small>生效折扣</small><strong>${(state.publicSettings.pricing?.discounts || []).length} 项</strong><small>与用户组折扣取更优</small></div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3 class="card-title">活动列表（${list.length}）</h3>
+      ${list.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>活动名称 / 备注</th><th>类型</th><th>力度</th><th>适用范围</th><th>时间</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      ${list.map((c) => `<tr><td><strong>${esc(c.name)}</strong><br><span class="muted" style="font-size:10.5px">${esc(c.note || '')}</span></td>
+        <td><span class="tag ${c.type === 'bonus' ? 'ok' : 'builtin'}">${c.type === 'bonus' ? '积分加成' : '限时折扣'}</span></td>
+        <td>${c.type === 'bonus' ? `×${fmtNum(c.multiplier)}` : fmtDiscount(c.multiplier)}</td>
+        <td style="font-size:11px;max-width:220px;overflow-wrap:anywhere">${esc(campaignScopeText(c))}</td>
+        <td style="font-size:11px">${esc(campaignPeriodText(c))}</td>
+        <td><span class="tag ${c.state === 'active' ? 'ok' : c.state === 'upcoming' ? 'builtin' : 'off'}">${esc(CAMPAIGN_STATE_LABEL[c.state] || c.state)}</span></td>
+        <td><button type="button" class="btn btn-soft btn-sm" data-action="edit-campaign" data-value="${esc(c.id)}">编辑</button>
+          <button type="button" class="btn btn-danger btn-sm" data-action="delete-campaign" data-value="${esc(c.id)}">删除</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无活动，点击「新建活动」创建双倍积分或限时折扣</div>'}
+      <div class="warn-box" style="margin-top:12px">积分加成在入账时自动乘以倍率（提现、转赠等标记为不参与加成的流水除外）；限时折扣仅影响对应接口 / 平台价格，与用户组折扣不叠加，自动取更优。</div>
+    </div>`;
+  } else if (state.adminTab === 'orders') {
+    const od = state.userExtras.orders || {};
+    const rev = od.revenue || {};
+    const all = od.orders || [];
+    const filter = state.orderFilter || '';
+    const orders = filter ? all.filter((o) => o.status === filter) : all;
+    const pcfg = state.userExtras.paymentsConfig || { currencies: [], channels: [] };
+    const byCurrency = Object.values(rev.byCurrency || {});
+    content = `<div class="section-head"><div><h1>充值订单</h1><p>多货币充值订单、人工确认到账与营收统计（已支付订单按币种汇总）</p></div>
+      <button type="button" class="btn btn-soft btn-sm" data-action="sys-refresh">刷新</button></div>
+    <div class="grid-stats">
+      <div class="stat-card"><small>已支付订单</small><strong>${fmtNum(rev.paidCount ?? 0)}</strong><small>确认后自动开通套餐</small></div>
+      <div class="stat-card"><small>待处理订单</small><strong>${fmtNum(rev.pendingCount ?? 0)}</strong><small>请在下方确认或取消</small></div>
+      ${byCurrency.length ? byCurrency.map((b) => `<div class="stat-card"><small>${esc(b.currency)} 营收</small><strong>${fmtNum(b.amount)}</strong><small>${b.orders} 笔 · 折合 ¥${fmtNum(b.cny)}</small></div>`).join('') : '<div class="stat-card"><small>营收</small><strong>0</strong><small>暂无已支付订单</small></div><div class="stat-card"><small>币种</small><strong>—</strong><small>暂无数据</small></div>'}
+    </div>
+    <div class="card" style="margin-top:16px"><div class="section-head"><div><h3 class="card-title">订单列表（${orders.length} / ${all.length}）</h3><p class="card-sub">人工确认到账后按套餐发放积分并开通有效期，订单状态不可重复确认</p></div>
+      <div class="btn-row">${[['', '全部'], ['pending', '待支付'], ['paid', '已支付'], ['canceled', '已取消'], ['expired', '已过期']].map(([k, label]) => `<button type="button" class="btn ${filter === k ? 'btn-primary' : 'btn-soft'} btn-sm" data-action="order-filter" data-value="${k}">${label}</button>`).join('')}</div></div>
+      ${orders.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>订单号</th><th>用户</th><th>套餐 / 积分</th><th>金额</th><th>渠道</th><th>状态</th><th>时间</th><th>操作</th></tr></thead><tbody>
+      ${orders.map((o) => `<tr><td class="mono">${esc(o.id)}</td><td>${esc(o.username || o.userId)}</td>
+        <td>${esc(o.planName)}<br><span class="muted" style="font-size:10.5px">${fmtNum(o.credits)} 积分${o.validityDays ? ` · ${o.validityDays} 天` : ''}</span></td>
+        <td class="mono">${esc(o.currency)} ${fmtNum(o.amount)}<br><span class="muted" style="font-size:10.5px">¥${fmtNum(o.basePrice)}</span></td>
+        <td>${esc(o.channelName || o.channel)}</td>
+        <td><span class="tag ${o.status === 'paid' ? 'ok' : o.status === 'pending' ? 'builtin' : 'off'}">${esc(ORDER_STATUS_LABEL[o.status] || o.status)}</span></td>
+        <td style="font-size:11px">${fmtTime(o.createdAt)}${o.paidAt ? `<br><span class="muted">支付 ${fmtTime(o.paidAt)}</span>` : ''}</td>
+        <td>${o.status === 'pending' ? `<button type="button" class="btn btn-primary btn-sm" data-action="confirm-order" data-value="${esc(o.id)}">确认到账</button>
+          <button type="button" class="btn btn-danger btn-sm" data-action="cancel-order" data-value="${esc(o.id)}">取消</button>` : '—'}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无充值订单</div>'}
+    </div>
+    <details class="card"><summary style="cursor:pointer;font-weight:600">支付币种与渠道配置（${(pcfg.currencies || []).length} 种币种 · ${(pcfg.channels || []).length} 个渠道）</summary>
+      <p class="card-sub" style="margin-top:10px">汇率 rate 表示 1 人民币折合多少该币种（如 USD 0.14 表示 ¥100 ≈ $14）；停用的币种与渠道不会出现在用户充值页</p>
+      <p class="card-sub">支付网关回调地址：<span class="mono">${esc(location.origin)}/api/payments/callback/渠道标识</span>（POST JSON：orderId、amount、tradeNo、status=paid、sign）；sign 为使用该渠道「回调密钥」对 <span class="mono">orderId|amount|tradeNo|status</span> 或原始请求体计算的 HMAC-SHA256 十六进制摘要，验签通过且金额一致自动确认到账，重复回调幂等</p>
+      <h3 class="card-title" style="font-size:13px">币种</h3>
+      <div class="table-wrap"><table class="data"><thead><tr><th>代码</th><th>名称</th><th>符号</th><th>汇率</th><th>启用</th><th></th></tr></thead><tbody id="payCurRows">
+        ${(pcfg.currencies || []).map((c, i) => `<tr><td><input class="input mono" style="width:76px;padding:4px 8px" data-pcf="code" value="${esc(c.code)}" /></td>
+          <td><input class="input" style="width:120px;padding:4px 8px" data-pcf="name" value="${esc(c.name)}" /></td>
+          <td><input class="input" style="width:60px;padding:4px 8px" data-pcf="symbol" value="${esc(c.symbol || '')}" /></td>
+          <td><input class="input" style="width:96px;padding:4px 8px" data-pcf="rate" type="number" min="0.000001" step="0.000001" value="${Number(c.rate) || 0}" /></td>
+          <td><label class="switch-inline"><input type="checkbox" data-pcf="enabled" ${c.enabled ? 'checked' : ''} /></label></td>
+          <td><button type="button" class="btn btn-danger btn-sm" data-action="remove-pay-row">删除</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="add-pay-currency">新增币种</button></div>
+      <h3 class="card-title" style="font-size:13px;margin-top:14px">支付渠道</h3>
+      <div class="table-wrap"><table class="data"><thead><tr><th>标识</th><th>名称</th><th>收款账号 / 地址</th><th>说明</th><th>回调密钥</th><th>启用</th><th></th></tr></thead><tbody id="payChRows">
+        ${(pcfg.channels || []).map((c) => `<tr><td><input class="input mono" style="width:90px;padding:4px 8px" data-pcf="id" value="${esc(c.id)}" /></td>
+          <td><input class="input" style="width:120px;padding:4px 8px" data-pcf="name" value="${esc(c.name)}" /></td>
+          <td><input class="input" style="width:170px;padding:4px 8px" data-pcf="account" value="${esc(c.account || '')}" /></td>
+          <td><input class="input" style="width:200px;padding:4px 8px" data-pcf="note" value="${esc(c.note || '')}" /></td>
+          <td><input class="input mono" style="width:150px;padding:4px 8px" data-pcf="callbackSecret" value="${esc(c.callbackSecret || '')}" placeholder="留空不启用回调" /></td>
+          <td><label class="switch-inline"><input type="checkbox" data-pcf="enabled" ${c.enabled ? 'checked' : ''} /></label></td>
+          <td><button type="button" class="btn btn-danger btn-sm" data-action="remove-pay-row">删除</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="add-pay-channel">新增渠道</button>
+        <button type="button" class="btn btn-primary" data-action="save-payments-config">保存支付配置</button></div>
+    </details>`;
+  } else if (state.adminTab === 'affiliate') {
+    const ax = state.userExtras.affiliate || {};
+    const totals = ax.totals || {};
+    const cfg = ax.settings || {};
+    const accounts = ax.accounts || [];
+    const records = ax.records || [];
+    const tf = state.userExtras.transfers || {};
+    const transferRecords = tf.records || [];
+    const tcfg = tf.config || {};
+    content = `<div class="section-head"><div><h1>分销返佣与转赠</h1><p>推广码绑定、下级消费返佣汇总、提现记录与用户间积分转赠记录</p></div>
+      <button type="button" class="btn btn-soft btn-sm" data-action="sys-refresh">刷新</button></div>
+    <div class="grid-stats">
+      <div class="stat-card"><small>推广员账户</small><strong>${fmtNum(totals.affiliates ?? accounts.length)}</strong><small>已邀请 ${fmtNum(totals.invited ?? 0)} 人</small></div>
+      <div class="stat-card"><small>累计返佣</small><strong>${fmtNum(totals.totalCommission ?? 0)}</strong><small>积分</small></div>
+      <div class="stat-card"><small>可提现 / 已提现</small><strong>${fmtNum(totals.available ?? 0)} / ${fmtNum(totals.withdrawn ?? 0)}</strong><small>满门槛自动可提现</small></div>
+      <div class="stat-card"><small>转赠记录</small><strong>${fmtNum(transferRecords.length)}</strong><small>手续费率 ${fmtNum(Number(((tcfg.feeRate || 0) * 100).toFixed(2)))}% · 单日限额 ${tcfg.dailyLimit > 0 ? fmtNum(tcfg.dailyLimit) : '不限'}</small></div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3 class="card-title">返佣设置</h3>
+      <div class="form-grid">
+        <div class="field"><label>分销返佣开关</label><label class="switch-inline"><input type="checkbox" id="affSettingsEnabled" ${cfg.affiliateEnabled !== false ? 'checked' : ''} /> 启用分销返佣</label></div>
+        <div class="field"><label>返佣比例（0-1，0.1 即 10%）</label><input class="input" id="affSettingsRate" type="number" min="0" max="1" step="0.01" value="${Number(cfg.affiliateRate ?? 0.1)}" /></div>
+        <div class="field"><label>提现门槛（积分）</label><input class="input" id="affSettingsWithdrawMin" type="number" min="0" step="0.0001" value="${Number(cfg.affiliateWithdrawMin ?? 0)}" /></div>
+      </div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="save-affiliate-settings">保存返佣设置</button></div>
+    </div>
+    <div class="card"><h3 class="card-title">推广员账户（${accounts.length}）</h3>
+      ${accounts.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>用户</th><th>推广码</th><th>邀请人数</th><th>累计返佣</th><th>可提现</th><th>已提现</th><th>创建时间</th></tr></thead><tbody>
+      ${accounts.map((a) => `<tr><td>${esc(a.username || a.userId)}</td><td class="mono">${esc(a.code)}</td><td>${fmtNum(a.invitedCount || 0)}</td><td>${fmtNum(a.totalCommission || 0)}</td><td>${fmtNum(a.available || 0)}</td><td>${fmtNum(a.withdrawn || 0)}</td><td>${fmtTime(a.createdAt)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无推广员账户</div>'}</div>
+    <div class="card"><h3 class="card-title">返佣与提现记录（${records.length}）</h3>
+      ${records.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>类型</th><th>下级用户</th><th>消费积分</th><th>返佣 / 提现</th><th>比例</th><th>来源</th></tr></thead><tbody>
+      ${records.map((r) => `<tr><td>${fmtTime(r.at)}</td><td><span class="tag ${r.type === 'withdraw' ? 'builtin' : 'ok'}">${r.type === 'withdraw' ? '提现' : '消费返佣'}</span></td>
+        <td>${esc(r.fromUsername || '—')}</td><td>${r.type === 'withdraw' ? '—' : fmtNum(r.amount || 0)}</td><td>${fmtNum(r.type === 'withdraw' ? (r.amount || 0) : (r.commission || 0))}</td>
+        <td>${r.rate ? `${fmtNum(Number((r.rate * 100).toFixed(2)))}%` : '—'}</td><td>${esc(r.source || '—')}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无返佣记录</div>'}</div>
+    <div class="card"><h3 class="card-title">积分转赠记录（${transferRecords.length}）</h3>
+      ${transferRecords.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>发送方</th><th>接收方</th><th>到账积分</th><th>手续费</th><th>实扣</th><th>备注</th></tr></thead><tbody>
+      ${transferRecords.map((r) => `<tr><td>${fmtTime(r.at)}</td><td>${esc(r.fromUsername)}</td><td>${esc(r.toUsername)}</td><td>${fmtNum(r.amount)}</td><td>${fmtNum(r.fee || 0)}</td><td>${fmtNum(r.debit || (r.amount + (r.fee || 0)))}</td><td>${esc(r.note || '—')}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无转赠记录</div>'}</div>`;
+  } else if (state.adminTab === 'reports') {
+    const rp = state.userExtras.reports || {};
+    const subs = rp.subscribers || [];
+    content = `<div class="section-head"><div><h1>用量报表订阅</h1><p>查看开启定时报表邮件的用户，并手动触发一次到期报表发送</p></div>
+      <button type="button" class="btn btn-primary btn-sm" data-action="admin-run-reports">立即执行到期报表邮件</button></div>
+    <div class="grid-stats">
+      <div class="stat-card"><small>报表调度器</small><strong>${rp.schedulerEnabled === false ? '已关闭' : '已开启'}</strong><small>每分钟检查到期订阅</small></div>
+      <div class="stat-card"><small>SMTP 邮件服务</small><strong>${rp.smtpConfigured ? '已配置' : '未配置'}</strong><small>未配置时仅记录跳过</small></div>
+      <div class="stat-card"><small>订阅用户</small><strong>${fmtNum(rp.subscriberCount ?? 0)}</strong><small>共 ${fmtNum(rp.totalUsers ?? 0)} 个用户</small></div>
+      <div class="stat-card"><small>数据生成时间</small><strong style="font-size:14px">${fmtTime(rp.generatedAt)}</strong></div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3 class="card-title">订阅用户（${subs.length}）</h3>
+      ${subs.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>用户</th><th>邮箱</th><th>账户状态</th><th>频率</th><th>格式</th><th>上次发送</th></tr></thead><tbody>
+      ${subs.map((x) => `<tr><td>${esc(x.username)}</td><td class="mono">${esc(x.email || '—')}</td>
+        <td><span class="tag ${x.enabled ? 'ok' : 'off'}">${x.enabled ? '正常' : '禁用'}</span></td>
+        <td>${esc(({ daily: '每日', weekly: '每周', monthly: '每月' })[x.pref?.frequency] || x.pref?.frequency || '')}</td>
+        <td>${esc(String(x.pref?.format || 'pdf').toUpperCase())}</td>
+        <td>${x.pref?.lastSentAt ? fmtTime(x.pref.lastSentAt) : '尚未发送'}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无订阅用户</div>'}</div>`;
+  } else if (state.adminTab === 'deliveries') {
+    const dl = state.userExtras['webhook-deliveries']?.deliveries || [];
+    content = `<div class="section-head"><div><h1>Webhook 投递日志</h1><p>全站 Webhook 投递记录：成功 / 重试中 / 失败 / 积分不足，支持手动重放与清理 30 天前记录</p></div>
+      <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="sys-refresh">刷新</button>
+        <button type="button" class="btn btn-danger btn-sm" data-action="admin-prune-deliveries">清理 30 天前日志</button></div></div>
+    <div class="card"><h3 class="card-title">投递记录（最近 ${dl.length} 条）</h3>
+      ${dl.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>时间</th><th>用户</th><th>事件</th><th>回调地址</th><th>状态</th><th>尝试</th><th>HTTP</th><th>费用</th><th>错误</th><th>操作</th></tr></thead><tbody>
+      ${dl.slice(0, 100).map((d) => `<tr><td>${fmtTime(d.at || d.createdAt)}</td><td class="mono">${esc(String(d.userId || '—').slice(0, 10))}</td><td class="mono">${esc(d.event)}</td>
+        <td class="mono" style="max-width:220px;overflow-wrap:anywhere">${esc(d.url || '')}</td>
+        <td><span class="tag ${d.status === 'success' ? 'ok' : d.status === 'pending' ? 'builtin' : 'off'}">${esc(DELIVERY_STATUS_LABEL[d.status] || d.status)}</span></td>
+        <td>${d.attempts || 0}/${d.maxAttempts || 4}</td><td class="mono">${d.statusCode || '—'}</td><td>${fmtNum(d.charged || 0)}</td>
+        <td title="${esc(d.error || '')}">${esc((d.error || '').slice(0, 40))}</td>
+        <td>${d.status === 'success' ? '—' : `<button type="button" class="btn btn-soft btn-sm" data-action="admin-replay-delivery" data-value="${esc(d.id)}">重放</button>`}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无投递记录</div>'}</div>`;
+  } else if (state.adminTab === 'batch') {
+    const jobs = state.userExtras.adminJobs?.jobs || [];
+    content = `<div class="section-head"><div><h1>批量解析任务</h1><p>全站批量任务队列状态（内存 + Redis 队列，进度持久化）</p></div>
+      <button type="button" class="btn btn-soft btn-sm" data-action="sys-refresh">刷新</button></div>
+    <div class="card"><h3 class="card-title">任务列表（${jobs.length}）</h3>
+      ${jobs.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>任务编号</th><th>用户 ID</th><th>状态</th><th>进度</th><th>成功 / 失败</th><th>创建 / 完成时间</th></tr></thead><tbody>
+      ${jobs.map((j) => `<tr><td class="mono">${esc(j.id)}</td><td class="mono">${esc(String(j.userId || '—').slice(0, 12))}</td>
+        <td><span class="tag ${j.status === 'done' ? 'ok' : j.status === 'failed' ? 'fail' : 'builtin'}">${esc(JOB_STATUS_LABEL[j.status] || j.status)}</span></td>
+        <td>${fmtNum(j.done || 0)} / ${fmtNum(j.total || 0)}</td><td>${fmtNum(j.success || 0)} / ${fmtNum(j.failed || 0)}</td>
+        <td style="font-size:11px">${fmtTime(j.createdAt)}${j.finishedAt ? `<br><span class="muted">完成 ${fmtTime(j.finishedAt)}</span>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无批量任务</div>'}</div>`;
+  } else if (state.adminTab === 'health') {
+    const h = state.userExtras.opsHealth || {};
+    const totals = h.totals || {};
+    const platforms = h.platforms || [];
+    const samples = h.sampleCounts || {};
+    content = `<div class="section-head"><div><h1>直链健康巡检</h1><p>记录真实解析得到的直链样本，定时抽样探测可用性；平台异常时向管理员邮箱发送告警</p></div>
+      <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="admin-health-check">立即巡检</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="sys-refresh">刷新</button></div></div>
+    <div class="grid-stats">
+      <div class="stat-card"><small>巡检状态</small><strong>${h.enabled === false ? '已关闭' : '已开启'}</strong><small>每 ${fmtNum(h.intervalMin ?? 30)} 分钟 · 每平台抽样 ${fmtNum(h.sampleSize ?? 3)} 条</small></div>
+      <div class="stat-card"><small>平台健康度</small><strong>${fmtNum(totals.healthy ?? 0)} / ${fmtNum(totals.platforms ?? 0)}</strong><small>降级 ${fmtNum(totals.degraded ?? 0)} · 不可用 ${fmtNum(totals.down ?? 0)}</small></div>
+      <div class="stat-card"><small>最近巡检</small><strong style="font-size:14px">${h.lastRunAt ? fmtTime(h.lastRunAt) : '尚未执行'}</strong><small>累计执行 ${fmtNum(h.runs ?? 0)} 次</small></div>
+      <div class="stat-card"><small>告警阈值</small><strong>${fmtNum(Number(((h.alertSuccessRate ?? 0.5) * 100).toFixed(0)))}%</strong><small>成功率低于阈值判定为降级</small></div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3 class="card-title">平台健康状态（${platforms.length}）</h3>
+      ${platforms.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>平台</th><th>状态</th><th>最近巡检</th><th>成功率</th><th>可达 / 检测</th><th>连续失败</th><th>样本数</th><th>最近错误</th></tr></thead><tbody>
+      ${platforms.map((p) => `<tr><td><strong>${esc(p.platformName || p.platform)}</strong><br><span class="muted mono" style="font-size:10.5px">${esc(p.platform)}</span></td>
+        <td><span class="tag ${p.status === 'healthy' ? 'ok' : p.status === 'degraded' ? 'builtin' : 'fail'}">${esc(HEALTH_STATUS_LABEL[p.status] || p.status)}</span></td>
+        <td>${p.lastCheckAt ? fmtTime(p.lastCheckAt) : '—'}</td><td>${fmtNum(Number(((p.successRate || 0) * 100).toFixed(1)))}%</td>
+        <td>${fmtNum(p.reachable ?? 0)} / ${fmtNum(p.checked ?? 0)}</td><td>${fmtNum(p.consecutiveFailures || 0)}</td><td>${fmtNum(samples[p.platform] ?? 0)}</td>
+        <td title="${esc(p.lastError || '')}">${esc((p.lastError || '—').slice(0, 50))}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无巡检样本：需要至少一次成功解析产生直链样本后，巡检才会开始探测</div>'}
+      <p class="muted" style="font-size:12px;margin:10px 0 0">巡检仅使用 HEAD 或 GET Range 0-0 探测直链，不下载文件本体；部分平台有防盗链或时效签名，样本过期后自动被新样本替换。</p>
+    </div>`;
+  } else if (state.adminTab === 'loginalerts') {
+    const la = state.userExtras['login-alerts'] || {};
+    const alerts = la.alerts || [];
+    content = `<div class="section-head"><div><h1>登录告警</h1><p>新 IP / 新设备登录告警记录，可一键冻结对应用户的全部登录会话</p></div>
+      <button type="button" class="btn btn-soft btn-sm" data-action="sys-refresh">刷新</button></div>
+    <div class="card"><h3 class="card-title">告警记录（${alerts.length}）</h3>
+      ${alerts.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>时间</th><th>用户</th><th>IP</th><th>设备</th><th>触发原因</th><th>状态</th><th>告警邮件</th><th>操作</th></tr></thead><tbody>
+      ${alerts.map((a) => `<tr><td>${fmtTime(a.at)}</td><td>${esc(a.username || a.userId)}</td><td class="mono">${esc(a.ip || '')}</td><td>${esc(a.device || '')}</td>
+        <td><span class="tag ${a.newIp && a.newDevice ? 'fail' : 'builtin'}">${a.newIp && a.newDevice ? '新 IP + 新设备' : a.newIp ? '新 IP' : '新设备'}</span></td>
+        <td><span class="tag ${a.status === 'active' ? 'builtin' : 'off'}">${esc(ALERT_STATUS_LABEL[a.status] || a.status)}</span></td>
+        <td>${a.emailSent ? '已发送' : '未发送'}</td>
+        <td><button type="button" class="btn btn-danger btn-sm" data-action="admin-freeze-user" data-value="${esc(a.userId)}" data-name="${esc(a.username || '')}">冻结该用户会话</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无异常登录告警</div>'}</div>`;
   } else if (state.adminTab === 'settings') {
     const st = s.settings;
     const costs = st.apiCosts || {};
@@ -2386,12 +2932,101 @@ function renderAdmin() {
 
 /* ───────────── API 文档与完整示例 ───────────── */
 
+function openApiOperations(spec) {
+  const ops = [];
+  for (const [pathKey, item] of Object.entries(spec?.paths || {})) {
+    for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
+      const op = item?.[method];
+      if (!op) continue;
+      ops.push({ path: pathKey, method: method.toUpperCase(), op, operationId: op.operationId || `${method}:${pathKey}` });
+    }
+  }
+  return ops;
+}
+
+async function ensureOpenApi() {
+  if (state.openapiSpec || state._openapiLoading) return;
+  state._openapiLoading = true;
+  try {
+    const r = await api('/openapi.json');
+    if (r?.ok && r.openapi) {
+      const { status, ok, ...spec } = r;
+      state.openapiSpec = spec;
+    }
+  } catch { /* ignore */ }
+  state._openapiLoading = false;
+  if (state.docsTab === 'openapi') renderView();
+}
+
+function renderOpenApiTab() {
+  const spec = state.openapiSpec;
+  if (!spec) {
+    void ensureOpenApi();
+    return '<div class="card"><div class="empty">正在加载 OpenAPI 3.1 规范…</div></div>';
+  }
+  const ops = openApiOperations(spec);
+  const info = spec.info || {};
+  const servers = spec.servers || [];
+  const current = state.openapiOp ? ops.find((o) => o.operationId === state.openapiOp) : null;
+  const tags = [...new Set(ops.map((o) => (o.op.tags || ['开放接口'])[0]))];
+  const webhooks = Object.entries(spec.webhooks || {});
+  const key = state.selectedKey || state.userState?.keys?.find((k) => k.enabled)?.mask || '';
+  let debug = '';
+  if (current) {
+    const params = (current.op.parameters || []).filter((p) => !(p.in === 'header' && p.name === 'X-Sandbox'));
+    const hasBody = Boolean(current.op.requestBody);
+    let bodySample = '';
+    if (hasBody) {
+      const schema = current.op.requestBody?.content?.['application/json']?.schema || {};
+      bodySample = JSON.stringify(sampleFromSchema(schema), null, 2);
+    }
+    debug = `<div class="card" id="openapiDebug"><h3 class="card-title">在线调试 · ${esc(current.op.summary || current.operationId)}</h3>
+      <p class="card-sub"><span class="tag ${current.method === 'GET' ? 'builtin' : 'ok'}">${current.method}</span> <code class="mono">${esc(current.path)}</code> · operationId <span class="mono">${esc(current.operationId)}</span></p>
+      <div class="form-grid">
+        <div class="field"><label>服务器地址（servers）</label><input class="input mono" id="oaBase" value="${esc(state.exampleBase || servers[0]?.url || PUBLIC_API_BASE)}" /></div>
+        <div class="field"><label>API Key（沙箱同样需要鉴权）</label><input class="input mono" id="oaKey" value="${esc(key)}" placeholder="apk_..." /></div>
+      </div>
+      ${params.length ? `<div class="form-grid">${params.map((p) => `<div class="field"><label>${esc(p.name)}（${esc(p.in)}${p.required ? ' · 必填' : ''}）</label><input class="input" id="oaParam-${esc(p.name)}" data-param-in="${esc(p.in)}" data-param-name="${esc(p.name)}" placeholder="${esc(p.description || '')}" /></div>`).join('')}</div>` : ''}
+      ${hasBody ? `<div class="field"><label>请求体 JSON（requestBody）</label><textarea class="input mono" id="oaBody" rows="8">${esc(bodySample)}</textarea></div>` : ''}
+      <label class="switch-inline" style="margin-top:10px"><input type="checkbox" id="oaSandbox" ${state.openapiSandbox ? 'checked' : ''} /> X-Sandbox 沙箱模式（不扣积分，返回模拟数据）</label>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="openapi-send">发送请求</button>
+        <button type="button" class="btn btn-soft" data-action="openapi-clear">清除结果</button></div>
+      <div id="oaResultSlot" style="margin-top:12px">${state.openapiResult ? `<p class="card-sub">HTTP ${state.openapiResult.httpStatus}</p><pre class="code"><code>${esc(JSON.stringify(state.openapiResult.body, null, 2))}</code></pre>` : ''}</div>
+    </div>`;
+  }
+  return `<div class="card"><h3 class="card-title">OpenAPI 3.1 规范</h3>
+    <p class="card-sub">${esc(info.title || '')} v${esc(info.version || '')} · ${esc(info.description || '')}</p>
+    <div class="grid-stats">
+      <div class="stat-card"><small>接口路径</small><strong>${Object.keys(spec.paths || {}).length}</strong><small>操作 ${ops.length} 个</small></div>
+      <div class="stat-card"><small>Webhook 事件</small><strong>${webhooks.length}</strong><small>异步回调定义</small></div>
+      <div class="stat-card"><small>服务器</small><strong style="font-size:13px" class="mono">${esc(servers[0]?.url || '—')}</strong><small>${esc(servers[0]?.description || '')}</small></div>
+      <div class="stat-card"><small>Schema 方言</small><strong style="font-size:12px" class="mono">${esc(spec.jsonSchemaDialect || '')}</strong><small>离线内嵌调试，无需外网 CDN</small></div>
+    </div>
+    <div class="btn-row"><button type="button" class="btn btn-soft btn-sm" data-action="copy-openapi">复制 OpenAPI JSON</button>
+      <button type="button" class="btn btn-soft btn-sm" data-action="openapi-refresh">重新加载规范</button></div>
+  </div>
+  ${debug}
+  <div class="card"><h3 class="card-title">接口列表（按标签分组）</h3>
+    ${tags.map((tag) => `<h4 style="margin:12px 0 6px;font-size:13px">${esc(tag)}</h4>
+      <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>方法</th><th>路径</th><th>摘要</th><th>operationId</th><th>调试</th></tr></thead><tbody>
+      ${ops.filter((o) => (o.op.tags || ['开放接口'])[0] === tag).map((o) => `<tr><td><span class="tag ${o.method === 'GET' ? 'builtin' : 'ok'}">${o.method}</span></td>
+        <td class="mono">${esc(o.path)}</td><td>${esc(o.op.summary || '')}</td><td class="mono" style="font-size:10.5px">${esc(o.operationId)}</td>
+        <td><button type="button" class="btn btn-soft btn-sm" data-action="openapi-select" data-value="${esc(o.operationId)}">选择</button></td></tr>`).join('')}
+      </tbody></table></div>`).join('')}
+  </div>
+  <div class="card"><h3 class="card-title">Webhook 定义（webhooks）</h3>
+    ${webhooks.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>事件</th><th>POST 说明</th></tr></thead><tbody>
+      ${webhooks.map(([name, def]) => `<tr><td class="mono">${esc(name)}</td><td>${esc(def?.post?.summary || def?.post?.description || '')}</td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="empty">未声明 Webhook</div>'}
+  </div>`;
+}
+
 function renderDocs() {
   const baseUrl = state.exampleBase || PUBLIC_API_BASE;
   const key = state.selectedKey || state.userState?.keys?.find((k) => k.enabled)?.mask || 'YOUR_API_KEY';
   const codes = codeExamples(baseUrl, key);
   const langs = [['curl', 'cURL'], ['nodejs', 'Node.js'], ['typescript', 'TypeScript'], ['php', 'PHP 8.3'], ['python', 'Python 3'], ['java', 'Java 11+'], ['rust', 'Rust'], ['cpp', 'C++ 17']];
-  const tabs = [['spec', '接口规范'], ['examples', '完整示例'], ['try', '在线调试'], ['faq', '常见问题 Q&A']];
+  const tabs = [['spec', '接口规范'], ['examples', '完整示例'], ['try', '在线调试'], ['openapi', 'OpenAPI 3.1'], ['faq', '常见问题 Q&A']];
   if (!state.docsTab) state.docsTab = 'spec';
 
   let content = '';
@@ -2530,17 +3165,16 @@ console.log('本次消耗积分：', json.meta.creditsCost, '| 账号剩余积�
       <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="copy-code">复制代码</button></div>
       <div class="warn-box" style="margin-top:14px">部分平台 CDN 有防盗链校验（如 B 站校验 Referer、抖音拒绝站外 Referer），浏览器直接打开裸链可能 403；请按返回的 <span class="mono">downloadHeaders</span> 在客户端下载，或用本地播放代理（流量不经过本站服务器）。</div>
     </div>`;
+  } else if (state.docsTab === 'openapi') {
+    content = renderOpenApiTab();
   } else if (state.docsTab === 'try') {
     const tryApi = state.tryApi || 'media.parse';
     const w = state.tryWeather || {};
-    content = `<div class="card"><h3 class="card-title">在线调试与体验</h3>
-      <p class="card-sub">使用当前密钥或登录态发起真实请求，立即查看完整 JSON 响应</p>
-      <div class="field"><label>选择接口</label><select class="input" id="tryApi">
-        <option value="media.parse" ${tryApi === 'media.parse' ? 'selected' : ''}>媒体解析 · POST /api/v1/media/parse</option>
-        <option value="weather" ${tryApi === 'weather' ? 'selected' : ''}>天气查询 · GET /api/weather</option>
-      </select></div>
-      <div class="field" style="margin-top:12px"><label>API Key（留空则使用登录态体验额度）</label><input class="input mono" id="tryKey" placeholder="${esc(state.userState?.keys?.find((k) => k.enabled)?.mask || 'apk_...')}" /></div>
-      ${tryApi === 'weather' ? `<div class="form-grid" style="margin-top:12px">
+    const sandboxOn = Boolean(state.trySandbox);
+    const needKey = !['media.parse', 'weather'].includes(tryApi);
+    let fields = '';
+    if (tryApi === 'weather') {
+      fields = `<div class="form-grid" style="margin-top:12px">
         <div class="field"><label>城市 / 省份（dz，与 ip 二选一）</label><input class="input" id="tryWeatherDz" value="${esc(w.dz || '')}" placeholder="例如 广州市、湖南、东京" /></div>
         <div class="field"><label>公网 IP（ip）</label><input class="input" id="tryWeatherIp" value="${esc(w.ip || '')}" placeholder="例如 1.2.3.4" /></div>
         <div class="field"><label>上级区域（adm，同名消歧）</label><input class="input" id="tryWeatherAdm" value="${esc(w.adm || '')}" placeholder="例如 上海" /></div>
@@ -2552,8 +3186,45 @@ console.log('本次消耗积分：', json.meta.creditsCost, '| 账号剩余积�
           <option value="json" ${(w.return || 'json') === 'json' ? 'selected' : ''}>JSON</option>
           <option value="text" ${w.return === 'text' ? 'selected' : ''}>文本</option>
         </select></div>
-      </div>` : `<div class="field" style="margin-top:12px"><label>链接或含链接文本</label>
-        <textarea class="parse-textarea" id="tryText" placeholder="粘贴分享链接或整段分享文案..."></textarea></div>`}
+      </div>`;
+    } else if (tryApi === 'media.summarize') {
+      fields = `<div class="field" style="margin-top:12px"><label>链接或含链接文本（可选，自动解析后摘要）</label>
+        <textarea class="parse-textarea" id="tryText" placeholder="可选：粘贴分享链接自动解析；也可只填下方标题 / 简介 / 标签"></textarea></div>
+        <div class="form-grid" style="margin-top:12px">
+          <div class="field"><label>标题（title）</label><input class="input" id="tryTitle" placeholder="直接提供标题" /></div>
+          <div class="field"><label>标签（tags，逗号分隔）</label><input class="input" id="tryTags" placeholder="例如 美食, 探店" /></div>
+        </div>
+        <div class="field"><label>简介 / 文案（description）</label><textarea class="input" id="tryDesc" rows="3" placeholder="直接提供简介或文案"></textarea></div>`;
+    } else if (tryApi === 'media.share') {
+      fields = `<div class="field" style="margin-top:12px"><label>链接或含链接文本</label>
+        <textarea class="parse-textarea" id="tryText" placeholder="粘贴分享链接或整段分享文案，生成短链分享页"></textarea></div>
+        <div class="form-grid" style="margin-top:12px">
+          <div class="field"><label>有效期（小时，0 = 永久，最长 720）</label><input class="input" id="tryShareHours" type="number" min="0" max="720" value="168" /></div>
+          <div class="field"><label>备注（note）</label><input class="input" id="tryShareNote" placeholder="分享备注" /></div>
+        </div>`;
+    } else if (tryApi === 'media.batch') {
+      fields = `<div class="field" style="margin-top:12px"><label>链接清单（每行一条，最多 100 条，支持 CSV 表头）</label>
+        <textarea class="parse-textarea" id="tryBatchItems" placeholder="每行一个链接或含链接文本，最多 100 条"></textarea></div>`;
+    } else if (tryApi === 'media.audio') {
+      fields = `<div class="field" style="margin-top:12px"><label>链接或含链接文本</label>
+        <textarea class="parse-textarea" id="tryText" placeholder="粘贴分享链接，提取音频直链与字幕"></textarea></div>`;
+    } else {
+      fields = `<div class="field" style="margin-top:12px"><label>链接或含链接文本</label>
+        <textarea class="parse-textarea" id="tryText" placeholder="粘贴分享链接或整段分享文案..."></textarea></div>`;
+    }
+    content = `<div class="card"><h3 class="card-title">在线调试与体验</h3>
+      <p class="card-sub">使用当前密钥或登录态发起真实请求，立即查看完整 JSON 响应${needKey ? '；新增内容能力接口需填写 API Key 调用' : ''}</p>
+      <div class="field"><label>选择接口</label><select class="input" id="tryApi">
+        <option value="media.parse" ${tryApi === 'media.parse' ? 'selected' : ''}>媒体解析 · POST /api/v1/media/parse</option>
+        <option value="media.audio" ${tryApi === 'media.audio' ? 'selected' : ''}>音频 / 字幕提取 · POST /api/v1/media/audio</option>
+        <option value="media.summarize" ${tryApi === 'media.summarize' ? 'selected' : ''}>AI 内容摘要 · POST /api/v1/media/summarize</option>
+        <option value="media.share" ${tryApi === 'media.share' ? 'selected' : ''}>解析结果短链分享 · POST /api/v1/media/share</option>
+        <option value="media.batch" ${tryApi === 'media.batch' ? 'selected' : ''}>批量解析 · POST /api/v1/media/batch</option>
+        <option value="weather" ${tryApi === 'weather' ? 'selected' : ''}>天气查询 · GET /api/weather</option>
+      </select></div>
+      <div class="field" style="margin-top:12px"><label>API Key（留空则使用登录态体验额度）</label><input class="input mono" id="tryKey" placeholder="${esc(state.userState?.keys?.find((k) => k.enabled)?.mask || 'apk_...')}" /></div>
+      ${tryApi === 'weather' ? '' : `<label class="switch-inline" style="margin-top:12px"><input type="checkbox" id="trySandbox" ${sandboxOn ? 'checked' : ''} /> 沙箱模式（X-Sandbox：不扣积分，返回模拟数据，需填写 API Key）</label>`}
+      ${fields}
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="docs-try">发送请求</button></div>
       <div id="tryResultSlot" style="margin-top:14px">${state.tryResult ? `<pre class="code"><code>${esc(JSON.stringify(state.tryResult, null, 2))}</code></pre>` : ''}</div>
     </div>`;
@@ -2828,6 +3499,8 @@ function openAuth(mode = 'login') {
       </div>
       <div class="field"><label>邀请码（选填）</label><input class="input mono" id="authInvite" placeholder="好友的邀请码（如 PFU-XXXXXX）" value="${esc(state.pendingInvite || '')}" /></div>
       <p class="muted" id="authRewardHint" style="font-size:12px;margin:-4px 0 10px">填写邀请码：好友得 ${fmtNum(state.publicSettings.inviteRewardInviter ?? 500)} 积分，你额外得 ${fmtNum(state.publicSettings.inviteRewardInvitee ?? 1000)} 积分。</p>
+      ${state.publicSettings.affiliate?.enabled === false ? '' : `<div class="field"><label>推广码（选填）</label><input class="input mono" id="authAffiliate" placeholder="推广员的推广码（如 AF-XXXXXX）" value="${esc(state.pendingAffiliate || '')}" /></div>
+      <p class="muted" style="font-size:12px;margin:-4px 0 10px">填写推广员的推广码后，你将绑定为其下级用户（仅首次生效）；邀请码用于领取注册奖励，两者可同时填写。</p>`}
       ${state.publicSettings.smtpConfigured === false ? '<div class="warn-box" style="margin-bottom:12px">邮件服务暂不可用，请稍后重试或加入官方 QQ 交流群获取协助。</div>' : ''}
     `     : '<div class="field"><label>2FA 动态验证码（若已开启）</label><input class="input" id="authTotp" placeholder="6 位动态码，未开启可留空" /></div>'}
     <div class="btn-row"><button type="button" class="btn btn-primary" style="flex:1" data-action="auth-submit" data-value="${mode}">${mode === 'login' ? '登录' : '注册并登录'}</button></div>
@@ -2867,16 +3540,48 @@ async function submitAuth(mode) {
   const username = $('#authUser')?.value.trim();
   const password = $('#authPass')?.value || '';
   const payload = mode === 'register'
-    ? { username, password, email: $('#authEmail')?.value.trim(), code: $('#authCode')?.value.trim(), inviteCode: $('#authInvite')?.value.trim() || '' }
+    ? { username, password, email: $('#authEmail')?.value.trim(), code: $('#authCode')?.value.trim(), inviteCode: $('#authInvite')?.value.trim() || '', affiliateCode: $('#authAffiliate')?.value.trim() || '' }
     : { username, password, totpCode: $('#authTotp')?.value.trim() };
   const res = await api(`/api/auth/${mode}`, { method: 'POST', body: payload });
   if (!res.ok) return toast(res.message || '操作失败', true);
   closeAuth();
   const rw = res.data?.rewards;
   if (mode === 'register' && rw && rw.inviteExtra > 0) toast(`注册成功，共获得 ${rw.total} 积分（含邀请奖励 ${rw.inviteExtra}）`);
+  else if (mode === 'register' && rw?.affiliate) toast(`注册成功，已绑定推广人 ${rw.affiliate}`);
   else toast(mode === 'register' ? '注册成功，欢迎使用' : '登录成功');
   state.pendingInvite = '';
+  state.pendingAffiliate = '';
   await refreshState();
+}
+
+/* ───────────── 新模块弹窗 ───────────── */
+
+function openCampaignModal(c) {
+  const isEdit = Boolean(c);
+  state.campaignEditId = c?.id || '';
+  modalTitle.textContent = isEdit ? '编辑限时活动' : '新建限时活动';
+  const toLocal = (ts) => (ts ? dtLocal(ts) : '');
+  modalBody.innerHTML = `<div class="field"><label>活动名称</label><input class="input" id="campaignName" value="${esc(c?.name || '')}" placeholder="例如：双十一双倍积分" /></div>
+    <div class="form-grid">
+      <div class="field"><label>活动类型</label><select class="input" id="campaignType">
+        <option value="bonus" ${(c?.type || 'bonus') === 'bonus' ? 'selected' : ''}>积分加成（入账翻倍）</option>
+        <option value="discount" ${c?.type === 'discount' ? 'selected' : ''}>限时折扣（接口 / 平台降价）</option>
+      </select></div>
+      <div class="field"><label>活动力度（加成倍率如 2；折扣如 0.8 表示 8 折）</label><input class="input" id="campaignMultiplier" type="number" min="0.0001" step="0.01" value="${Number(c?.multiplier ?? 2)}" /></div>
+    </div>
+    <div class="form-grid">
+      <div class="field"><label>限定接口 ID（逗号分隔，折扣用，留空不限）</label><input class="input" id="campaignApiIds" value="${esc((c?.apiIds || []).join(', '))}" placeholder="例如 media.parse" /></div>
+      <div class="field"><label>限定平台（逗号分隔，折扣用，留空不限）</label><input class="input" id="campaignPlatforms" value="${esc((c?.platforms || []).join(', '))}" placeholder="例如 网易云音乐, QQ音乐" /></div>
+    </div>
+    <div class="field"><label>加成来源（可选，逗号分隔，留空表示全部正向入账）</label><input class="input" id="campaignSources" value="${esc((c?.sources || []).join(', '))}" placeholder="可选 checkin / invite / register / plan / redeem / other" /></div>
+    <div class="form-grid">
+      <div class="field"><label>开始时间（可选）</label><input class="input" id="campaignStartsAt" type="datetime-local" value="${esc(toLocal(c?.startsAt))}" /></div>
+      <div class="field"><label>结束时间（可选）</label><input class="input" id="campaignEndsAt" type="datetime-local" value="${esc(toLocal(c?.endsAt))}" /></div>
+    </div>
+    <div class="field"><label>备注（可选）</label><input class="input" id="campaignNote" value="${esc(c?.note || '')}" /></div>
+    <label class="switch-inline"><input type="checkbox" id="campaignEnabled" ${c?.enabled !== false ? 'checked' : ''} /> 启用该活动</label>
+    <div class="btn-row"><button type="button" class="btn btn-primary" style="flex:1" data-action="save-campaign">保存活动</button></div>`;
+  backdrop.hidden = false;
 }
 
 /* ───────────── 事件委托 ───────────── */
@@ -2978,13 +3683,29 @@ document.addEventListener('click', async (e) => {
     state.userTab = value;
     renderNav();
     closeSidebar();
+    if (value === 'reports') {
+      renderView();
+      await loadReport();
+      return;
+    }
     renderView();
     // 切换用户中心标签时刷新服务端设置（注册赠送积分、邀请奖励、签到区间等均为实时值）
     void refreshState();
     return;
   }
-  if (action === 'atab') { state.adminTab = value; renderNav(); closeSidebar(); return renderView(); }
-  if (action === 'dtab') { state.docsTab = value; return renderView(); }
+  if (action === 'atab') {
+    state.adminTab = value;
+    renderNav();
+    closeSidebar();
+    renderView();
+    if (['campaigns', 'orders', 'affiliate', 'reports', 'deliveries', 'batch', 'health', 'loginalerts'].includes(value)) void loadExtras();
+    return;
+  }
+  if (action === 'dtab') {
+    state.docsTab = value;
+    if (value === 'openapi') void ensureOpenApi();
+    return renderView();
+  }
   if (action === 'tutorial') { state.tutorialIndex = Number(value) || 0; return renderView(); }
   if (action === 'tutorial-retry') { state._tutorialLoaded = false; state.tutorialDocs = []; state._tutorialError = ''; return renderView(); }
   if (action === 'send-email-code') {
@@ -3005,11 +3726,15 @@ document.addEventListener('click', async (e) => {
   if (action === 'docs-try') {
     const k = $('#tryKey')?.value.trim();
     const base = state.userState?.baseUrl || location.origin;
+    const apiSel = $('#tryApi')?.value || 'media.parse';
+    const sandbox = Boolean($('#trySandbox')?.checked);
+    state.trySandbox = sandbox;
     const headers = {};
     if (k) headers.Authorization = `Bearer ${k}`;
+    if (sandbox) headers['X-Sandbox'] = 'true';
     let url = '';
     let options = {};
-    if ($('#tryApi')?.value === 'weather') {
+    if (apiSel === 'weather') {
       const w = {
         dz: $('#tryWeatherDz')?.value.trim() || '',
         ip: $('#tryWeatherIp')?.value.trim() || '',
@@ -3023,17 +3748,55 @@ document.addEventListener('click', async (e) => {
       for (const [key, val] of Object.entries(w)) if (val) qs.set(key, val);
       url = k ? `${base}/api/weather?${qs}` : `/api/user/weather-demo?${qs}`;
       options = { method: 'GET', headers };
-    } else {
+    } else if (apiSel === 'media.parse') {
       const text = $('#tryText')?.value.trim();
       if (!text) return toast('请输入链接或含链接文本', true);
-      url = k ? `${base}/api/v1/media/parse` : '/api/user/demo';
-      options = { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ text }) };
+      if (!k) {
+        if (sandbox) return toast('沙箱模式需填写 API Key', true);
+        url = '/api/user/demo';
+        options = { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ text }) };
+      } else {
+        url = `${base}/api/v1/media/parse`;
+        options = { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ text, ...(sandbox ? { sandbox: true } : {}) }) };
+      }
+    } else {
+      if (!k) return toast('该接口需填写 API Key 后调用', true);
+      const post = (path, body) => {
+        url = `${base}${path}`;
+        options = { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ ...body, ...(sandbox ? { sandbox: true } : {}) }) };
+      };
+      if (apiSel === 'media.audio') {
+        const text = $('#tryText')?.value.trim();
+        if (!text) return toast('请输入链接或含链接文本', true);
+        post('/api/v1/media/audio', { text });
+      } else if (apiSel === 'media.summarize') {
+        const text = $('#tryText')?.value.trim() || '';
+        const title = $('#tryTitle')?.value.trim() || '';
+        const description = $('#tryDesc')?.value.trim() || '';
+        const tags = ($('#tryTags')?.value || '').split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
+        if (!text && !title && !description && !tags.length) return toast('请输入链接，或填写标题 / 简介 / 标签中的至少一项', true);
+        post('/api/v1/media/summarize', { ...(text ? { text } : {}), ...(title ? { title } : {}), ...(description ? { description } : {}), ...(tags.length ? { tags } : {}) });
+      } else if (apiSel === 'media.share') {
+        const text = $('#tryText')?.value.trim();
+        if (!text) return toast('请输入链接或含链接文本', true);
+        const hoursRaw = $('#tryShareHours')?.value;
+        const expiresInHours = hoursRaw === '' || hoursRaw === undefined ? 168 : Number(hoursRaw);
+        post('/api/v1/media/share', { text, ...(Number.isFinite(expiresInHours) ? { expiresInHours } : {}), ...($('#tryShareNote')?.value.trim() ? { note: $('#tryShareNote').value.trim() } : {}) });
+      } else if (apiSel === 'media.batch') {
+        const items = String($('#tryBatchItems')?.value || '').split('\n').map((x) => x.trim()).filter(Boolean);
+        if (!items.length) return toast('请填写至少一条链接', true);
+        if (items.length > 100) return toast('一次最多提交 100 条链接', true);
+        post('/api/v1/media/batch', { items });
+      }
     }
-    const res = await fetch(url, options);
-    state.tryResult = await res.json().catch(() => ({ code: res.status, message: `HTTP ${res.status}` }));
-    state.tryResult.httpStatus = res.status;
-    renderView();
-    if (res.status < 200 || res.status >= 300) toast(state.tryResult.message || '请求失败', true);
+    if (!url) return;
+    try {
+      const res = await fetch(url, options);
+      state.tryResult = await res.json().catch(() => ({ code: res.status, message: `HTTP ${res.status}` }));
+      state.tryResult.httpStatus = res.status;
+      renderView();
+      if (res.status < 200 || res.status >= 300) toast(state.tryResult.message || '请求失败', true);
+    } catch (e) { toast(e.message || '请求失败', true); }
     return;
   }
 
@@ -3072,7 +3835,9 @@ document.addEventListener('click', async (e) => {
     return refreshState();
   }
   if (action === 'create-webhook') {
-    const res = await api('/api/user/webhooks', { method: 'POST', body: { url: $('#whUrl')?.value.trim(), secret: $('#whSecret')?.value.trim() } });
+    const events = [...document.querySelectorAll('.wh-event:checked')].map((x) => x.value);
+    if (!events.length) return toast('请至少选择一个订阅事件', true);
+    const res = await api('/api/user/webhooks', { method: 'POST', body: { url: $('#whUrl')?.value.trim(), secret: $('#whSecret')?.value.trim(), events } });
     if (!res.ok) return toast(res.message, true);
     toast('Webhook 已添加'); return refreshState();
   }
@@ -3080,6 +3845,163 @@ document.addEventListener('click', async (e) => {
     const res = await api(`/api/user/webhooks/${value}`, { method: 'DELETE' });
     if (!res.ok) return toast(res.message, true);
     toast('已删除'); return refreshState();
+  }
+  if (action === 'edit-webhook') {
+    const w = (state.userExtras.webhooks?.webhooks || []).find((x) => x.id === value);
+    if (!w) return toast('Webhook 不存在', true);
+    const evs = state.userExtras['webhook-events']?.events || state.userExtras.webhooks?.events || state.publicSettings.webhookEvents || [];
+    state.webhookEditId = w.id;
+    modalTitle.textContent = '编辑 Webhook';
+    modalBody.innerHTML = `<div class="field"><label>回调地址</label><input class="input mono" id="whEditUrl" value="${esc(w.url)}" /></div>
+      <div class="field"><label>订阅事件（至少一项）</label><div style="display:flex;flex-wrap:wrap;gap:8px 14px">
+        ${evs.map((ev) => `<label class="switch-inline"><input type="checkbox" class="wh-edit-event" value="${esc(ev.id)}" ${(w.events || []).includes(ev.id) ? 'checked' : ''} /> ${esc(ev.label)}</label>`).join('')}
+      </div></div>
+      <div class="field"><label>签名密钥（留空保持不变）</label><input class="input" id="whEditSecret" placeholder="留空不修改" /></div>
+      <label class="switch-inline"><input type="checkbox" id="whEditEnabled" ${w.enabled ? 'checked' : ''} /> 启用该 Webhook</label>
+      <div class="btn-row"><button type="button" class="btn btn-primary" style="flex:1" data-action="save-webhook" data-value="${esc(w.id)}">保存修改</button></div>`;
+    backdrop.hidden = false;
+    return;
+  }
+  if (action === 'save-webhook') {
+    const events = [...document.querySelectorAll('.wh-edit-event:checked')].map((x) => x.value);
+    if (!events.length) return toast('请至少选择一个订阅事件', true);
+    const body = { url: $('#whEditUrl')?.value.trim(), events, enabled: Boolean($('#whEditEnabled')?.checked) };
+    const sec = $('#whEditSecret')?.value.trim();
+    if (sec) body.secret = sec;
+    const res = await api(`/api/user/webhooks/${encodeURIComponent(value)}`, { method: 'PATCH', body });
+    if (!res.ok) return toast(res.message || '保存失败', true);
+    closeAuth();
+    toast('Webhook 已更新'); return refreshState();
+  }
+  if (action === 'replay-delivery') {
+    const res = await api(`/api/user/webhook-deliveries/${encodeURIComponent(value)}/replay`, { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '重放失败', true);
+    toast('已重新入队投递'); return refreshState();
+  }
+  if (action === 'bind-affiliate') {
+    const code = $('#affBindCode')?.value.trim();
+    if (!code) return toast('请输入推广码', true);
+    const res = await api('/api/user/affiliate/bind', { method: 'POST', body: { code } });
+    if (!res.ok) return toast(res.message || '绑定失败', true);
+    toast(`已绑定推广人 ${res.data.inviter || ''}`);
+    return refreshState();
+  }
+  if (action === 'withdraw-affiliate') {
+    if (!confirm(translateText('确认将可提现返佣转入积分账户？', getLang()))) return;
+    const res = await api('/api/user/affiliate/withdraw', { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '提现失败', true);
+    toast(`提现成功：+${res.data.amount} 积分`);
+    return refreshState();
+  }
+  if (action === 'do-transfer') {
+    const to = $('#transferTo')?.value.trim();
+    const amount = Number($('#transferAmount')?.value);
+    if (!to) return toast('请输入接收用户', true);
+    if (!(amount > 0)) return toast('请输入大于 0 的转赠积分', true);
+    if (!confirm(translateText(`确认转赠 ${amount} 积分给 ${to}？`, getLang()))) return;
+    const res = await api('/api/user/transfer', { method: 'POST', body: { to, amount, note: $('#transferNote')?.value.trim() || '' } });
+    if (!res.ok) return toast(res.message || '转赠失败', true);
+    toast(`转赠成功，已到账 ${res.data.transfer.amount} 积分`);
+    return refreshState();
+  }
+  if (action === 'create-recharge') {
+    const planId = $('#rechargePlan')?.value;
+    if (!planId) return toast('请选择充值套餐', true);
+    const res = await api('/api/user/recharge', { method: 'POST', body: { planId, currency: $('#rechargeCurrency')?.value, channel: $('#rechargeChannel')?.value } });
+    if (!res.ok) return toast(res.message || '创建订单失败', true);
+    toast('订单已创建，请按说明完成支付');
+    return refreshState();
+  }
+  if (action === 'cancel-recharge') {
+    if (!confirm(translateText('确认取消该充值订单？', getLang()))) return;
+    const res = await api(`/api/user/recharge/${encodeURIComponent(value)}/cancel`, { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '取消失败', true);
+    toast('订单已取消'); return refreshState();
+  }
+  if (action === 'load-report') { await loadReport(); return; }
+  if (action === 'export-report') {
+    const fmt = el.dataset.format || 'csv';
+    try {
+      const res = await fetch(`/api/user/reports?period=${encodeURIComponent(state.reportPeriod || 'monthly')}&format=${encodeURIComponent(fmt)}`, { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return toast('导出失败', true);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `parseflow-report.${fmt}`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast('已开始下载报表');
+    } catch { toast('导出失败', true); }
+    return;
+  }
+  if (action === 'save-report-pref') {
+    const res = await api('/api/user/reports/pref', { method: 'POST', body: {
+      enabled: Boolean($('#reportPrefEnabled')?.checked),
+      frequency: $('#reportPrefFreq')?.value || 'weekly',
+      format: $('#reportPrefFormat')?.value || 'pdf',
+    } });
+    if (!res.ok) return toast(res.message || '保存失败', true);
+    toast('报表订阅设置已保存'); return refreshState();
+  }
+  if (action === 'send-report-test') {
+    toast('正在发送测试邮件…');
+    const res = await api('/api/user/reports/test-email', { method: 'POST', body: { period: state.reportPeriod || 'monthly', format: $('#reportPrefFormat')?.value || 'pdf' } });
+    if (!res.ok) return toast(res.message || '发送失败', true);
+    toast('测试报表邮件已发送');
+    return loadExtras();
+  }
+  if (action === 'freeze-sessions') {
+    if (!confirm(translateText('确认冻结全部登录会话？当前会话也会失效并需要重新登录。', getLang()))) return;
+    const res = await api('/api/user/security/freeze-sessions', { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '操作失败', true);
+    toast('已冻结全部登录会话，请重新登录');
+    return refreshState();
+  }
+  if (action === 'create-batch-job') {
+    const batchContent = $('#batchContent')?.value || '';
+    if (!batchContent.trim()) return toast('请粘贴链接清单', true);
+    const res = await api('/api/user/batch/jobs', { method: 'POST', body: { content: batchContent } });
+    if (!res.ok) return toast(res.message || '提交失败', true);
+    toast('批量任务已提交');
+    return refreshState();
+  }
+  if (action === 'export-batch') {
+    const format = el.dataset.format || 'zip';
+    try {
+      const res = await fetch(`/api/user/batch/jobs/${encodeURIComponent(value)}/export?format=${encodeURIComponent(format)}`, { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return toast('导出失败', true);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `parseflow-batch-${value}.${format}`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast('已开始下载');
+    } catch { toast('导出失败', true); }
+    return;
+  }
+  if (action === 'create-share') {
+    const shareUrl = $('#shareUrl')?.value.trim();
+    const title = $('#shareTitle')?.value.trim();
+    if (!shareUrl || !/^https?:\/\//i.test(shareUrl)) return toast('请填写合法的直链地址', true);
+    const hours = Number($('#shareHours')?.value ?? 168);
+    const maxViews = Number($('#shareMaxViews')?.value || 0);
+    const res = await api('/api/user/shares', { method: 'POST', body: {
+      data: { title: title || '分享', videoUrl: shareUrl, cover: $('#shareCover')?.value.trim() || '', description: $('#shareDesc')?.value.trim() || '' },
+      expiresInHours: Number.isFinite(hours) ? hours : 168,
+      note: $('#shareNote')?.value.trim() || '',
+      password: $('#sharePassword')?.value || '',
+      maxViews: Number.isFinite(maxViews) && maxViews >= 0 ? maxViews : 0,
+    } });
+    if (!res.ok) return toast(res.message || '创建失败', true);
+    toast('分享已创建');
+    return refreshState();
+  }
+  if (action === 'delete-share') {
+    if (!confirm(translateText('确认删除该分享？短链将立即失效。', getLang()))) return;
+    const res = await api(`/api/user/shares/${encodeURIComponent(value)}`, { method: 'DELETE' });
+    if (!res.ok) return toast(res.message || '删除失败', true);
+    toast('分享已删除'); return refreshState();
   }
   if (action === 'create-task') {
     const res = await api('/api/user/tasks', { method: 'POST', body: { name: $('#taskName')?.value.trim(), text: $('#taskText')?.value.trim(), intervalMinutes: Number($('#taskInterval')?.value) || 60 } });
@@ -3678,6 +4600,193 @@ document.addEventListener('click', async (e) => {
     if (!res.ok) return toast(res.message, true);
     toast('已清空'); return refreshState();
   }
+  if (action === 'new-campaign') return openCampaignModal(null);
+  if (action === 'edit-campaign') {
+    const c = (state.userExtras.campaigns?.campaigns || []).find((x) => x.id === value);
+    if (!c) return toast('活动不存在', true);
+    return openCampaignModal(c);
+  }
+  if (action === 'save-campaign') {
+    const id = state.campaignEditId || '';
+    const type = $('#campaignType')?.value || 'bonus';
+    const multiplier = Number($('#campaignMultiplier')?.value);
+    const toTime = (v) => { if (!v) return 0; const t = Date.parse(v); return Number.isFinite(t) ? t : 0; };
+    const body = {
+      ...(id ? { id } : {}),
+      name: $('#campaignName')?.value.trim(),
+      type,
+      multiplier,
+      apiIds: String($('#campaignApiIds')?.value || '').split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean),
+      platforms: String($('#campaignPlatforms')?.value || '').split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean),
+      sources: String($('#campaignSources')?.value || '').split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean),
+      startsAt: toTime($('#campaignStartsAt')?.value),
+      endsAt: toTime($('#campaignEndsAt')?.value),
+      note: $('#campaignNote')?.value.trim() || '',
+      enabled: Boolean($('#campaignEnabled')?.checked),
+    };
+    if (!body.name) return toast('请填写活动名称', true);
+    if (!Number.isFinite(multiplier) || multiplier <= 0) return toast('请填写正确的活动力度', true);
+    const res = await api('/admin/api/campaigns', { method: 'POST', body });
+    if (!res.ok) return toast(res.message || '保存失败', true);
+    closeAuth();
+    state.campaignEditId = '';
+    toast('活动已保存'); return refreshState();
+  }
+  if (action === 'delete-campaign') {
+    if (!confirm(translateText('确认删除该活动？', getLang()))) return;
+    const res = await api(`/admin/api/campaigns/${encodeURIComponent(value)}`, { method: 'DELETE' });
+    if (!res.ok) return toast(res.message || '删除失败', true);
+    toast('活动已删除'); return refreshState();
+  }
+  if (action === 'order-filter') { state.orderFilter = value || ''; return renderView(); }
+  if (action === 'confirm-order') {
+    if (!confirm(translateText('确认该订单已到账？将立即向用户发放积分并开通套餐。', getLang()))) return;
+    const res = await api(`/admin/api/orders/${encodeURIComponent(value)}/confirm`, { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '确认失败', true);
+    toast(`订单已确认，到账 ${res.data.order.amount} ${res.data.order.currency}`);
+    return refreshState();
+  }
+  if (action === 'cancel-order') {
+    if (!confirm(translateText('确认取消该充值订单？', getLang()))) return;
+    const res = await api(`/admin/api/orders/${encodeURIComponent(value)}/cancel`, { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '取消失败', true);
+    toast('订单已取消'); return refreshState();
+  }
+  if (action === 'remove-pay-row') { el.closest('tr')?.remove(); return; }
+  if (action === 'add-pay-currency') {
+    const tbody = $('#payCurRows');
+    if (!tbody) return;
+    tbody.insertAdjacentHTML('beforeend', `<tr><td><input class="input mono" style="width:76px;padding:4px 8px" data-pcf="code" value="" /></td>
+      <td><input class="input" style="width:120px;padding:4px 8px" data-pcf="name" value="" /></td>
+      <td><input class="input" style="width:60px;padding:4px 8px" data-pcf="symbol" value="" /></td>
+      <td><input class="input" style="width:96px;padding:4px 8px" data-pcf="rate" type="number" min="0.000001" step="0.000001" value="1" /></td>
+      <td><label class="switch-inline"><input type="checkbox" data-pcf="enabled" checked /></label></td>
+      <td><button type="button" class="btn btn-danger btn-sm" data-action="remove-pay-row">删除</button></td></tr>`);
+    return;
+  }
+  if (action === 'add-pay-channel') {
+    const tbody = $('#payChRows');
+    if (!tbody) return;
+    tbody.insertAdjacentHTML('beforeend', `<tr><td><input class="input mono" style="width:90px;padding:4px 8px" data-pcf="id" value="" /></td>
+      <td><input class="input" style="width:120px;padding:4px 8px" data-pcf="name" value="" /></td>
+      <td><input class="input" style="width:170px;padding:4px 8px" data-pcf="account" value="" /></td>
+      <td><input class="input" style="width:200px;padding:4px 8px" data-pcf="note" value="" /></td>
+      <td><input class="input mono" style="width:150px;padding:4px 8px" data-pcf="callbackSecret" value="" placeholder="留空不启用回调" /></td>
+      <td><label class="switch-inline"><input type="checkbox" data-pcf="enabled" checked /></label></td>
+      <td><button type="button" class="btn btn-danger btn-sm" data-action="remove-pay-row">删除</button></td></tr>`);
+    return;
+  }
+  if (action === 'save-payments-config') {
+    const readRows = (sel) => [...document.querySelectorAll(`${sel} tr`)].map((tr) => {
+      const v = (f) => tr.querySelector(`[data-pcf="${f}"]`);
+      return {
+        code: v('code')?.value.trim() || '', id: v('id')?.value.trim() || '', name: v('name')?.value.trim() || '',
+        symbol: v('symbol')?.value.trim() || '', rate: Number(v('rate')?.value) || 0,
+        account: v('account')?.value.trim() || '', note: v('note')?.value.trim() || '',
+        callbackSecret: v('callbackSecret')?.value.trim() || '',
+        enabled: Boolean(v('enabled')?.checked),
+      };
+    });
+    const currencies = readRows('#payCurRows').filter((r) => r.code).map(({ code, name, symbol, rate, enabled }) => ({ code, name: name || code, symbol, rate, enabled }));
+    const channels = readRows('#payChRows').filter((r) => r.id).map(({ id, name, account, note, callbackSecret, enabled }) => ({ id, name: name || id, account, note, callbackSecret, enabled }));
+    const res = await api('/admin/api/payments/config', { method: 'POST', body: { currencies, channels } });
+    if (!res.ok) return toast(res.message || '保存失败', true);
+    toast('支付配置已保存'); return refreshState();
+  }
+  if (action === 'save-affiliate-settings') {
+    const rate = Number($('#affSettingsRate')?.value);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 1) return toast('返佣比例需在 0-1 之间', true);
+    const res = await api('/admin/api/settings', { method: 'POST', body: {
+      affiliateEnabled: Boolean($('#affSettingsEnabled')?.checked),
+      affiliateRate: rate,
+      affiliateWithdrawMin: Math.max(0, Number($('#affSettingsWithdrawMin')?.value) || 0),
+    } });
+    if (!res.ok) return toast(res.message || '保存失败', true);
+    toast('返佣设置已保存'); return refreshState();
+  }
+  if (action === 'admin-run-reports') {
+    const res = await api('/admin/api/reports/run', { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '执行失败', true);
+    const d = res.data || {};
+    toast(`已执行：发送 ${d.sent ?? 0} 封${d.skipped ? `（${d.skipped}）` : ''}`);
+    return loadExtras();
+  }
+  if (action === 'admin-prune-deliveries') {
+    if (!confirm(translateText('确认清理 30 天前的 Webhook 投递日志？', getLang()))) return;
+    const res = await api('/admin/api/webhook-deliveries/prune', { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '清理失败', true);
+    toast(`已清理 ${res.data.removed ?? 0} 条日志`); return loadExtras();
+  }
+  if (action === 'admin-replay-delivery') {
+    const res = await api(`/admin/api/webhook-deliveries/${encodeURIComponent(value)}/replay`, { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '重放失败', true);
+    toast('已重新入队投递'); return loadExtras();
+  }
+  if (action === 'admin-health-check') {
+    toast('正在抽样巡检直链，请稍候…');
+    const res = await api('/admin/api/ops/health/check', { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '巡检失败', true);
+    const d = res.data || {};
+    toast(d.skipped ? `已跳过：${d.reason || '未启用'}` : `巡检完成：健康 ${d.healthy} / 降级 ${d.degraded} / 不可用 ${d.down}`);
+    return loadExtras();
+  }
+  if (action === 'admin-freeze-user') {
+    const name = el.dataset.name || value;
+    if (!confirm(translateText(`确认冻结用户 ${name} 的全部登录会话？`, getLang()))) return;
+    const res = await api('/admin/api/ops/login-alerts/freeze', { method: 'POST', body: { userId: value } });
+    if (!res.ok) return toast(res.message || '操作失败', true);
+    toast('已冻结该用户的全部登录会话'); return loadExtras();
+  }
+  if (action === 'openapi-select') { state.openapiOp = value; state.openapiResult = null; return renderView(); }
+  if (action === 'openapi-clear') { state.openapiResult = null; return renderView(); }
+  if (action === 'openapi-refresh') { state.openapiSpec = null; state._openapiLoading = false; state.openapiResult = null; await ensureOpenApi(); return renderView(); }
+  if (action === 'copy-openapi') {
+    try { await navigator.clipboard.writeText(JSON.stringify(state.openapiSpec || {}, null, 2)); toast('已复制到剪贴板'); }
+    catch { toast('复制失败，请手动选择文本', true); }
+    return;
+  }
+  if (action === 'openapi-send') {
+    const spec = state.openapiSpec;
+    const ops = openApiOperations(spec);
+    const cur = ops.find((o) => o.operationId === state.openapiOp);
+    if (!cur) return toast('请选择要调试的接口', true);
+    const base = ($('#oaBase')?.value || '').trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(base)) return toast('请输入合法的服务器地址', true);
+    const key = $('#oaKey')?.value.trim() || '';
+    const sandbox = Boolean($('#oaSandbox')?.checked);
+    state.openapiSandbox = sandbox;
+    let path = cur.path;
+    const qs = new URLSearchParams();
+    const headers = {};
+    if (key) headers.Authorization = `Bearer ${key}`;
+    if (sandbox) headers['X-Sandbox'] = 'true';
+    document.querySelectorAll('[data-param-name]').forEach((inp) => {
+      const name = inp.dataset.paramName;
+      const v = inp.value.trim();
+      if (!v) return;
+      if (inp.dataset.paramIn === 'path') path = path.replace(`{${name}}`, encodeURIComponent(v));
+      else if (inp.dataset.paramIn === 'query') qs.set(name, v);
+      else headers[name] = v;
+    });
+    const url = base + path + (qs.toString() ? `?${qs}` : '');
+    const options = { method: cur.method, headers };
+    if (!['GET', 'HEAD'].includes(cur.method)) {
+      const raw = $('#oaBody')?.value.trim() || '';
+      headers['Content-Type'] = 'application/json';
+      if (raw) {
+        try { JSON.parse(raw); } catch { return toast('请求体不是合法 JSON', true); }
+        options.body = raw;
+      }
+    }
+    try {
+      const res = await fetch(url, options);
+      const body = await res.json().catch(() => ({ code: res.status, message: `HTTP ${res.status}` }));
+      state.openapiResult = { httpStatus: res.status, body };
+      renderView();
+      if (res.status < 200 || res.status >= 300) toast(body.message || '请求失败', true);
+    } catch (e) { toast(e.message || '请求失败', true); }
+    return;
+  }
 });
 
 document.addEventListener('change', (e) => {
@@ -3744,14 +4853,17 @@ $('#langBtn').addEventListener('click', () => {
 document.documentElement.lang = getLang() === 'zh-TW' ? 'zh-Hant' : getLang() === 'zh-CN' ? 'zh-Hans' : 'en';
 applyI18n(document.body, getLang());
 
-// 邀请链接：/?invite=PFU-XXXXXX 自动带上注册邀请码，未登录时直接打开注册弹窗
+// 邀请链接：/?invite=PFU-XXXXXX 自动带上注册邀请码；推广链接：/?ref=AF-XXXXXX 自动带上推广码
 try {
-  const inv = new URLSearchParams(location.search).get('invite');
+  const params = new URLSearchParams(location.search);
+  const inv = params.get('invite');
   if (inv) state.pendingInvite = inv.trim();
+  const ref = params.get('ref') || params.get('affiliate') || params.get('aff');
+  if (ref) state.pendingAffiliate = ref.trim();
 } catch { /* ignore */ }
 
 refreshState().then(() => {
-  if (state.pendingInvite && !state.user) openAuth('register');
+  if ((state.pendingInvite || state.pendingAffiliate) && !state.user) openAuth('register');
 });
 
 // 首页与实时价格页：定时刷新公开设置（不打断首页输入）
@@ -3783,6 +4895,15 @@ document.addEventListener('change', (e) => {
   if (e.target?.id === 'tryApi') {
     state.tryApi = e.target.value;
     renderView();
+    return;
+  }
+  if (e.target?.id === 'trySandbox') {
+    state.trySandbox = e.target.checked;
+    return;
+  }
+  if (e.target?.id === 'reportPeriod') {
+    state.reportPeriod = e.target.value || 'monthly';
+    void loadReport();
     return;
   }
   if (e.target?.id === 'ledgerFilter' || e.target?.id === 'ledgerType') {

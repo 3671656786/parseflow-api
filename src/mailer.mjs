@@ -223,9 +223,9 @@ class SmtpClient {
     throw new Error(`${lastErr?.message || 'SMTP 认证失败'}${hint}`);
   }
 
-  async sendMail(to, subject, text, { html = '' } = {}) {
+  async sendMail(to, subject, text, { html = '', attachments = [] } = {}) {
     const fromHeader = this.cfg.from.includes('<') ? this.cfg.from : `${encodeMime(this.cfg.fromName)} <${this.cfg.from}>`;
-    const b64 = (s) => Buffer.from(String(s || ''), 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n');
+    const b64 = (s) => (Buffer.isBuffer(s) ? s : Buffer.from(String(s || ''), 'utf8')).toString('base64').replace(/(.{76})/g, '$1\r\n');
     const domain = String(this.cfg.from).split('@')[1] || 'parseflow.local';
     const baseHeaders = [
       `Date: ${new Date().toUTCString()}`,
@@ -238,22 +238,57 @@ class SmtpClient {
     ];
     let headers;
     let body;
-    if (html) {
+    const altBoundary = `----=_PF_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+    const attachmentText = (altBoundary, htmlText) => (htmlText
+      ? [
+          `--${altBoundary}`,
+          'Content-Type: text/plain; charset=UTF-8',
+          'Content-Transfer-Encoding: base64',
+          '',
+          b64(text),
+          `--${altBoundary}`,
+          'Content-Type: text/html; charset=UTF-8',
+          'Content-Transfer-Encoding: base64',
+          '',
+          b64(htmlText),
+          `--${altBoundary}--`,
+        ].join('\r\n')
+      : ['Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(text)].join('\r\n'));
+    const atts = Array.isArray(attachments) ? attachments.filter((a) => a && a.filename && a.content !== undefined) : [];
+    if (atts.length) {
+      const mixedBoundary = `----=_PF_MIX_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+      headers = [...baseHeaders, `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`, ''];
+      const parts = [];
+      parts.push(`--${mixedBoundary}`);
+      if (html) {
+        parts.push(`Content-Type: multipart/alternative; boundary="${altBoundary}"`, '', attachmentText(altBoundary, html), '');
+      } else {
+        parts.push(attachmentText(altBoundary, ''), '');
+      }
+      for (const a of atts) {
+        const fn = String(a.filename).replace(/[\r\n"\\]/g, '_').slice(0, 120) || 'attachment.bin';
+        parts.push(`--${mixedBoundary}`);
+        parts.push(`Content-Type: ${a.contentType || 'application/octet-stream'}; name="${fn}"`);
+        parts.push(`Content-Disposition: attachment; filename="${fn}"`);
+        parts.push('Content-Transfer-Encoding: base64', '', b64(a.content), '');
+      }
+      parts.push(`--${mixedBoundary}--`);
+      body = parts.join('\r\n');
+    } else if (html) {
       // 同时提供纯文本与 HTML，邮件客户端优先显示美化后的 HTML
-      const boundary = `----=_PF_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
-      headers = [...baseHeaders, `Content-Type: multipart/alternative; boundary="${boundary}"`, ''];
+      headers = [...baseHeaders, `Content-Type: multipart/alternative; boundary="${altBoundary}"`, ''];
       body = [
-        `--${boundary}`,
+        `--${altBoundary}`,
         'Content-Type: text/plain; charset=UTF-8',
         'Content-Transfer-Encoding: base64',
         '',
         b64(text),
-        `--${boundary}`,
+        `--${altBoundary}`,
         'Content-Type: text/html; charset=UTF-8',
         'Content-Transfer-Encoding: base64',
         '',
         b64(html),
-        `--${boundary}--`,
+        `--${altBoundary}--`,
       ].join('\r\n');
     } else {
       headers = [...baseHeaders, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', ''];

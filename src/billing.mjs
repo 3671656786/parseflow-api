@@ -6,6 +6,7 @@ import { dataPath, resolveReadPath, resolveWritePath, userHomeDir, userHomePath 
 import { writeJsonAtomic, writeJsonFast } from './fs-util.mjs';
 import { db, saveDb, markDirty, getSettings, updateSettings, getUserById, updateUser, roundCredits, grantCredits, chargeCredits, usableCredits } from './store.mjs';
 import { archiveLedger } from './sqlite.mjs';
+import { activeCreditBonus } from './campaigns.mjs';
 
 const FILE = dataPath('core/billing.json');
 const MAX_REDEMPTIONS = 5000;
@@ -110,7 +111,16 @@ function creditSourceOf(reason) {
   if (s.includes('注册赠送')) return 'register';
   if (s.includes('套餐')) return 'plan';
   if (s.includes('历史积分迁移')) return 'legacy';
+  if (s.includes('分销返佣')) return 'affiliate';
+  if (s.includes('转赠')) return 'transfer';
   return 'other';
+}
+
+/** 活动加成来源：在积分批次来源基础上把兑换码单独归类为 redeem */
+function bonusSourceOf(reason) {
+  const s = String(reason || '');
+  if (s.includes('兑换码')) return 'redeem';
+  return creditSourceOf(s);
 }
 
 /* ───────────── 用户专属积分流水（按用户文件夹隔离，全局聚合供管理员查看） ───────────── */
@@ -160,7 +170,25 @@ function migrateLedgerToHomes(b) {
   scheduleBillingSave();
 }
 
-function appendLedger(userId, entry) {
+/** 积分变动事件（异步通知 Webhook 订阅者；投递扣费流水使用 silent 避免递归触发） */
+function notifyCreditsChanged(entry, opts = {}) {
+  if (opts.silent || !entry?.userId) return;
+  setImmediate(async () => {
+    try {
+      const { dispatchWebhooks } = await import('./webhooks.mjs');
+      await dispatchWebhooks({
+        userId: entry.userId,
+        event: 'credits.changed',
+        payload: {
+          delta: entry.delta, balance: entry.balance, reason: entry.reason,
+          ref: entry.ref || '', ledgerId: entry.id, at: entry.at,
+        },
+      });
+    } catch { /* 事件通知失败不影响主流程 */ }
+  });
+}
+
+function appendLedger(userId, entry, opts = {}) {
   const b = billing();
   b.ledger.unshift(entry);
   if (b.ledger.length > 2000) b.ledger.length = 2000;
@@ -168,26 +196,45 @@ function appendLedger(userId, entry) {
   ensureLedgerMirror();
   scheduleBillingSave();
   void archiveLedger(entry); // SQLite 旁路归档完整流水历史
+  notifyCreditsChanged(entry, opts);
   return entry;
 }
 
-export function ledger(userId, delta, reason, ref = '') {
+export function ledger(userId, delta, reason, ref = '', opts = {}) {
   const user = getUserById(userId);
   if (!user) return null;
-  const d = roundCredits(delta);
+  // 限时双倍/加成活动：仅对正向奖励入账生效；转赠、返佣提现等 opts.bonus=false 不参与
+  const source = opts.source || bonusSourceOf(reason);
+  const bonus = opts.bonus === false ? { multiplier: 1, campaign: null } : activeCreditBonus(Date.now(), source);
+  let d = roundCredits(delta);
+  let bonusExtra = 0;
+  if (d > 0 && bonus.multiplier > 1) {
+    const total = roundCredits(d * bonus.multiplier);
+    bonusExtra = roundCredits(total - d);
+    d = total;
+  }
+  const reasonText = bonusExtra > 0
+    ? `${reason}（活动加成 ×${bonus.multiplier}）`
+    : reason;
   let balance;
-  if (d > 0) balance = grantCredits(userId, d, creditSourceOf(reason), reason);
+  if (d > 0) balance = grantCredits(userId, d, creditSourceOf(reason), reasonText);
   else if (d < 0) balance = chargeCredits(userId, -d).balance;
   else balance = usableCredits(user);
   migrateLedgerToHomes(billing());
-  return appendLedger(userId, {
+  const entry = {
     id: randomBytes(6).toString('hex'),
-    at: Date.now(), userId, username: user.username, delta: d, reason, ref,
+    at: Date.now(), userId, username: user.username, delta: d, reason: reasonText, ref,
     balance,
-  });
+  };
+  if (bonusExtra > 0) {
+    entry.bonusExtra = bonusExtra;
+    entry.campaignId = bonus.campaign?.id || '';
+    entry.campaignName = bonus.campaign?.name || '';
+  }
+  return appendLedger(userId, entry, opts);
 }
 
-export function recordLedgerEntry(userId, delta, reason, ref = '') {
+export function recordLedgerEntry(userId, delta, reason, ref = '', opts = {}) {
   const user = getUserById(userId);
   if (!user) return null;
   const d = roundCredits(delta);
@@ -195,7 +242,7 @@ export function recordLedgerEntry(userId, delta, reason, ref = '') {
   return appendLedger(userId, {
     id: randomBytes(6).toString('hex'), at: Date.now(), userId, username: user.username,
     delta: d, reason, ref, balance: roundCredits(user.credits || 0),
-  });
+  }, opts);
 }
 
 /* ───────────── 兑换码规则 ───────────── */

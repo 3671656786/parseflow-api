@@ -162,3 +162,55 @@ export function keyUsageAlertMail({ username = '', keyName = '', used = 0, limit
   });
   return { subject, text, html };
 }
+
+export function usageReportMail({ username = '', period = 'weekly', totals = {}, fromDay = '', toDay = '', filename = '', format = 'pdf' } = {}) {
+  const periodLabel = { daily: '日报', weekly: '周报', monthly: '月报', custom: '账单' }[period] || '报表';
+  const subject = `ParseFlow 用量${periodLabel}（${fromDay} ~ ${toDay}）`;
+  const text = `您好 ${username}，您订阅的 ParseFlow 用量${periodLabel}已生成：\n\n统计周期：${fromDay} ~ ${toDay}\n调用总数：${totals.calls || 0} 次（成功 ${totals.success || 0} / 失败 ${totals.failed || 0}，成功率 ${totals.successRate || 0}%）\n积分消耗：${totals.creditsSpent || 0}\n平均耗时：${totals.avgElapsedMs || 0} ms\n\n详细报表见附件 ${filename}（${String(format).toUpperCase()}）。`;
+  const html = renderEmailLayout({
+    preheader: `用量${periodLabel} ${fromDay} ~ ${toDay}`,
+    heading: `API 用量${periodLabel}`,
+    intro: [`您好 ${username}，您订阅的 ParseFlow 用量报表已生成，详细数据见附件：`],
+    rows: [
+      ['统计周期', `${fromDay} ~ ${toDay}`],
+      ['调用总数', `${totals.calls || 0} 次`],
+      ['成功 / 失败', `${totals.success || 0} / ${totals.failed || 0}`],
+      ['成功率', `${totals.successRate || 0}%`],
+      ['积分消耗', String(totals.creditsSpent || 0)],
+      ['平均耗时', `${totals.avgElapsedMs || 0} ms`],
+      ['附件', filename],
+    ],
+    action: { label: '打开用户中心', url: `${siteBaseUrl()}/user?tab=growth` },
+    note: '可在用户中心「增长与工具 → 用量报表」调整订阅频率、格式或关闭订阅。',
+  });
+  return { subject, text, html };
+}
+
+export function newLoginAlertMail({ username = '', ip = '', device = '', timeText = '', freezeUrl = '', newIp = true, newDevice = true } = {}) {
+  const subject = 'ParseFlow 新设备登录提醒';
+  const changes = [newIp ? '新 IP' : '', newDevice ? '新设备' : ''].filter(Boolean).join(' + ') || '异常登录';
+  const text = `您好 ${username}，您的 ParseFlow 账号于 ${timeText} 检测到${changes}登录：\n\nIP：${ip}\n设备：${device}\n\n如非本人操作，请立即点击以下链接冻结全部会话：\n${freezeUrl}\n\n冻结后所有已登录会话立即失效，需重新登录。`;
+  const html = renderEmailLayout({
+    preheader: `检测到${changes}登录，如非本人请立即冻结会话`,
+    heading: '新设备登录提醒',
+    intro: [`您好 ${username}，您的账号检测到${changes}登录：`],
+    rows: [['登录时间', timeText], ['登录 IP', String(ip || '未知')], ['设备信息', String(device || '未知')], ['风险类型', changes]],
+    action: { label: '一键冻结全部会话', url: freezeUrl || `${siteBaseUrl()}/user?tab=growth` },
+    note: '如为您本人操作，可忽略本邮件。冻结链接仅可使用一次；若链接已失效，可登录后在用户中心手动冻结全部会话或修改密码。',
+  });
+  return { subject, text, html };
+}
+
+export function healthAlertMail({ platformName = '', successRate = 0, reachable = 0, checked = 0, lastError = '', timeText = '' } = {}) {
+  const subject = `ParseFlow 直链巡检告警：${platformName || '未知平台'} 可用性下降`;
+  const text = `ParseFlow 直链健康巡检发现平台「${platformName}」可用性下降：\n\n时间：${timeText}\n抽检样本：${reachable}/${checked} 可用（成功率 ${successRate}%）\n最近错误：${lastError || '无'}\n\n请登录管理后台「运营与巡检」查看各平台健康度并检查解析/直链状态。`;
+  const html = renderEmailLayout({
+    preheader: `${platformName} 直链可用性下降（成功率 ${successRate}%）`,
+    heading: '直链健康巡检告警',
+    intro: ['ParseFlow 定时抽样验证各平台直链可用性时发现异常：'],
+    rows: [['平台', String(platformName)], ['巡检时间', timeText], ['抽检可用', `${reachable} / ${checked}`], ['成功率', `${successRate}%`], ['最近错误', String(lastError || '无')]],
+    action: { label: '查看健康度面板', url: `${siteBaseUrl()}/admin?tab=ops` },
+    note: '巡检仅发少量 HEAD/GET Range 请求验证直链，不传输文件本体；直链可能因平台签名过期或防盗链策略变化而失效。',
+  });
+  return { subject, text, html };
+}

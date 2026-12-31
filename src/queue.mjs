@@ -7,6 +7,8 @@ import { writeJsonAtomic } from './fs-util.mjs';
 import { getApiByPath } from './registry/index.mjs';
 import { chargeCredits } from './store.mjs';
 import { auxExec, redisConfig } from './redis-aux.mjs';
+import { createZip } from './zip.mjs';
+import { recordLedgerEntry } from './billing.mjs';
 
 const FILE = dataPath('core/jobs.json');
 const MAX_JOBS = 50;
@@ -92,7 +94,10 @@ async function runJob(job, items, cost) {
       const started = Date.now();
       try {
         const r = await api.handler({ params: { text } });
-        if (r.status === 200 && cost > 0) chargeCredits(job.userId, cost);
+        if (r.status === 200 && cost > 0) {
+          const charged = chargeCredits(job.userId, cost);
+          if (charged.ok) recordLedgerEntry(job.userId, -cost, '批量解析：media.parse', job.id, { silent: true });
+        }
         job.results[idx] = {
           index: idx, input: text, ok: r.status === 200, code: r.code,
           message: r.message, data: r.data || null, elapsedMs: Date.now() - started,
@@ -156,4 +161,49 @@ export function exportJob(job, format = 'json') {
     return { mime: 'text/csv; charset=utf-8', ext: 'csv', body: '\ufeff' + [head, ...rows].join('\r\n') };
   }
   return { mime: 'application/json; charset=utf-8', ext: 'json', body: JSON.stringify({ jobId: job.id, status: job.status, total: job.total, results }, null, 2) };
+}
+
+/** 列出批量任务（用户中心 / 后台）：默认按创建时间倒序 */
+export function listJobs(userId = null, limit = 50) {
+  const n = Math.min(200, Math.max(1, Number(limit) || 50));
+  return [...jobs.values()]
+    .filter((j) => (!userId || j.userId === userId))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    .slice(0, n)
+    .map((j) => ({
+      id: j.id, userId: j.userId, status: j.status, total: j.total, done: j.done,
+      success: j.success, failed: j.failed, createdAt: j.createdAt, startedAt: j.startedAt || 0,
+      finishedAt: j.finishedAt || 0,
+      results: (j.results || []).filter(Boolean).map((r) => ({
+        index: r.index, input: r.input, ok: r.ok, code: r.code, message: r.message, elapsedMs: r.elapsedMs,
+        title: r.data?.title || '', platformName: r.data?.platformName || '', videoUrl: r.data?.videoUrl || null,
+      })),
+    }));
+}
+
+/** 把批量任务结果打包为 ZIP：summary.csv + results.json + items/*.json */
+export function exportJobZip(job) {
+  const results = (job.results || []).filter(Boolean);
+  const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = ['index,ok,code,platformName,title,author,videoUrl,audioUrl,cover,elapsedMs,message'];
+  for (const r of results) {
+    const d = r.data || {};
+    lines.push([r.index, r.ok ? 1 : 0, r.code ?? '', d.platformName || '', d.title || '', d.author || '',
+      d.videoUrl || '', d.audioUrl || '', d.cover || '', r.elapsedMs || 0, r.message || ''].map(cell).join(','));
+  }
+  const entries = [
+    { name: 'summary.csv', data: '\uFEFF' + lines.join('\r\n') + '\r\n' },
+    { name: 'results.json', data: JSON.stringify({ jobId: job.id, status: job.status, total: job.total, success: job.success, failed: job.failed, createdAt: job.createdAt, finishedAt: job.finishedAt, results }, null, 2) },
+  ];
+  for (const r of results) {
+    const idx = String(Number(r.index) + 1).padStart(4, '0');
+    entries.push({ name: `items/item-${idx}.json`, data: JSON.stringify(r, null, 2) });
+  }
+  return {
+    filename: `parseflow-batch-${job.id}.zip`,
+    mime: 'application/zip',
+    buffer: createZip(entries),
+    count: results.length,
+    okCount: results.filter((r) => r.ok).length,
+  };
 }

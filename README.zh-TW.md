@@ -14,6 +14,7 @@
 - 🔗 **多平台解析**：內建 8 平台（嗶哩嗶哩 / 抖音 / 今日頭條 / 小紅書 / 快手 / TikTok / X / Telegram）＋ 本地擴充 42 平台（**依官方 `ucmao/media-parser` Python 版逐平台移植為 TS/JS**：185 網域官方辨識目錄、短鏈解析、官方欄位語意）
 - 🧩 **支援含連結文字**：`text` 參數可直接傳入整段中文分享文案，自動擷取連結
 - 🛡️ **完整營運 SaaS**：前台體驗頁、使用者中心、管理後台、註冊登入、API Key、積分扣費、三級 QPS 限流、呼叫日誌
+- 🚀 **成長與開放能力**：分銷返傭與提現、積分轉贈、限時活動與折扣、多幣種儲值訂單與支付網關簽名回調、Go / C# / Kotlin SDK、OpenAPI 3.1（含 `webhooks` 與 `X-Sandbox` 參數）與文件頁線上除錯、`X-Sandbox` 沙箱呼叫、Webhook 事件訂閱中心（5 類事件、失敗重試與重放）、用量報表（JSON / CSV / PDF 與定時郵件訂閱）、直連健康巡檢、異常登入告警與工作階段凍結、音訊／字幕擷取、AI 內容摘要、批次任務中心（txt / csv 清單、進度持久化、ZIP 匯出）、解析結果短鏈分享（可選存取密碼／瀏覽上限）與二維碼
 - 📚 **API 文件與範例**：網站內建完整文件與線上除錯，附 Python / JavaScript / TypeScript / PHP / Rust / Java / C++ 七語言完整可執行範例 + cURL
 - ▶️ **前端線上觀看**：解析結果頁直接播放（瀏覽器直連 CDN，流量不經過本站伺服器）；B 站用官方嵌入播放器，其他平台直連；防盜鏈 403 直鏈可用 `examples/nodejs/local-player-proxy.mjs` 本機代理觀看／下載
 - ⬇️ **瀏覽器直連下載 + 原有代理**：解析結果提供「瀏覽器直連下載」——瀏覽器直接向 CDN 發起下載，**不消耗伺服器流量**，依檔案大小收取 **0.1 積分/MB** 服務費；同時保留原有「代理下載」——伺服器中轉、依實際流量 1 積分/MB 即時扣費，支援多執行緒、斷點續傳與失敗只扣已消耗；偵測到防盜鏈（Referer 校驗）時自動切換代理下載，確保可下載
@@ -185,7 +186,7 @@ curl -X POST https://api.xiaoqirui.top/api/v1/media/parse \
 | Java | `examples/java/ParseFlowClient.java` | `javac examples/java/ParseFlowClient.java && java -cp examples/java ParseFlowClient "連結"` |
 | C++ 17 | `examples/cpp/parse.cpp` | `cd examples/cpp && make && ./parseflow-parse "連結"` |
 
-統一設定 `API_BASE_URL=https://api.xiaoqirui.top` 與 `API_KEY=apk_你的金鑰`；網站「API 文件 → 完整範例」亦提供七語言完整程式碼一鍵複製，並支援 `/sdk/{nodejs|typescript|php|java|rust|cpp}` 單檔下載。詳見 `使用教程/03-Java与Rust接入.md`。
+統一設定 `API_BASE_URL=https://api.xiaoqirui.top` 與 `API_KEY=apk_你的金鑰`；網站「API 文件 → 完整範例」亦提供七語言完整程式碼一鍵複製，並支援 `/sdk/{nodejs|typescript|php|java|rust|cpp|go|csharp|kotlin}` 單檔下載（新增 Go / C# / Kotlin 與 OpenAPI 3.1 文件頁線上除錯）。詳見 `使用教程/03-Java与Rust接入.md`。
 
 ## 咔咔珂（kakake）外掛適配
 
@@ -268,7 +269,7 @@ API_PLATFORM_TRUSTED_PROXIES=127.0.0.1
 ## 測試
 
 ```bash
-npm test          # 功能與整合測試（67 項）
+npm test          # 功能與整合測試（189 項）
 npm run stress    # 高並發壓力測試，最高已測試 1000 並發
 ```
 

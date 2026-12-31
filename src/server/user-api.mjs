@@ -15,7 +15,15 @@ import { publicBilling, redeemInvite, recordLedgerEntry, billing, usageForecast 
 import { sendMail, smtpConfig } from '../mailer.mjs';
 import { creditExpiryMail, keyUsageAlertMail } from '../email-templates.mjs';
 import { checkinStatus, performCheckin } from '../checkin.mjs';
-import { listWebhooks, addWebhook, deleteWebhook } from '../webhooks.mjs';
+import { listWebhooks, addWebhook, deleteWebhook, updateWebhook, listWebhookEvents, listDeliveries, getDelivery, replayDelivery } from '../webhooks.mjs';
+import { affiliateStats, bindAffiliate, withdrawAffiliate } from '../affiliate.mjs';
+import { transferCredits, listTransfers } from '../transfers.mjs';
+import { publicPaymentConfig, createRechargeOrder, cancelRechargeOrder, listRechargeOrders } from '../payments.mjs';
+import { buildUsageReport, reportAttachment, getReportPref, setReportPref, sendReportEmailNow } from '../reports.mjs';
+import { listLoginAlerts, freezeAllSessions } from '../login-security.mjs';
+import { createShare, listShares, deleteShare } from '../shares.mjs';
+import { listJobs, getJob, exportJobZip, exportJob, createBatchJob } from '../queue.mjs';
+import { parseBatchContent } from '../registry/media-batch.mjs';
 import { listTasks, addTask, deleteTask, runTaskNow } from '../scheduler.mjs';
 import { buildAnalytics } from '../analytics.mjs';
 import { cacheStats, cacheClear } from '../cache.mjs';
@@ -120,6 +128,18 @@ export async function handleUserApi(req, res, url) {
   const method = (req.method || 'GET').toUpperCase();
   const path = url.pathname.replace(/\/+$/, '');
   const send = (status, body) => sendJson(res, status, body, { 'X-Request-Id': rid });
+  const sendDownload = (contentType, filename, buf) => {
+    const data = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf ?? ''), 'utf8');
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Content-Disposition': `attachment; filename="${String(filename).replace(/["\r\n]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      'Content-Length': String(data.length),
+      'Cache-Control': 'no-store',
+      'X-Request-Id': rid,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(data);
+  };
   const user = await currentSessionUser(req);
   if (!user) return send(401, errEnvelope({ code: 40101, message: '请先登录', rid }));
 
@@ -326,7 +346,7 @@ export async function handleUserApi(req, res, url) {
   }
 
   let body = {};
-  if (method === 'POST') {
+  if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
     try { body = await readJsonBody(req); } catch (e) { return send(e.status || 400, errEnvelope({ code: 40003, message: e.message, rid })); }
   }
 
@@ -690,9 +710,12 @@ export async function handleUserApi(req, res, url) {
     return send(200, okEnvelope({ data: { redemptions: mine }, api: 'user.redemptions', version: '1.0', elapsedMs: 0, rid }));
   }
 
-  // Webhook 管理
+  // Webhook 事件订阅中心（订阅管理 + 事件目录 + 投递日志 + 重放）
+  if (path === '/api/user/webhook-events' && method === 'GET') {
+    return send(200, okEnvelope({ data: { events: listWebhookEvents() }, api: 'user.webhook.events', version: '1.0', elapsedMs: 0, rid }));
+  }
   if (path === '/api/user/webhooks' && method === 'GET') {
-    return send(200, okEnvelope({ data: { webhooks: listWebhooks(user.id) }, api: 'user.webhooks', version: '1.0', elapsedMs: 0, rid }));
+    return send(200, okEnvelope({ data: { webhooks: listWebhooks(user.id), events: listWebhookEvents(), maxHooks: 20 }, api: 'user.webhooks', version: '1.0', elapsedMs: 0, rid }));
   }
   if (path === '/api/user/webhooks' && method === 'POST') {
     try {
@@ -700,12 +723,235 @@ export async function handleUserApi(req, res, url) {
       return send(200, okEnvelope({ data: { webhook: h }, api: 'user.webhook.create', version: '1.0', elapsedMs: 0, rid }));
     } catch (e) { return send(e.status || 400, errEnvelope({ code: 40001, message: e.message, rid })); }
   }
+  const whDeliveries = /^\/api\/user\/webhooks\/([a-f0-9]+)\/deliveries$/.exec(path);
+  if (whDeliveries && method === 'GET') {
+    const hookId = whDeliveries[1];
+    const hook = listWebhooks(user.id).find((h) => h.id === hookId);
+    if (!hook) return send(404, errEnvelope({ code: 40401, message: 'Webhook 不存在', rid }));
+    const items = listDeliveries({
+      userId: user.id, hookId, event: String(url.searchParams.get('event') || ''),
+      status: String(url.searchParams.get('status') || ''), limit: Number(url.searchParams.get('limit')) || 100,
+    });
+    return send(200, okEnvelope({ data: { deliveries: items, webhook: hook }, api: 'user.webhook.deliveries', version: '1.0', elapsedMs: 0, rid }));
+  }
   const whMatch = /^\/api\/user\/webhooks\/([a-f0-9]+)$/.exec(path);
+  if (whMatch && (method === 'POST' || method === 'PATCH')) {
+    try {
+      const updated = updateWebhook(whMatch[1], user.id, body || {});
+      if (!updated) return send(404, errEnvelope({ code: 40401, message: 'Webhook 不存在', rid }));
+      return send(200, okEnvelope({ data: { webhook: updated }, api: 'user.webhook.update', version: '1.0', elapsedMs: 0, rid }));
+    } catch (e) { return send(e.status || 400, errEnvelope({ code: 40001, message: e.message, rid })); }
+  }
   if (whMatch && method === 'DELETE') {
     const deleted = deleteWebhook(whMatch[1], user.id);
     return send(deleted ? 200 : 404, deleted
       ? okEnvelope({ data: { deleted: true }, api: 'user.webhook.delete', version: '1.0', elapsedMs: 0, rid })
       : errEnvelope({ code: 40401, message: 'Webhook 不存在', rid }));
+  }
+  if (path === '/api/user/webhook-deliveries' && method === 'GET') {
+    const items = listDeliveries({
+      userId: user.id,
+      hookId: String(url.searchParams.get('hookId') || ''),
+      event: String(url.searchParams.get('event') || ''),
+      status: String(url.searchParams.get('status') || ''),
+      limit: Number(url.searchParams.get('limit')) || 100,
+    });
+    return send(200, okEnvelope({ data: { deliveries: items }, api: 'user.webhook.deliveries', version: '1.0', elapsedMs: 0, rid }));
+  }
+  const whDeliveryReplay = /^\/api\/user\/webhook-deliveries\/([a-f0-9]+)\/replay$/.exec(path);
+  if (whDeliveryReplay && method === 'POST') {
+    const r = replayDelivery(whDeliveryReplay[1], user.id);
+    return send(r.ok ? 200 : 400, r.ok
+      ? okEnvelope({ data: r, api: 'user.webhook.replay', version: '1.0', elapsedMs: 0, rid })
+      : errEnvelope({ code: 40001, message: r.message, rid }));
+  }
+  const whDelivery = /^\/api\/user\/webhook-deliveries\/([a-f0-9]+)$/.exec(path);
+  if (whDelivery && method === 'GET') {
+    const d = getDelivery(whDelivery[1], user.id);
+    if (!d) return send(404, errEnvelope({ code: 40401, message: '投递记录不存在', rid }));
+    return send(200, okEnvelope({ data: { delivery: d }, api: 'user.webhook.delivery', version: '1.0', elapsedMs: 0, rid }));
+  }
+
+  // ── 分销返佣 ──
+  if (path === '/api/user/affiliate' && method === 'GET') {
+    return send(200, okEnvelope({ data: affiliateStats(user), api: 'user.affiliate', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/affiliate/bind' && method === 'POST') {
+    const r = bindAffiliate(user.id, body.code || body.affiliateCode || body.ref);
+    if (!r.ok) return send(400, errEnvelope({ code: 40001, message: r.message, rid }));
+    const fresh = getUserById(user.id) || user;
+    return send(200, okEnvelope({ data: { ...r, affiliate: affiliateStats(fresh) }, api: 'user.affiliate.bind', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/affiliate/withdraw' && method === 'POST') {
+    const r = withdrawAffiliate(user.id);
+    if (!r.ok) return send(400, errEnvelope({ code: 40001, message: r.message, rid, data: { available: r.available, min: r.min } }));
+    audit({ action: 'affiliate.withdraw', target: user.username, result: String(r.amount), ip: clientIp(req) });
+    return send(200, okEnvelope({ data: r, api: 'user.affiliate.withdraw', version: '1.0', elapsedMs: 0, rid }));
+  }
+
+  // ── 积分转赠 ──
+  if (path === '/api/user/transfers' && method === 'GET') {
+    const data = listTransfers(user.id, Number(url.searchParams.get('limit')) || 100);
+    return send(200, okEnvelope({ data, api: 'user.transfers', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/transfer' && method === 'POST') {
+    const limit = await takeRateToken(`transfer:${user.id}`, 20);
+    if (!limit.allowed) return send(429, errEnvelope({ code: 42901, message: '转赠操作过于频繁，请稍后再试', rid }));
+    const r = transferCredits(user, { to: body.to || body.toUser || body.username || body.email, amount: body.amount, note: body.note });
+    if (!r.ok) return send(400, errEnvelope({ code: 40001, message: r.message, rid, data: { dailyUsed: r.dailyUsed, dailyLimit: r.dailyLimit } }));
+    audit({ action: 'user.transfer', target: r.transfer.toUsername, result: String(r.transfer.amount), ip: clientIp(req) });
+    return send(200, okEnvelope({ data: r, api: 'user.transfer', version: '1.0', elapsedMs: 0, rid }));
+  }
+
+  // ── 多货币充值 ──
+  if ((path === '/api/user/recharge/config' || path === '/api/user/recharge-config') && method === 'GET') {
+    return send(200, okEnvelope({ data: publicPaymentConfig(), api: 'user.recharge.config', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if ((path === '/api/user/recharges' || path === '/api/user/recharge') && method === 'GET') {
+    return send(200, okEnvelope({
+      data: { config: publicPaymentConfig(), orders: listRechargeOrders({ userId: user.id, limit: Number(url.searchParams.get('limit')) || 100 }) },
+      api: 'user.recharges', version: '1.0', elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/api/user/recharge' && method === 'POST') {
+    const r = createRechargeOrder(user, { planId: body.planId, currency: body.currency, channel: body.channel });
+    if (!r.ok) return send(400, errEnvelope({ code: 40001, message: r.message, rid }));
+    audit({ action: 'recharge.create', target: user.username, result: r.order.id, ip: clientIp(req) });
+    return send(200, okEnvelope({ data: { order: r.order, config: publicPaymentConfig() }, api: 'user.recharge.create', version: '1.0', elapsedMs: 0, rid }));
+  }
+  const rechargeCancel = /^\/api\/user\/recharge\/([A-Za-z0-9]+)\/cancel$/.exec(path);
+  if (rechargeCancel && method === 'POST') {
+    const r = cancelRechargeOrder(rechargeCancel[1], user);
+    if (!r.ok) return send(400, errEnvelope({ code: 40001, message: r.message, rid }));
+    return send(200, okEnvelope({ data: { order: r.order }, api: 'user.recharge.cancel', version: '1.0', elapsedMs: 0, rid }));
+  }
+
+  // ── 用量报表导出（JSON / CSV / PDF）与订阅邮件 ──
+  if ((path === '/api/user/reports' || path === '/api/user/reports/export') && method === 'GET') {
+    const period = String(url.searchParams.get('period') || 'monthly');
+    const from = Number(url.searchParams.get('from') || 0);
+    const to = Number(url.searchParams.get('to') || 0);
+    const format = String(url.searchParams.get('format') || 'json').toLowerCase();
+    const report = buildUsageReport(user.id, { period, from, to });
+    if (!report) return send(404, errEnvelope({ code: 40401, message: '用户不存在', rid }));
+    if (format === 'csv' || format === 'pdf') {
+      const att = reportAttachment(report, format);
+      return sendDownload(att.contentType, att.filename, att.content);
+    }
+    return send(200, okEnvelope({
+      data: { report, pref: getReportPref(user), smtpConfigured: smtpConfig().enabled, email: user.email || '' },
+      api: 'user.reports', version: '1.0', elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/api/user/reports/pref' && method === 'GET') {
+    return send(200, okEnvelope({
+      data: { pref: getReportPref(user), smtpConfigured: smtpConfig().enabled, email: user.email || '' },
+      api: 'user.reports.pref', version: '1.0', elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/api/user/reports/pref' && method === 'POST') {
+    const next = setReportPref(user.id, body || {});
+    if (!next) return send(404, errEnvelope({ code: 40401, message: '用户不存在', rid }));
+    if (next.enabled && !user.email) {
+      setReportPref(user.id, { enabled: false });
+      return send(400, errEnvelope({ code: 40001, message: '请先在账号资料中绑定邮箱后再开启报表订阅', rid }));
+    }
+    return send(200, okEnvelope({ data: { pref: next, smtpConfigured: smtpConfig().enabled, email: user.email || '' }, api: 'user.reports.pref.save', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/reports/test-email' && method === 'POST') {
+    try {
+      const r = await sendReportEmailNow(user, { period: body.period || 'weekly', format: body.format });
+      return send(200, okEnvelope({ data: r, api: 'user.reports.testEmail', version: '1.0', elapsedMs: 0, rid }));
+    } catch (e) {
+      return send(e.status || 502, errEnvelope({ code: 50201, message: `报表邮件发送失败：${e.message || '未知错误'}`, rid }));
+    }
+  }
+
+  // ── 登录安全：异常登录告警与一键冻结全部会话 ──
+  if (path === '/api/user/security/login-alerts' && method === 'GET') {
+    return send(200, okEnvelope({
+      data: { alerts: listLoginAlerts(user.id, Number(url.searchParams.get('limit')) || 30), sessionFrozenAt: Number(user.sessionFrozenAt) || 0 },
+      api: 'user.security.loginAlerts', version: '1.0', elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/api/user/security/freeze-sessions' && method === 'POST') {
+    const r = freezeAllSessions(user.id, user.username);
+    return send(200, okEnvelope({
+      data: { ...r, message: '已冻结全部登录会话，请重新登录' },
+      api: 'user.security.freezeSessions', version: '1.0', elapsedMs: 0, rid,
+    }));
+  }
+
+  // ── 短链分享管理 ──
+  if (path === '/api/user/shares' && method === 'GET') {
+    return send(200, okEnvelope({ data: { shares: listShares(user.id, Number(url.searchParams.get('limit')) || 100) }, api: 'user.shares', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/shares' && method === 'POST') {
+    const payload = body.data && typeof body.data === 'object' ? body.data : body;
+    const r = createShare({
+      userId: user.id, username: user.username, data: payload,
+      expiresInHours: body.expiresInHours ?? payload.expiresInHours ?? 168,
+      note: body.note || payload.note || '',
+      password: body.password ?? payload.password ?? '',
+      maxViews: body.maxViews ?? payload.maxViews ?? 0,
+    });
+    if (!r.ok) return send(400, errEnvelope({ code: 40001, message: r.message, rid }));
+    const origin = baseUrlOf(req);
+    return send(200, okEnvelope({
+      data: { share: { ...r.share, url: `${origin}${r.share.path}`, qrUrl: `${origin}/api/share/${r.share.code}/qr.svg` } },
+      api: 'user.share.create', version: '1.0', elapsedMs: 0, rid,
+    }));
+  }
+  const shareDel = /^\/api\/user\/shares\/([A-Za-z0-9]+)$/.exec(path);
+  if (shareDel && method === 'DELETE') {
+    const deleted = deleteShare(shareDel[1], user.id);
+    return send(deleted ? 200 : 404, deleted
+      ? okEnvelope({ data: { deleted: true }, api: 'user.share.delete', version: '1.0', elapsedMs: 0, rid })
+      : errEnvelope({ code: 40401, message: '分享不存在', rid }));
+  }
+
+  // ── 批量解析任务中心（上传 txt/csv 清单、进度查询、结果导出 ZIP / CSV / JSON） ──
+  if (path === '/api/user/batch/jobs' && method === 'GET') {
+    return send(200, okEnvelope({ data: { jobs: listJobs(user.id, Number(url.searchParams.get('limit')) || 50) }, api: 'user.batch.jobs', version: '1.0', elapsedMs: 0, rid }));
+  }
+  if (path === '/api/user/batch/jobs' && method === 'POST') {
+    let items = Array.isArray(body.items) ? body.items.filter(Boolean) : [];
+    if (!items.length && typeof body.content === 'string' && body.content.trim()) {
+      const parsed = parseBatchContent(body.content, 100);
+      if (parsed.error) return send(400, errEnvelope({ code: 40002, message: parsed.error, rid }));
+      items = parsed.items;
+    }
+    if (!items.length || items.length > 100) {
+      return send(400, errEnvelope({ code: 40001, message: '请提供 items 数组，或上传 1-100 行的 txt / csv 清单内容 content', rid }));
+    }
+    const st = getSettings();
+    const cost = user.role === 'admin' ? 0 : 1;
+    if (cost > 0 && st.strictCredits && usableCredits(user) < cost) {
+      return send(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid, data: { credits: usableCredits(user), cost } }));
+    }
+    const job = await createBatchJob({ items, userId: user.id, keyId: 'session', cost });
+    return send(200, okEnvelope({ data: { job }, api: 'user.batch.create', version: '1.0', elapsedMs: 0, rid }));
+  }
+  const batchJob = /^\/api\/user\/batch\/jobs\/([a-f0-9]+)$/.exec(path);
+  if (batchJob && method === 'GET') {
+    const job = await getJob(batchJob[1]);
+    if (!job || job.userId !== user.id) return send(404, errEnvelope({ code: 40401, message: '批量任务不存在', rid }));
+    return send(200, okEnvelope({
+      data: { id: job.id, status: job.status, total: job.total, done: job.done, success: job.success, failed: job.failed, createdAt: job.createdAt, startedAt: job.startedAt || 0, finishedAt: job.finishedAt || 0, results: (job.results || []).filter(Boolean) },
+      api: 'user.batch.job', version: '1.0', elapsedMs: 0, rid,
+    }));
+  }
+  const batchExport = /^\/api\/user\/batch\/jobs\/([a-f0-9]+)\/export$/.exec(path);
+  if (batchExport && method === 'GET') {
+    const job = await getJob(batchExport[1]);
+    if (!job || job.userId !== user.id) return send(404, errEnvelope({ code: 40401, message: '批量任务不存在', rid }));
+    const format = String(url.searchParams.get('format') || 'zip').toLowerCase();
+    if (format === 'zip') {
+      const z = exportJobZip(job);
+      return sendDownload(z.mime, z.filename, z.buffer);
+    }
+    const exp = exportJob(job, format === 'csv' ? 'csv' : 'json');
+    return sendDownload(exp.mime, `parseflow-${job.id}.${exp.ext}`, Buffer.from(exp.body, 'utf8'));
   }
 
   // 定时任务与监控

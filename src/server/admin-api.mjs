@@ -16,7 +16,15 @@ import { buildAnalytics } from '../analytics.mjs';
 import { realtimeStats } from '../metrics.mjs';
 import { listAudit, audit } from '../audit.mjs';
 import { publicBilling, createInvite, listInvites, listRedemptions, toggleInvite, deleteInvite, savePlan, deletePlan, recordLedgerEntry, billing } from '../billing.mjs';
-import { listWebhooks } from '../webhooks.mjs';
+import { listWebhooks, listDeliveries, replayDelivery, pruneWebhookDeliveries } from '../webhooks.mjs';
+import { listCampaigns, publicCampaigns, createCampaign, updateCampaign, deleteCampaign, activeCreditBonus } from '../campaigns.mjs';
+import { affiliateOverview } from '../affiliate.mjs';
+import { allTransfers, transferConfig } from '../transfers.mjs';
+import { adminPaymentConfig, savePaymentConfig, listRechargeOrders, confirmRechargeOrder, cancelRechargeOrder, revenueSummary } from '../payments.mjs';
+import { getReportPref, runDueReportEmails } from '../reports.mjs';
+import { healthStatus, runHealthCheck } from '../health-check.mjs';
+import { listAllLoginAlerts, freezeAllSessions } from '../login-security.mjs';
+import { listJobs } from '../queue.mjs';
 import { listTasks } from '../scheduler.mjs';
 import { cacheStats, cacheClear, concurrencyStats } from '../cache.mjs';
 import { statusCatalog } from '../status-codes.mjs';
@@ -605,6 +613,170 @@ export async function handleAdminApi(req, res, url) {
   }
   if (path === '/admin/api/status-codes' && method === 'GET') {
     return send(200, okEnvelope({ data: statusCatalog(), api: 'admin.status-codes', version: VERSION, elapsedMs: 0, rid }));
+  }
+
+  // ── 限时活动中心 ──
+  if (path === '/admin/api/campaigns' && method === 'GET') {
+    return send(200, okEnvelope({
+      data: { campaigns: listCampaigns(), active: publicCampaigns(), bonus: activeCreditBonus() },
+      api: 'admin.campaigns', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/admin/api/campaigns' && method === 'POST') {
+    try {
+      const isUpdate = Boolean(body.id);
+      const campaign = isUpdate ? updateCampaign(String(body.id), body) : createCampaign(body);
+      if (!campaign) return send(404, errEnvelope({ code: 40401, message: '活动不存在', rid }));
+      audit({ action: isUpdate ? 'campaign.update' : 'campaign.create', target: campaign.id, result: campaign.name, ip: 'console' });
+      return send(200, okEnvelope({ data: { campaign, campaigns: listCampaigns() }, api: 'admin.campaign.save', version: VERSION, elapsedMs: 0, rid }));
+    } catch (e) {
+      return send(e.status || 400, errEnvelope({ code: 40001, message: e.message || '保存活动失败', rid }));
+    }
+  }
+  const campaignMatch = /^\/admin\/api\/campaigns\/([A-Za-z0-9_-]+)$/.exec(path);
+  if (campaignMatch && method === 'DELETE') {
+    const deleted = deleteCampaign(campaignMatch[1]);
+    if (!deleted) return send(404, errEnvelope({ code: 40401, message: '活动不存在', rid }));
+    audit({ action: 'campaign.delete', target: campaignMatch[1], ip: 'console' });
+    return send(200, okEnvelope({ data: { deleted: true, campaigns: listCampaigns() }, api: 'admin.campaign.delete', version: VERSION, elapsedMs: 0, rid }));
+  }
+
+  // ── 分销返佣 / 积分转赠 ──
+  if (path === '/admin/api/affiliate' && method === 'GET') {
+    const st = getSettings();
+    return send(200, okEnvelope({
+      data: {
+        ...affiliateOverview(),
+        settings: {
+          affiliateEnabled: st.affiliateEnabled !== false,
+          affiliateRate: Math.max(0, Math.min(1, Number(st.affiliateRate) || 0)),
+          affiliateWithdrawMin: Number(st.affiliateWithdrawMin) || 0,
+        },
+      },
+      api: 'admin.affiliate', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/admin/api/transfers' && method === 'GET') {
+    return send(200, okEnvelope({
+      data: { records: allTransfers(Number(url.searchParams.get('limit')) || 300), config: transferConfig(), settingsEnabled: getSettings().transferEnabled !== false },
+      api: 'admin.transfers', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+
+  // ── 多货币充值：币种 / 渠道配置、订单确认与营收统计 ──
+  if (path === '/admin/api/payments/config' && method === 'GET') {
+    return send(200, okEnvelope({ data: adminPaymentConfig(), api: 'admin.payments.config', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/payments/config' && method === 'POST') {
+    try {
+      const config = savePaymentConfig({ currencies: body.currencies, channels: body.channels });
+      audit({ action: 'payments.config.save', target: `${config.currencies.length} currencies / ${config.channels.length} channels`, ip: 'console' });
+      return send(200, okEnvelope({ data: config, api: 'admin.payments.config.save', version: VERSION, elapsedMs: 0, rid }));
+    } catch (e) {
+      return send(e.status || 400, errEnvelope({ code: 40001, message: e.message || '保存支付配置失败', rid }));
+    }
+  }
+  if (path === '/admin/api/orders' && method === 'GET') {
+    const status = String(url.searchParams.get('status') || '').trim();
+    const userId = String(url.searchParams.get('userId') || '').trim();
+    let orders = listRechargeOrders({ userId: userId || null, limit: Number(url.searchParams.get('limit')) || 200 });
+    if (status) orders = orders.filter((o) => o.status === status);
+    return send(200, okEnvelope({ data: { orders, revenue: revenueSummary() }, api: 'admin.orders', version: VERSION, elapsedMs: 0, rid }));
+  }
+  const orderConfirm = /^\/admin\/api\/orders\/([A-Za-z0-9]+)\/confirm$/.exec(path);
+  if (orderConfirm && method === 'POST') {
+    const r = confirmRechargeOrder(orderConfirm[1], user);
+    if (!r.ok) return send(400, errEnvelope({ code: 40001, message: r.message, rid, data: r.order ? { order: r.order } : null }));
+    audit({ action: 'recharge.confirm', target: r.order.id, result: r.order.username, ip: 'console' });
+    return send(200, okEnvelope({
+      data: { order: r.order, user: r.user ? publicUserView(r.user) : null, credits: r.credits, entry: r.entry },
+      api: 'admin.order.confirm', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+  const orderCancel = /^\/admin\/api\/orders\/([A-Za-z0-9]+)\/cancel$/.exec(path);
+  if (orderCancel && method === 'POST') {
+    const r = cancelRechargeOrder(orderCancel[1], user);
+    if (!r.ok) return send(400, errEnvelope({ code: 40001, message: r.message, rid }));
+    audit({ action: 'recharge.cancel', target: r.order.id, ip: 'console' });
+    return send(200, okEnvelope({ data: { order: r.order }, api: 'admin.order.cancel', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/revenue' && method === 'GET') {
+    return send(200, okEnvelope({ data: revenueSummary(), api: 'admin.revenue', version: VERSION, elapsedMs: 0, rid }));
+  }
+
+  // ── Webhook 投递日志（管理员视图） ──
+  if (path === '/admin/api/webhook-deliveries' && method === 'GET') {
+    return send(200, okEnvelope({
+      data: {
+        deliveries: listDeliveries({
+          userId: String(url.searchParams.get('userId') || '') || null,
+          hookId: String(url.searchParams.get('hookId') || ''),
+          event: String(url.searchParams.get('event') || ''),
+          status: String(url.searchParams.get('status') || ''),
+          limit: Number(url.searchParams.get('limit')) || 100,
+        }),
+      },
+      api: 'admin.webhook.deliveries', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/admin/api/webhook-deliveries/prune' && method === 'POST') {
+    const removed = pruneWebhookDeliveries();
+    return send(200, okEnvelope({ data: { removed }, api: 'admin.webhook.prune', version: VERSION, elapsedMs: 0, rid }));
+  }
+  const adminDeliveryReplay = /^\/admin\/api\/webhook-deliveries\/([a-f0-9]+)\/replay$/.exec(path);
+  if (adminDeliveryReplay && method === 'POST') {
+    const r = replayDelivery(adminDeliveryReplay[1], null);
+    return send(r.ok ? 200 : 400, r.ok
+      ? okEnvelope({ data: r, api: 'admin.webhook.replay', version: VERSION, elapsedMs: 0, rid })
+      : errEnvelope({ code: 40001, message: r.message, rid }));
+  }
+
+  // ── 用量报表订阅概览与手动触发 ──
+  if (path === '/admin/api/reports' && method === 'GET') {
+    const users = listUsers();
+    const subscribers = users
+      .map((u) => ({ userId: u.id, username: u.username, email: u.email || '', enabled: u.enabled !== false, pref: getReportPref(u) }))
+      .filter((x) => x.pref.enabled);
+    return send(200, okEnvelope({
+      data: {
+        schedulerEnabled: getSettings().reportSchedulerEnabled !== false,
+        smtpConfigured: smtpConfig().enabled,
+        totalUsers: users.length,
+        subscriberCount: subscribers.length,
+        subscribers,
+        generatedAt: Date.now(),
+      },
+      api: 'admin.reports', version: VERSION, elapsedMs: 0, rid,
+    }));
+  }
+  if (path === '/admin/api/reports/run' && method === 'POST') {
+    const r = await runDueReportEmails();
+    audit({ action: 'reports.run', target: String(r.sent || 0), result: r.skipped || 'ok', ip: 'console' });
+    return send(200, okEnvelope({ data: r, api: 'admin.reports.run', version: VERSION, elapsedMs: 0, rid }));
+  }
+
+  // ── 运维：直链健康巡检与异常登录告警 ──
+  if (path === '/admin/api/ops/health' && method === 'GET') {
+    return send(200, okEnvelope({ data: healthStatus(), api: 'admin.ops.health', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/ops/health/check' && method === 'POST') {
+    const r = await runHealthCheck({ sampleSize: body.sampleSize, skipEmail: body.skipEmail === true });
+    audit({ action: 'ops.health.check', target: String(r.checkedPlatforms || 0), result: r.skipped ? r.reason : `${r.healthy}/${r.degraded}/${r.down}`, ip: 'console' });
+    return send(200, okEnvelope({ data: r, api: 'admin.ops.health.check', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/ops/login-alerts' && method === 'GET') {
+    const alerts = listAllLoginAlerts(Number(url.searchParams.get('limit')) || 100, String(url.searchParams.get('username') || ''));
+    return send(200, okEnvelope({ data: { alerts, total: alerts.length }, api: 'admin.ops.loginAlerts', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/ops/login-alerts/freeze' && method === 'POST') {
+    const target = getUserById(String(body.userId || ''));
+    if (!target) return send(404, errEnvelope({ code: 40401, message: '用户不存在', rid }));
+    const r = freezeAllSessions(target.id, user.username);
+    audit({ action: 'ops.freezeSessions', target: target.username, ip: 'console' });
+    return send(200, okEnvelope({ data: r, api: 'admin.ops.freezeSessions', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/batch/jobs' && method === 'GET') {
+    return send(200, okEnvelope({ data: { jobs: listJobs(String(url.searchParams.get('userId') || '') || null, Number(url.searchParams.get('limit')) || 100) }, api: 'admin.batch.jobs', version: VERSION, elapsedMs: 0, rid }));
   }
 
   return send(404, errEnvelope({ code: 40401, message: '管理接口不存在', rid }));

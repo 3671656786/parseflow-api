@@ -52,7 +52,7 @@ test.after(() => {
 test('OpenAPI / Postman / SDK / 状态码 / 教程接口', async () => {
   const oa = await req('/openapi.json');
   assert.equal(oa.status, 200);
-  assert.equal(oa.json.openapi, '3.0.3');
+  assert.equal(oa.json.openapi, '3.1.0');
   assert.ok(oa.json.paths['/api/v1/media/parse']);
   assert.ok(oa.json.paths['/api/v1/media/batch']);
   assert.equal('ok' in oa.json.components.schemas.Envelope.properties, false);

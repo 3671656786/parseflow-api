@@ -1,4 +1,4 @@
-/** 从 API 注册表自动生成 OpenAPI 3.0 / Postman Collection / 多语言 SDK
+/** 从 API 注册表自动生成 OpenAPI 3.1 / Postman Collection / 多语言 SDK
  *  新增 API 只需在 src/registry/ 增加定义并注册到 APIS，此处无需改动。
  */
 import { APIS } from './index.mjs';
@@ -16,8 +16,8 @@ export function openApiSpec(baseUrl) {
       type: 'object',
       properties: {
         code: { type: 'integer' }, message: { type: 'string' },
-        requestId: { type: 'string' }, data: { type: 'object', nullable: true },
-        meta: { type: 'object' },
+        requestId: { type: 'string' }, data: { type: ['object', 'null', 'array', 'string', 'number', 'boolean'] },
+        meta: { type: 'object', additionalProperties: true },
       },
     },
   };
@@ -38,6 +38,11 @@ export function openApiSpec(baseUrl) {
         operationId: api.id,
         security: [{ ApiKeyAuth: [] }],
         responses: Object.fromEntries(statusList.map((s) => [s, { description: defaultStatus[s] || '响应' }])),
+        parameters: [{
+          name: 'X-Sandbox', in: 'header', required: false,
+          description: '设为 true 时进入测试模式：真实鉴权与限流，不扣积分，返回模拟数据',
+          schema: { type: 'boolean' },
+        }],
       };
       const example = exampleFromParams(api);
       if (operation.responses[200] || operation.responses[202]) {
@@ -69,9 +74,53 @@ export function openApiSpec(baseUrl) {
     }
   }
   return {
-    openapi: '3.0.3',
-    info: { title: 'ParseFlow API', version: VERSION, description: '独立多平台媒体解析 SaaS API 平台，全程本地解析，返回可直接下载的 CDN 直链' },
+    openapi: '3.1.0',
+    jsonSchemaDialect: 'https://json-schema.org/draft/2020-12/schema',
+    info: {
+      title: 'ParseFlow API',
+      version: VERSION,
+      description: '独立多平台媒体解析 SaaS API 平台，全程本地解析，返回可直接下载的 CDN 直链。支持 X-Sandbox: true 测试模式（不扣积分、返回模拟数据）。',
+    },
     servers: [{ url: baseUrl }],
+    security: [{ ApiKeyAuth: [] }],
+    tags: [
+      { name: '媒体解析', description: '多平台视频 / 图文 / 音频 / 字幕解析、批量任务、AI 摘要与短链分享' },
+      { name: '工具与天气', description: '天气查询等辅助接口' },
+    ],
+    webhooks: {
+      parseSuccess: {
+        post: {
+          summary: '解析成功事件',
+          description: '媒体解析成功时向订阅的 Webhook 地址推送，使用 X-ParseFlow-Signature（HMAC-SHA256）签名。',
+          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { event: { const: 'parse.success' }, delivery: { type: 'string' }, at: { type: 'integer' }, data: { type: 'object' } } } } } },
+          responses: { 200: { description: '接收方返回 2xx 视为投递成功' } },
+        },
+      },
+      parseFailed: {
+        post: {
+          summary: '解析失败事件',
+          description: '媒体解析失败（参数错误、平台不支持或上游失败）时推送。',
+          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { event: { const: 'parse.failed' }, delivery: { type: 'string' }, at: { type: 'integer' }, data: { type: 'object' } } } } } },
+          responses: { 200: { description: '接收方返回 2xx 视为投递成功' } },
+        },
+      },
+      creditsChanged: {
+        post: {
+          summary: '积分变动事件',
+          description: '账户积分入账或扣费时推送（Webhook 推送扣费本身不再触发，避免递归）。',
+          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { event: { const: 'credits.changed' }, delivery: { type: 'string' }, at: { type: 'integer' }, data: { type: 'object', properties: { delta: { type: 'number' }, balance: { type: 'number' }, reason: { type: 'string' } } } } } } } },
+          responses: { 200: { description: '接收方返回 2xx 视为投递成功' } },
+        },
+      },
+      keyAlert: {
+        post: {
+          summary: 'Key 异常事件',
+          description: 'API Key 被禁用、过期、IP 不在白名单、触发限流或单日额度用尽时推送。',
+          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { event: { const: 'key.alert' }, data: { type: 'object' } } } } } },
+          responses: { 200: { description: '接收方返回 2xx 视为投递成功' } },
+        },
+      },
+    },
     components: {
       securitySchemes: {
         ApiKeyAuth: { type: 'apiKey', in: 'header', name: 'Authorization', description: 'Bearer <API_KEY>' },
