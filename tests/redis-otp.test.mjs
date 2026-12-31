@@ -267,7 +267,20 @@ test('服务端接入 Redis：验证码写入 Redis 并完成注册', async () =
     assert.ok(mockRedis.data.has('pftest:otp:code:register:redisuser@test.com'), '验证码应写入 Redis');
     const raw = smtpMails[smtpMails.length - 1] || '';
     const blank = raw.indexOf('\r\n\r\n');
-    const text = Buffer.from(raw.slice(blank + 4).replace(/\r\n/g, ''), 'base64').toString('utf8');
+    const head = blank >= 0 ? raw.slice(0, blank) : '';
+    const body = blank >= 0 ? raw.slice(blank + 4) : raw;
+    const bm = /boundary="?([^"\r\n;]+)"?/i.exec(head);
+    let text = '';
+    if (bm) {
+      for (const part of body.split(`--${bm[1]}`)) {
+        if (!/Content-Type:\s*text\/plain/i.test(part)) continue;
+        const i = part.indexOf('\r\n\r\n');
+        if (i < 0) continue;
+        text = Buffer.from(part.slice(i + 4).replace(/\r\n/g, '').trim(), 'base64').toString('utf8');
+      }
+    } else {
+      text = Buffer.from(body.replace(/\r\n/g, ''), 'base64').toString('utf8');
+    }
     const code = /验证码为：(\d{6})/.exec(text)[1];
     const reg = await fetch(`${BASE}/api/auth/register`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

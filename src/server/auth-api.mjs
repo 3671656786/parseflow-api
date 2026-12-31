@@ -2,11 +2,12 @@
 import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp } from '../http.mjs';
 import { signSessionToken, currentSessionUser } from '../auth.mjs';
 import {
-  getUserByName, getUserById, createUser, verifySecret, updateUser, takeSignupSlot, getSettings, publicUserView,
+  getUserByName, getUserByEmail, getUserById, createUser, verifySecret, updateUser, takeSignupSlot, getSettings, publicUserView,
   ensureInviteCode, findUserByInviteCode, roundCredits, isIpBanned, ensurePlanReset, shanghaiMonthStart,
 } from '../store.mjs';
 import { checkEmailSendRules, saveEmailCode, verifyEmailCode, consumeEmailCode, recordEmailSend } from '../otp-store.mjs';
 import { smtpConfig, sendMail, makeVerifyCode } from '../mailer.mjs';
+import { registerCodeMail, resetPasswordMail } from '../email-templates.mjs';
 import { audit, recordFailedLogin, clearFailedLogin, generateTotpSecret, totpUri, verifyTotp } from '../audit.mjs';
 import { ledger } from '../billing.mjs';
 import { publicApiList } from '../registry/index.mjs';
@@ -80,20 +81,78 @@ export async function handleAuthApi(req, res, url) {
     if (!cfg.enabled) return send(503, errEnvelope({ code: 50301, message: '邮件服务未配置：请在 .env 填写 SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM（示例见 .env.example）', rid }));
     const email = String(body.email || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return send(400, errEnvelope({ code: 40001, message: '邮箱格式不正确', rid }));
-    if (getUserByName(email)) return send(409, errEnvelope({ code: 40901, message: '该邮箱已注册', rid }));
+    if (getUserByEmail(email)) return send(409, errEnvelope({ code: 40901, message: '该邮箱已注册，请直接登录或使用找回密码', rid }));
     // 发送节流：同邮箱冷却 60s / 同邮箱每小时上限 / 同 IP 每小时上限（Redis 或本地数据库表）
     const rule = await checkEmailSendRules(email, clientIp(req));
     if (!rule.allowed) return send(429, errEnvelope({ code: rule.code, message: rule.message, rid }));
     const ttlMinutes = Math.max(1, Math.floor(Number(s.emailCodeTtlMinutes) || 10));
+    const maxAttempts = Math.max(1, Number(s.emailCodeMaxAttempts) || 3);
     const code = makeVerifyCode();
     await saveEmailCode(email, code, ttlMinutes * 60_000, 'register');
     try {
-      await sendMail(email, 'ParseFlow 注册验证码', `您的 ParseFlow 注册验证码为：${code}\n\n${ttlMinutes} 分钟内有效，请勿泄露给他人；连续输错 ${Math.max(1, Number(s.emailCodeMaxAttempts) || 3)} 次将自动失效。`);
+      const mail = registerCodeMail({ code, ttlMinutes, maxAttempts });
+      await sendMail(email, mail.subject, mail.text, { html: mail.html });
       await recordEmailSend(email, clientIp(req));
       audit({ action: 'email.code.send', target: email, ip: clientIp(req) });
       return send(200, okEnvelope({ data: { email, expiresIn: ttlMinutes * 60 }, api: 'auth.email.code', version: '1.0', elapsedMs: 0, rid }));
     } catch (e) {
       return send(502, errEnvelope({ code: 50201, message: `邮件发送失败：${e.message}`, rid }));
+    }
+  }
+
+  if (path === '/api/auth/password/forgot' && method === 'POST') {
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return send(400, errEnvelope({ code: 40001, message: '邮箱格式不正确', rid }));
+    const target = getUserByEmail(email);
+    if (!target) return send(404, errEnvelope({ code: 40401, message: '该邮箱未注册，请核对邮箱或先注册', rid }));
+    if (!target.enabled) return send(403, errEnvelope({ code: 40302, message: '账号已被禁用，请联系管理员', rid }));
+    const cfg = smtpConfig();
+    if (!cfg.enabled) return send(503, errEnvelope({ code: 50301, message: '邮件服务未配置，暂时无法找回密码，请联系管理员', rid }));
+    const rule = await checkEmailSendRules(email, clientIp(req));
+    if (!rule.allowed) return send(429, errEnvelope({ code: rule.code, message: rule.message, rid }));
+    const s = getSettings();
+    const ttlMinutes = Math.max(1, Math.floor(Number(s.emailCodeTtlMinutes) || 10));
+    const maxAttempts = Math.max(1, Number(s.emailCodeMaxAttempts) || 3);
+    const code = makeVerifyCode();
+    await saveEmailCode(email, code, ttlMinutes * 60_000, 'reset');
+    try {
+      const mail = resetPasswordMail({ code, ttlMinutes, maxAttempts });
+      await sendMail(email, mail.subject, mail.text, { html: mail.html });
+      await recordEmailSend(email, clientIp(req));
+      audit({ action: 'email.code.reset', target: email, ip: clientIp(req) });
+      return send(200, okEnvelope({ data: { email, expiresIn: ttlMinutes * 60 }, api: 'auth.password.forgot', version: '1.0', elapsedMs: 0, rid }));
+    } catch (e) {
+      return send(502, errEnvelope({ code: 50201, message: `邮件发送失败：${e.message}`, rid }));
+    }
+  }
+
+  if (path === '/api/auth/password/reset' && method === 'POST') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const code = String(body.code || '').trim();
+    const password = String(body.password || '');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return send(400, errEnvelope({ code: 40001, message: '请填写有效邮箱', rid }));
+    if (!code) return send(400, errEnvelope({ code: 40001, message: '请填写邮箱验证码', rid }));
+    if (password.length < 6) return send(400, errEnvelope({ code: 40001, message: '密码至少 6 位', rid }));
+    if (password.length > 128) return send(400, errEnvelope({ code: 40001, message: '密码长度不能超过 128 位', rid }));
+    const target = getUserByEmail(email);
+    if (!target) return send(404, errEnvelope({ code: 40401, message: '该邮箱未注册，请核对邮箱', rid }));
+    if (!target.enabled) return send(403, errEnvelope({ code: 40302, message: '账号已被禁用，请联系管理员', rid }));
+    if (!(await verifyEmailCode(email, code, 'reset'))) {
+      audit({ action: 'auth.password.reset.failed', target: email, ip: clientIp(req), result: 'bad-code' });
+      return send(400, errEnvelope({ code: 40004, message: '邮箱验证码错误或已过期（连续输错将失效，请重新获取）', rid }));
+    }
+    try {
+      // 更新密码并写入 passwordChangedAt：旧会话立即失效，必须用新密码重新登录
+      updateUser(target.id, { password, passwordChangedAt: Date.now() });
+      await consumeEmailCode(email, 'reset');
+      clearFailedLogin(clientIp(req));
+      audit({ action: 'auth.password.reset', target: target.username, ip: clientIp(req) });
+      return send(200, okEnvelope({
+        data: { ok: true, username: target.username },
+        api: 'auth.password.reset', version: '1.0', elapsedMs: 0, rid,
+      }));
+    } catch (e) {
+      return send(e.status || 400, errEnvelope({ code: 40001, message: e.message, rid }));
     }
   }
 
@@ -103,6 +162,7 @@ export async function handleAuthApi(req, res, url) {
     const email = String(body.email || '').trim().toLowerCase();
     const code = String(body.code || '').trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return send(400, errEnvelope({ code: 40001, message: '请填写有效邮箱', rid }));
+    if (getUserByEmail(email)) return send(409, errEnvelope({ code: 40901, message: '该邮箱已注册，请直接登录或使用找回密码', rid }));
     if (!code) return send(400, errEnvelope({ code: 40001, message: '请填写邮箱验证码', rid }));
     if (!(await verifyEmailCode(email, code, 'register'))) return send(400, errEnvelope({ code: 40004, message: '邮箱验证码错误或已过期（连续输错将失效，请重新获取）', rid }));
     if (!takeSignupSlot(clientIp(req))) return send(429, errEnvelope({ code: 42901, message: '今日注册次数已达上限', rid }));

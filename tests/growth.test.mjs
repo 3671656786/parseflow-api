@@ -20,12 +20,30 @@ let smtpPort;
 let serverErr = '';
 const smtpMails = [];
 
-function lastMailCode() {
-  const raw = smtpMails[smtpMails.length - 1] || '';
+function mailParts(raw = smtpMails[smtpMails.length - 1] || '') {
   const blank = raw.indexOf('\r\n\r\n');
-  const body = blank >= 0 ? raw.slice(blank + 4).replace(/\r\n/g, '') : raw;
-  const text = Buffer.from(body, 'base64').toString('utf8');
-  const m = /验证码为：(\d{6})/.exec(text);
+  const head = blank >= 0 ? raw.slice(0, blank) : '';
+  const body = blank >= 0 ? raw.slice(blank + 4) : raw;
+  const b = /boundary="?([^"\r\n;]+)"?/i.exec(head);
+  const decode = (s) => Buffer.from(String(s).replace(/\r\n/g, '').trim(), 'base64').toString('utf8');
+  if (b) {
+    let text = '';
+    let html = '';
+    for (const p of body.split(`--${b[1]}`)) {
+      const i = p.indexOf('\r\n\r\n');
+      if (i < 0) continue;
+      const content = decode(p.slice(i + 4));
+      if (/Content-Type:\s*text\/plain/i.test(p)) text = content;
+      else if (/Content-Type:\s*text\/html/i.test(p)) html = content;
+    }
+    return { text, html, raw };
+  }
+  return { text: decode(body), html: '', raw };
+}
+
+function lastMailCode() {
+  const { text, html } = mailParts();
+  const m = /验证码为：(\d{6})/.exec(text) || /验证码[^\d]{0,30}(\d{6})/.exec(html);
   return m ? m[1] : '';
 }
 
@@ -339,8 +357,8 @@ test('邮箱验证码安全：冷却、每小时限额、连续输错 3 次作�
   const reg = await req('/api/auth/register', { method: 'POST', body: { username: 'dave', password: 'secret123', email: 'once@test.com', code: onceCode } });
   assert.equal(reg.status, 200);
   const replay = await req('/api/auth/register', { method: 'POST', body: { username: 'dave2', password: 'secret123', email: 'once@test.com', code: onceCode } });
-  assert.equal(replay.status, 400);
-  assert.equal(replay.json.code, 40004);
+  assert.equal(replay.status, 409);
+  assert.equal(replay.json.code, 40901);
 
   // 6) SMTP 测试接口
   const testMail = await req('/admin/api/system/test-mail', { method: 'POST', token: adminToken, body: { to: 'qa@test.com' } });
@@ -348,6 +366,84 @@ test('邮箱验证码安全：冷却、每小时限额、连续输错 3 次作�
   assert.equal(testMail.json.data.sent, true);
   const sys = await req('/admin/api/system', { token: adminToken });
   assert.equal(sys.json.data.smtp.configured, true);
+});
+
+test('邮箱唯一：同一邮箱（忽略大小写与空格）只能注册一个账号', async () => {
+  // alice@test.com 已在前面注册
+  const dupCode = await req('/api/auth/email/code', { method: 'POST', body: { email: 'ALICE@test.com' } });
+  assert.equal(dupCode.status, 409);
+  assert.equal(dupCode.json.code, 40901);
+  const dupReg = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username: 'alice2', password: 'secret123', email: 'alice@test.com', code: '123456' },
+  });
+  assert.equal(dupReg.status, 409);
+  assert.equal(dupReg.json.code, 40901);
+
+  const okCode = await req('/api/auth/email/code', { method: 'POST', body: { email: 'unique@test.com' } });
+  assert.equal(okCode.status, 200);
+  const reg = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username: 'uniqueuser', password: 'secret123', email: 'unique@test.com', code: lastMailCode() },
+  });
+  assert.equal(reg.status, 200);
+  const again = await req('/api/auth/email/code', { method: 'POST', body: { email: ' Unique@Test.com ' } });
+  assert.equal(again.status, 409);
+  assert.equal(again.json.code, 40901);
+  // 注册邮件已美化为 multipart/alternative（纯文本 + HTML）
+  const mail = mailParts();
+  assert.match(mail.raw, /Content-Type: multipart\/alternative/i);
+  assert.match(mail.html, /<!DOCTYPE html>/i);
+  assert.match(mail.html, /ParseFlow/);
+  assert.match(mail.text, /验证码为：\d{6}/);
+});
+
+test('找回密码：邮箱验证码重置密码、旧会话失效、验证码一次有效', async () => {
+  await req('/admin/api/settings', { method: 'POST', token: adminToken, body: { emailCooldownSeconds: 0, emailHourlyLimit: 100, ipEmailHourlyLimit: 1000, emailCodeMaxAttempts: 3 } });
+  // 准备独立账号
+  const codeSend = await req('/api/auth/email/code', { method: 'POST', body: { email: 'pwreset@test.com' } });
+  assert.equal(codeSend.status, 200);
+  const reg = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username: 'pwresetuser', password: 'oldpass123', email: 'pwreset@test.com', code: lastMailCode() },
+  });
+  assert.equal(reg.status, 200);
+  const oldToken = reg.json.data.token;
+
+  // 未注册邮箱不发送
+  const missing = await req('/api/auth/password/forgot', { method: 'POST', body: { email: 'nobody@test.com' } });
+  assert.equal(missing.status, 404);
+
+  const forgot = await req('/api/auth/password/forgot', { method: 'POST', body: { email: 'pwreset@test.com' } });
+  assert.equal(forgot.status, 200);
+  const resetMail = mailParts();
+  assert.match(resetMail.raw, /Content-Type: multipart\/alternative/i);
+  assert.match(resetMail.html, /重置密码验证码/);
+  assert.match(resetMail.html, /<!DOCTYPE html>/i);
+  const resetCode = lastMailCode();
+  assert.match(resetCode, /^\d{6}$/);
+
+  // 错误验证码
+  const bad = await req('/api/auth/password/reset', { method: 'POST', body: { email: 'pwreset@test.com', code: resetCode === '000000' ? '111111' : '000000', password: 'newpass456' } });
+  assert.equal(bad.status, 400);
+  // 弱密码
+  const weak = await req('/api/auth/password/reset', { method: 'POST', body: { email: 'pwreset@test.com', code: resetCode, password: '123' } });
+  assert.equal(weak.status, 400);
+  // 正确重置
+  const done = await req('/api/auth/password/reset', { method: 'POST', body: { email: 'PWReset@test.com', code: resetCode, password: 'newpass456' } });
+  assert.equal(done.status, 200);
+  assert.equal(done.json.data.username, 'pwresetuser');
+
+  // 旧会话立即失效
+  const meOld = await req('/api/auth/me', { token: oldToken });
+  assert.equal(meOld.status, 200);
+  assert.equal(meOld.json.data.user, null);
+  // 旧密码不可登录，新密码可登录
+  assert.equal((await req('/api/auth/login', { method: 'POST', body: { username: 'pwresetuser', password: 'oldpass123' } })).status, 401);
+  assert.equal((await req('/api/auth/login', { method: 'POST', body: { username: 'pwresetuser', password: 'newpass456' } })).status, 200);
+  // 验证码不可复用
+  const replay = await req('/api/auth/password/reset', { method: 'POST', body: { email: 'pwreset@test.com', code: resetCode, password: 'another789' } });
+  assert.equal(replay.status, 400);
 });
 
 test('高级兑换码：单次 / 总量 / 每用户 / 随机 / 套餐 / 阶梯 / 限时 / 定向 / 明细导出', async () => {

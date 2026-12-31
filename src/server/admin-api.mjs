@@ -26,6 +26,7 @@ import {
   pingUpdateSources, fetchLatestRelease,
 } from '../maintenance.mjs';
 import { smtpConfig, sendMail } from '../mailer.mjs';
+import { smtpTestMail } from '../email-templates.mjs';
 import { reloadEnvFile } from '../config.mjs';
 import { normalizeGroups, activeDiscounts, bestDiscount, priceBreakdown } from '../pricing.mjs';
 import { otpBackendInfo, resetRedisClient } from '../otp-store.mjs';
@@ -423,7 +424,8 @@ export async function handleAdminApi(req, res, url) {
     const cfg = smtpConfig();
     if (!cfg.enabled) return send(503, errEnvelope({ code: 50301, message: 'SMTP 未配置：请在 .env 填写 SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM 后重启', rid }));
     try {
-      await sendMail(to, 'ParseFlow SMTP 测试邮件', '这是一封来自 ParseFlow 的 SMTP 测试邮件，收到即表示邮件配置可用。');
+      const mail = smtpTestMail();
+      await sendMail(to, mail.subject, mail.text, { html: mail.html });
       audit({ action: 'system.testMail', target: to, ip: 'console' });
       return send(200, okEnvelope({ data: { sent: true, to, host: cfg.host, port: cfg.port, secure: cfg.secure }, api: 'admin.system.testMail', version: VERSION, elapsedMs: 0, rid }));
     } catch (e) {

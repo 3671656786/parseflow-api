@@ -2617,6 +2617,23 @@ function openAuth(mode = 'login') {
     }
   }).catch(() => {});
   modalTitle.textContent = mode === 'register' ? '注册新账号' : '登录 ParseFlow';
+  if (mode === 'forgot') {
+    modalTitle.textContent = '找回密码';
+    modalBody.innerHTML = `
+      <p class="muted" style="font-size:12.5px;margin:0 0 12px">输入注册时使用的邮箱，获取验证码后重新设置登录密码。</p>
+      <div class="field"><label>注册邮箱</label><input class="input" id="resetEmail" type="email" placeholder="you@example.com" /></div>
+      <div class="field"><label>邮箱验证码</label>
+        <div style="display:flex;gap:8px"><input class="input" id="resetCode" placeholder="6 位验证码" /><button type="button" class="btn btn-soft btn-sm" data-action="send-reset-code" style="white-space:nowrap">发送验证码</button></div>
+      </div>
+      <div class="field"><label>新密码</label><input class="input" id="resetPass" type="password" autocomplete="new-password" placeholder="至少 6 位" /></div>
+      <div class="field"><label>确认新密码</label><input class="input" id="resetPass2" type="password" autocomplete="new-password" placeholder="再次输入新密码" /></div>
+      ${state.publicSettings.smtpConfigured === false ? '<div class="warn-box" style="margin-bottom:12px">邮件服务暂不可用，请稍后重试或联系管理员。</div>' : ''}
+      <div class="btn-row"><button type="button" class="btn btn-primary" style="flex:1" data-action="reset-submit">重置密码</button>
+        <button type="button" class="btn btn-soft" data-action="auth-mode" data-value="login">返回登录</button></div>`;
+    applyI18n(modalBody, getLang());
+    backdrop.hidden = false;
+    return;
+  }
   modalBody.innerHTML = `
     <div class="tabs">
       <button type="button" class="tab ${mode === 'login' ? 'active' : ''}" data-action="auth-mode" data-value="login">登录</button>
@@ -2624,6 +2641,7 @@ function openAuth(mode = 'login') {
     </div>
     <div class="field"><label>用户名</label><input class="input" id="authUser" autocomplete="username" placeholder="3-32 位字母、数字、下划线" /></div>
     <div class="field"><label>密码</label><input class="input" id="authPass" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" placeholder="至少 6 位" /></div>
+    ${mode === 'login' ? '<div style="text-align:right;margin:-6px 0 10px"><button type="button" class="btn btn-soft btn-sm" data-action="open-forgot">忘记密码？</button></div>' : ''}
     ${mode === 'register' ? `
       <div class="field"><label>邮箱（用于接收验证码）</label><input class="input" id="authEmail" type="email" placeholder="you@example.com" /></div>
       <div class="field"><label>邮箱验证码</label>
@@ -2725,6 +2743,32 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'open-auth') return openAuth('login');
   if (action === 'auth-mode') return openAuth(value);
+  if (action === 'open-forgot') return openAuth('forgot');
+  if (action === 'send-reset-code') {
+    const email = $('#resetEmail')?.value.trim();
+    if (!email) return toast('请先填写注册邮箱', true);
+    const r = await api('/api/auth/password/forgot', { method: 'POST', body: { email } });
+    toast(r.ok ? '验证码已发送，请查收邮箱' : (r.message || '发送失败'), !r.ok);
+    return;
+  }
+  if (action === 'reset-submit') {
+    const email = $('#resetEmail')?.value.trim();
+    const code = $('#resetCode')?.value.trim();
+    const password = $('#resetPass')?.value || '';
+    const password2 = $('#resetPass2')?.value || '';
+    if (!email) return toast('请填写注册邮箱', true);
+    if (!code) return toast('请填写邮箱验证码', true);
+    if (password.length < 6) return toast('新密码至少 6 位', true);
+    if (password !== password2) return toast('两次输入的新密码不一致', true);
+    const r = await api('/api/auth/password/reset', { method: 'POST', body: { email, code, password } });
+    if (!r.ok) return toast(r.message || '重置失败', true);
+    toast('密码已重置，请使用新密码登录');
+    openAuth('login');
+    const u = $('#authUser');
+    if (u && r.data?.username) u.value = r.data.username;
+    $('#authPass')?.focus();
+    return;
+  }
   if (action === 'auth-submit') return submitAuth(value);
   if (action === 'close-modal') return closeAuth();
   if (action === 'logout') {

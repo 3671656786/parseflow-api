@@ -1257,6 +1257,23 @@ const EN_PHRASES = [
   ["下载与缓存计费", "Download & cache billing"],
   ["浏览器直连由用户浏览器直接请求 CDN、不消耗服务器流量，按文件大小收服务费；原有代理下载按实际传输字节扣费、不提前扣、不多扣且无缓存；缓存命中按实时价 5% 自动计算，随接口价格 / 折扣实时更新", "Browser-direct downloads are requested by the user's browser straight from the CDN with no server bandwidth, charged as a service fee by file size. The original proxy download charges by actual bytes with no prepayment, no overcharge and no cache. Cache hits cost 5% of the live price and update with API prices/discounts."],
   ["开启下载服务（直连 + 代理）", "Enable download service (direct + proxy)"],
+  ["忘记密码？", "Forgot password?"],
+  ["找回密码", "Reset password"],
+  ["输入注册时使用的邮箱，获取验证码后重新设置登录密码。", "Enter the email used at registration, get a verification code, then set a new password."],
+  ["注册邮箱", "Registered email"],
+  ["请先填写注册邮箱", "Please enter your registered email first"],
+  ["请填写注册邮箱", "Please enter your registered email"],
+  ["新密码", "New password"],
+  ["确认新密码", "Confirm new password"],
+  ["再次输入新密码", "Re-enter new password"],
+  ["重置密码", "Reset password"],
+  ["重置失败", "Reset failed"],
+  ["请填写邮箱验证码", "Please enter the email verification code"],
+  ["新密码至少 6 位", "New password must be at least 6 characters"],
+  ["两次输入的新密码不一致", "The passwords do not match"],
+  ["密码已重置，请使用新密码登录", "Password reset. Please sign in with your new password"],
+  ["返回登录", "Back to sign in"],
+  ["邮件服务暂不可用，请稍后重试或联系管理员。", "Email service is temporarily unavailable. Please try again later or contact the administrator."],
 ];
 
 

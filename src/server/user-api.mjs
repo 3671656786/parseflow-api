@@ -13,6 +13,7 @@ import { takeRateToken } from '../rate-limit.mjs';
 import { publicApiList, getApiByPath } from '../registry/index.mjs';
 import { publicBilling, redeemInvite, recordLedgerEntry, billing, usageForecast } from '../billing.mjs';
 import { sendMail, smtpConfig } from '../mailer.mjs';
+import { creditExpiryMail, keyUsageAlertMail } from '../email-templates.mjs';
 import { checkinStatus, performCheckin } from '../checkin.mjs';
 import { listWebhooks, addWebhook, deleteWebhook } from '../webhooks.mjs';
 import { listTasks, addTask, deleteTask, runTaskNow } from '../scheduler.mjs';
@@ -404,9 +405,12 @@ export async function handleUserApi(req, res, url) {
     const tc = st.creditTtlDays || {};
     if (alerts.length && smtpConfig().enabled && fresh.email) {
       for (const a of alerts) {
-        void sendMail(fresh.email, `ParseFlow 积分即将到期提醒（${a.days} 天）`,
-          `您好 ${fresh.username}，您有 ${a.amount} 积分将在 ${a.days} 天内到期（${new Date(a.expireAt).toLocaleString('zh-CN')}），来源：${a.sources.join('、')}。请及时使用。`
-        ).catch(() => {});
+        const mail = creditExpiryMail({
+          username: fresh.username, amount: a.amount, days: a.days,
+          expireAtText: new Date(a.expireAt).toLocaleString('zh-CN', { hour12: false }),
+          sources: a.sources,
+        });
+        void sendMail(fresh.email, mail.subject, mail.text, { html: mail.html }).catch(() => {});
       }
     }
     const plans = (billing().plans || []).filter((p) => p.enabled !== false);
@@ -459,9 +463,10 @@ export async function handleUserApi(req, res, url) {
           if (k.alertedDay !== today) {
             updateKey(k.id, { alertedDay: today });
             if (smtpConfig().enabled && user.email) {
-              void sendMail(user.email, `ParseFlow API Key 用量告警（${pct}%）`,
-                `您好 ${user.username}，密钥「${k.name}」今日已调用 ${used}/${k.dailyLimit} 次（${pct}%），请注意配额。`
-              ).catch(() => {});
+              const mail = keyUsageAlertMail({
+                username: user.username, keyName: k.name, used, limit: Number(k.dailyLimit), pct,
+              });
+              void sendMail(user.email, mail.subject, mail.text, { html: mail.html }).catch(() => {});
             }
           }
         }

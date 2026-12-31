@@ -223,22 +223,43 @@ class SmtpClient {
     throw new Error(`${lastErr?.message || 'SMTP 认证失败'}${hint}`);
   }
 
-  async sendMail(to, subject, text) {
+  async sendMail(to, subject, text, { html = '' } = {}) {
     const fromHeader = this.cfg.from.includes('<') ? this.cfg.from : `${encodeMime(this.cfg.fromName)} <${this.cfg.from}>`;
-    const encodedBody = Buffer.from(String(text), 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n');
+    const b64 = (s) => Buffer.from(String(s || ''), 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n');
     const domain = String(this.cfg.from).split('@')[1] || 'parseflow.local';
-    const headers = [
+    const baseHeaders = [
       `Date: ${new Date().toUTCString()}`,
       `From: ${fromHeader}`,
       `To: <${to}>`,
       `Subject: ${encodeMime(subject)}`,
       `Message-ID: <${Date.now()}.${Math.random().toString(36).slice(2)}@${domain}>`,
       'MIME-Version: 1.0',
-      'Content-Type: text/plain; charset=UTF-8',
-      'Content-Transfer-Encoding: base64',
-      '',
+      'X-Mailer: ParseFlow Mailer',
     ];
-    const mail = headers.join('\r\n') + '\r\n' + encodedBody + '\r\n.';
+    let headers;
+    let body;
+    if (html) {
+      // 同时提供纯文本与 HTML，邮件客户端优先显示美化后的 HTML
+      const boundary = `----=_PF_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+      headers = [...baseHeaders, `Content-Type: multipart/alternative; boundary="${boundary}"`, ''];
+      body = [
+        `--${boundary}`,
+        'Content-Type: text/plain; charset=UTF-8',
+        'Content-Transfer-Encoding: base64',
+        '',
+        b64(text),
+        `--${boundary}`,
+        'Content-Type: text/html; charset=UTF-8',
+        'Content-Transfer-Encoding: base64',
+        '',
+        b64(html),
+        `--${boundary}--`,
+      ].join('\r\n');
+    } else {
+      headers = [...baseHeaders, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', ''];
+      body = b64(text);
+    }
+    const mail = headers.join('\r\n') + '\r\n' + body + '\r\n.';
     await this.cmd('MAIL FROM:<' + this.cfg.from + '>', 250);
     // 兼容部分服务器 RCPT 返回 251
     this.socket.write(`RCPT TO:<${to}>\r\n`);
@@ -258,7 +279,7 @@ class SmtpClient {
   }
 }
 
-export async function sendMail(to, subject, text) {
+export async function sendMail(to, subject, text, options = {}) {
   const cfg = smtpConfig();
   if (!cfg.enabled) {
     throw Object.assign(new Error('邮件服务未配置：请在 .env 中填写 SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM'), { status: 503 });
@@ -269,7 +290,7 @@ export async function sendMail(to, subject, text) {
   try {
     await client.connect();
     await client.auth();
-    await client.sendMail(recipient, subject, text);
+    await client.sendMail(recipient, subject, text, options);
   } finally {
     client.close();
   }

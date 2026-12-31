@@ -813,6 +813,7 @@ export function db() {
 
 let idxUserById = new Map();
 let idxUserByName = new Map();
+let idxUserByEmail = new Map();
 let idxUserByNo = new Map();
 let idxKeyByIndex = new Map();
 let idxKeyById = new Map();
@@ -821,6 +822,7 @@ let idxKeyByNo = new Map();
 function buildIndexes(d) {
   idxUserById = new Map();
   idxUserByName = new Map();
+  idxUserByEmail = new Map();
   idxUserByNo = new Map();
   idxKeyByIndex = new Map();
   idxKeyById = new Map();
@@ -828,6 +830,10 @@ function buildIndexes(d) {
   for (const u of d.users || []) {
     if (u.id) idxUserById.set(u.id, u);
     if (u.username) idxUserByName.set(String(u.username).toLowerCase(), u);
+    if (u.email) {
+      const mail = String(u.email).trim().toLowerCase();
+      if (mail && !idxUserByEmail.has(mail)) idxUserByEmail.set(mail, u);
+    }
     if (Number.isInteger(u.no) && u.no >= 1) idxUserByNo.set(u.no, u);
   }
   for (const k of d.keys || []) {
@@ -1037,6 +1043,17 @@ export function getUserByName(username) {
   return idxUserByName.get(name) || null;
 }
 
+/** 按注册邮箱查询（邮箱全局唯一，忽略大小写与首尾空格） */
+export function getUserByEmail(email) {
+  db();
+  const mail = String(email || '').trim().toLowerCase();
+  if (!mail) return null;
+  const hit = idxUserByEmail.get(mail);
+  if (hit && String(hit.email || '').trim().toLowerCase() === mail) return hit;
+  rebuildIndexes();
+  return idxUserByEmail.get(mail) || null;
+}
+
 /* ───────────── 用户邀请码 ───────────── */
 
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1085,6 +1102,10 @@ export function createUser({ username, password, role = 'user', email = '', emai
   if (getUserByName(clean)) {
     throw Object.assign(new Error('用户名已存在'), { status: 409 });
   }
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (cleanEmail && getUserByEmail(cleanEmail)) {
+    throw Object.assign(new Error('该邮箱已注册，请直接登录或使用找回密码'), { status: 409 });
+  }
   const { salt, hash } = hashSecret(password);
   const usedUids = new Set(d.users.map((u) => String(u.uid || '')));
   const no = Math.max(2, Number(d.nextUserNo) || 2);
@@ -1096,7 +1117,7 @@ export function createUser({ username, password, role = 'user', email = '', emai
     passwordSalt: salt,
     passwordHash: hash,
     role,
-    email: String(email || '').trim().toLowerCase(),
+    email: cleanEmail,
     emailVerified: Boolean(emailVerified),
     totpSecret: '',
     totpEnabled: false,
@@ -1134,17 +1155,29 @@ export function updateUser(id, patch) {
   const d = db();
   const hit = d.users.find((u) => u.id === id);
   if (!hit) return null;
+  let identityChanged = false;
   for (const [k, v] of Object.entries(patch)) {
     if (k === 'password' && v) {
       const { salt, hash } = hashSecret(v);
       hit.passwordSalt = salt;
       hit.passwordHash = hash;
+    } else if (k === 'email') {
+      const mail = String(v || '').trim().toLowerCase();
+      if (mail) {
+        const owner = getUserByEmail(mail);
+        if (owner && owner.id !== id) {
+          throw Object.assign(new Error('该邮箱已被其他账号使用'), { status: 409 });
+        }
+      }
+      if (mail !== String(hit.email || '').toLowerCase()) identityChanged = true;
+      hit.email = mail;
     } else if (k !== 'password' && k !== 'id' && k !== 'role' && k !== 'username') {
       hit[k] = v;
     }
   }
   markDirty('users', hit);
   saveDb();
+  if (identityChanged) rebuildIndexes();
   return hit;
 }
 

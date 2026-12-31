@@ -5,7 +5,10 @@ import { getServerSecret, getUserById } from './store.mjs';
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
 export function signSessionToken(userId) {
-  const payload = Buffer.from(JSON.stringify({ uid: userId, exp: Date.now() + TOKEN_TTL_MS })).toString('base64url');
+  const user = getUserById(userId);
+  const payload = Buffer.from(JSON.stringify({
+    uid: userId, exp: Date.now() + TOKEN_TTL_MS, pv: Number(user?.passwordChangedAt || 0),
+  })).toString('base64url');
   const sig = createHmac('sha256', getServerSecret()).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
@@ -23,7 +26,10 @@ export function verifySessionToken(token) {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     if (!Number.isFinite(data.exp) || data.exp <= Date.now()) return null;
     const user = getUserById(data.uid);
-    return user?.enabled ? user : null;
+    if (!user?.enabled) return null;
+    // 密码重置后旧会话立即失效，必须用新密码重新登录
+    if (Number(user.passwordChangedAt || 0) && Number(data.pv || 0) !== Number(user.passwordChangedAt)) return null;
+    return user;
   } catch {
     return null;
   }
