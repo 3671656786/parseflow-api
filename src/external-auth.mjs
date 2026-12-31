@@ -385,6 +385,7 @@ export function pollAuthRequest(clientId, deviceCode, { clientSecret = '', ip = 
       note: `device-auth app=${r.clientId} rq=${r.id.slice(0, 10)}`,
     });
     const sessionToken = signSessionToken(user.id);
+    const sessionTokenHash = sha256(sessionToken); // 吊销授权时据此让该 Token 立即失效
     const grant = {
       id: 'gr_' + randomBytes(8).toString('hex'),
       appId: r.appId,
@@ -399,6 +400,7 @@ export function pollAuthRequest(clientId, deviceCode, { clientSecret = '', ip = 
       createdAt: now,
       lastUsedAt: now,
       revokedAt: 0,
+      tokenHash: sessionTokenHash,
       creditsCost: charged,
       freeCharge: chargeCost === 0,
       dailyFree: chargeCost === 0 && pricing.freeReason === 'daily',
@@ -517,7 +519,17 @@ export function verifyTokenForApp(clientId, clientSecret, token) {
   verifyExternalApp(clientId, clientSecret);
   const user = verifySessionToken(String(token || '').trim());
   if (!user) return { ok: false, valid: false };
+  // 吊销的授权：其签发的会话 Token 立即失效（即使 HMAC 本身未过期）
+  if (isExternalTokenRevoked(user.id, token)) return { ok: false, valid: false, revoked: true };
   return { ok: true, valid: true, userId: user.id, uid: user.uid || '', username: user.username };
+}
+
+/** 该会话 Token 是否属于已吊销/已删除应用的外部授权（供 verify 与云端存储鉴权调用） */
+export function isExternalTokenRevoked(userId, token) {
+  if (!userId || !token) return false;
+  const want = sha256(String(token));
+  const data = read();
+  return data.grants.some((g) => g.userId === userId && g.tokenHash === want && g.revokedAt);
 }
 
 /* ───────────── 云端 KV 存储（按用户隔离的命名空间文档，供 /api/cloud/* 适配器转发） ─────────────

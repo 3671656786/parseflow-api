@@ -945,6 +945,10 @@ test('外部应用设备授权与云端 KV 存储', async () => {
   assert.equal(revoke.status, 200);
   const keyAfter = await req('/api/v1/media/audio', { method: 'POST', key: pd.apiKey.secret, body: { text: 'https://www.bilibili.com/video/BV1xx411c7mD', sandbox: true } });
   assert.equal(keyAfter.status, 403, '吊销后专用 Key 应失效');
+  const verifyAfter = await req('/api/external-auth/token/verify', { method: 'POST', body: { clientId: pubApp.clientId, token: pd.sessionToken } });
+  assert.equal(verifyAfter.status, 401, '吊销后其签发的会话 Token 校验应失败');
+  const cloudAfter = await req('/api/external-auth/cloud/sessions', { token: pd.sessionToken, headers: { 'X-Client-Id': pubApp.clientId } });
+  assert.equal(cloudAfter.status, 401, '吊销后会话 Token 访问云端存储应 401');
 
   // 吊销后再次授权：关闭每日免费后按 externalAuthCost（默认 100）扣费
   const setFree0 = await req('/admin/api/settings', { method: 'POST', token: adminToken, body: { externalAuthFreePerDay: 0 } });
@@ -1003,4 +1007,6 @@ test('外部应用设备授权与云端 KV 存储', async () => {
   assert.equal(delApp.status, 200);
   const key2After = await req('/api/v1/media/audio', { method: 'POST', key: apiKey2, body: { text: 'https://www.bilibili.com/video/BV1xx411c7mD', sandbox: true } });
   assert.equal(key2After.status, 403, '删除应用应吊销其全部授权');
+  const cloudToken2 = await req('/api/external-auth/cloud/sessions', { token: token2, headers: { 'X-Client-Id': confApp.clientId, 'X-Client-Secret': confSecret } });
+  assert.ok([401, 404].includes(cloudToken2.status), `删除应用后其签发的会话 Token 应立即失效（应用已删返回 404）：${cloudToken2.status}`);
 });

@@ -10,7 +10,7 @@ import { extractBearer, verifySessionToken } from '../auth.mjs';
 import { takeRateToken } from '../rate-limit.mjs';
 import { getSettings } from '../store.mjs';
 import {
-  verifyExternalApp, createAuthRequest, pollAuthRequest, verifyTokenForApp,
+  verifyExternalApp, createAuthRequest, pollAuthRequest, verifyTokenForApp, isExternalTokenRevoked,
   cloudList, cloudGet, cloudPut, cloudDelete, cloudDeleteNs,
 } from '../external-auth.mjs';
 
@@ -105,6 +105,7 @@ export async function handleExternalAuthApi(req, res, url) {
     }
     const user = verifySessionToken(token);
     if (!user) return fail(401, 40101, '会话 Token 无效或已过期，请重新登录');
+    if (isExternalTokenRevoked(user.id, token)) return fail(401, 40111, '该授权已被吊销，对应会话 Token 已失效，请重新登录');
     const [, ns, key] = cloudMatch;
     try {
       if (method === 'GET' && !key) {
