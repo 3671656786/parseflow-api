@@ -808,7 +808,10 @@ async function refreshState() {
   void loadExtras();
 }
 
+let loadExtrasSeq = 0;
 async function loadExtras() {
+  // 竞态保护：仅允许最新一次 loadExtras 落库并重绘，避免旧请求后完成覆盖新数据（如确认授权后的记录刷新）
+  const seq = ++loadExtrasSeq;
   const h = await api('/health').catch(() => null);
   if (h?.ok) { state.health = h.data; updateServiceUptime(); }
   if (state.user && (PAGE === 'user' || PAGE === 'admin')) {
@@ -841,6 +844,7 @@ async function loadExtras() {
       if (results[i]?.ok) state.userExtras[specs[i][1]] = results[i].data;
     }
   }
+  if (seq !== loadExtrasSeq) return; // 已有更新的加载，放弃本次旧结果
   renderView();
 }
 
@@ -4145,6 +4149,10 @@ document.addEventListener('click', async (e) => {
     if (!res.ok) return toast(res.message || '操作失败', true);
     toast(approve ? `已授权，外部应用轮询后即可换取凭据${pd?.authCost > 0 ? `（已扣 ${fmtNum(pd.authCost)} 积分）` : ''}` : '已拒绝该授权请求');
     state.extAuthPending = null;
+    // 授权记录在外部应用轮询换取时才生成：自动延迟刷新几次，无需手动刷新页面
+    for (const delay of [2500, 5000, 9000, 15000]) {
+      setTimeout(() => { if (state.userTab === 'extauth' && state.user) void loadExtras(); }, delay);
+    }
     return refreshState();
   }
   if (action === 'revoke-extauth') {
