@@ -1580,6 +1580,7 @@ const EN_PHRASES = [
   ["留空表示公开访问", "Leave blank for public access"],
   ["留空不启用回调", "Leave blank to disable callbacks"],
   ["全部正向积分来源", "All positive credit sources"],
+  ["API Key 含非法字符（可能复制到的是掩码），请粘贴完整密钥", "API Key contains invalid characters (a masked key?). Paste the full key"],
 ];
 
 

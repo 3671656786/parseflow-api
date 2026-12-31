@@ -145,7 +145,9 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, payload);
     }
     if (p.startsWith('/s/') && (req.method === 'GET' || req.method === 'POST')) {
-      const code = decodeURIComponent(p.slice(3)).replace(/\/+$/, '');
+      let code = p.slice(3);
+      try { code = decodeURIComponent(code); } catch { /* 非法百分号编码时保留原值 */ }
+      code = code.replace(/\/+$/, '');
       const cookieName = shareCookieName(code);
       let cookieVal = '';
       for (const part of String(req.headers.cookie || '').split(';')) {
@@ -200,7 +202,13 @@ const server = http.createServer(async (req, res) => {
       const share = r.share;
       const base = baseUrlOf(req);
       const target = share.url || `${base}${share.path}`;
-      const page = renderSharePage({ ...share, views: share.views }, { baseUrl: base, qrSvgText: qrSvg(target, { pixelSize: 220 }) });
+      // 二维码优先编码直链；直链超过二维码容量时回退为短链，均失败则不内嵌二维码，页面仍可正常打开
+      let qrText = '';
+      let qrTip = '扫码打开直链';
+      try { qrText = qrSvg(target, { pixelSize: 220 }); } catch {
+        try { qrText = qrSvg(`${base}${share.path}`, { pixelSize: 220 }); qrTip = '扫码打开分享页'; } catch { /* 不内嵌二维码 */ }
+      }
+      const page = renderSharePage({ ...share, views: share.views }, { baseUrl: base, qrSvgText: qrText, qrTip });
       res.writeHead(200, htmlHeaders);
       return res.end(page);
     }
@@ -214,7 +222,14 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, st, { code: st === 410 ? 41001 : 40401, message: r.message, requestId: requestId(), data: null });
         }
         const target = r.share.url || `${baseUrlOf(req)}${r.share.path}`;
-        const svg = qrSvg(target, { pixelSize: Math.min(600, Math.max(120, Number(url.searchParams.get('size')) || 220)) });
+        const qrSize = { pixelSize: Math.min(600, Math.max(120, Number(url.searchParams.get('size')) || 220)) };
+        // 直链过长时回退为分享短链；仍失败才返回错误（正常情况不会发生）
+        let svg = '';
+        try { svg = qrSvg(target, qrSize); } catch {
+          try { svg = qrSvg(`${baseUrlOf(req)}/s/${m[1]}`, qrSize); } catch {
+            return sendJson(res, 400, { code: 40001, message: '分享链接过长，无法生成二维码', requestId: requestId(), data: null });
+          }
+        }
         return sendCached(req, res, 200, 'image/svg+xml; charset=utf-8', Buffer.from(svg, 'utf8'), 'public, max-age=3600');
       }
       if (req.method !== 'GET') return sendJson(res, 405, { code: 40501, message: '仅支持 GET', requestId: requestId(), data: null });

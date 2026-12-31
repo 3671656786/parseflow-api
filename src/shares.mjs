@@ -469,7 +469,7 @@ function esc(v) {
 }
 
 /** 公开分享页 HTML（服务端渲染，含标题、封面、直链、二维码与有效期提示） */
-export function renderSharePage(share, { baseUrl = '', qrSvgText = '', notice = '', noticeDesc = '' } = {}) {
+export function renderSharePage(share, { baseUrl = '', qrSvgText = '', qrTip = '扫码打开直链', notice = '', noticeDesc = '' } = {}) {
   const url = share.url || '';
   const expired = Boolean(share.expiresAt && share.expiresAt <= Date.now());
   const expireText = share.expiresAt ? new Date(share.expiresAt).toLocaleString('zh-CN', { hour12: false }) : '永久有效';
@@ -483,7 +483,7 @@ export function renderSharePage(share, { baseUrl = '', qrSvgText = '', notice = 
     ? `<div class="imgs">${share.images.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer"><img src="${esc(u)}" alt="图集" loading="lazy" referrerpolicy="no-referrer" /></a>`).join('')}</div>`
     : '';
   const descHtml = share.description ? `<p class="desc">${esc(share.description.slice(0, 300))}</p>` : '';
-  const qrHtml = qrSvgText ? `<div class="qr">${qrSvgText}<div class="qr-tip">扫码打开直链</div></div>` : '';
+  const qrHtml = qrSvgText ? `<div class="qr">${qrSvgText}<div class="qr-tip">${esc(qrTip)}</div></div>` : '';
   const viewsText = share.maxViews ? `${Number(share.views) || 1} / ${share.maxViews} 次` : `${Number(share.views) || 1} 次`;
   const body = notice
     ? `<div class="card"><h1>${esc(notice)}</h1><p class="desc">${esc(noticeDesc || '')}</p></div>`

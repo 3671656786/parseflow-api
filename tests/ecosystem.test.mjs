@@ -656,6 +656,34 @@ test('解析结果短链分享：创建、公开分享页、二维码 SVG 与删
   await req(`/api/user/shares/${apiShare.json.data.code}`, { method: 'DELETE', token: buyer.token });
 });
 
+test('超长直链分享：页面与二维码不因二维码容量溢出而 500', async () => {
+  const buyer = users.buyer;
+  const longUrl = `https://www.douyin.com/video/${'7'.repeat(30)}?utm_source=${'x'.repeat(200)}&from=share`;
+  assert.ok(Buffer.byteLength(longUrl) > 230, '测试直链应超过二维码容量');
+  const created = await req('/api/user/shares', {
+    method: 'POST', token: buyer.token,
+    body: { data: { title: 'Long URL Share', videoUrl: longUrl, description: 'long url' }, expiresInHours: 24 },
+  });
+  assert.equal(created.status, 200, created.text.slice(0, 200));
+  const code = created.json.data.share.code;
+
+  const page = await fetch(`${BASE}/s/${code}`);
+  assert.equal(page.status, 200, '超长直链分享页应正常渲染而非 500');
+  const html = await page.text();
+  assert.ok(html.includes('Long URL Share'), '分享页应包含标题');
+  assert.ok(!html.includes('"code": 50000'), '不应返回内部错误 JSON');
+
+  const qr = await fetch(`${BASE}/api/share/${code}/qr.svg?size=160`);
+  assert.equal(qr.status, 200, '二维码应回退编码短链而非报错');
+  assert.ok((await qr.text()).includes('<svg'));
+
+  const api = await req(`/api/share/${code}`);
+  assert.equal(api.status, 200);
+  assert.equal(api.json.data.code, code);
+
+  await req(`/api/user/shares/${code}`, { method: 'DELETE', token: buyer.token });
+});
+
 test('短链分享保护：访问密码、浏览上限与二维码不计浏览', async () => {
   const buyer = users.buyer;
   const created = await req('/api/user/shares', {

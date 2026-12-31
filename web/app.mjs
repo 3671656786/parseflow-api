@@ -72,6 +72,11 @@ const state = {
 function esc(v) {
   return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+/** 浏览器 fetch 的请求头只接受 ISO-8859-1 字符；掩码密钥（含 •）等非 Latin1 值不能直接作为请求头发送 */
+function safeHeaderValue(v) {
+  const s = String(v ?? '');
+  return s.length > 0 && !s.includes('•') && [...s].every((ch) => ch.charCodeAt(0) <= 0xff);
+}
 function fmtTime(ts) {
   if (!ts) return '—';
   return new Date(ts).toLocaleString('zh-CN', { hour12: false });
@@ -2970,7 +2975,7 @@ function renderOpenApiTab() {
   const current = state.openapiOp ? ops.find((o) => o.operationId === state.openapiOp) : null;
   const tags = [...new Set(ops.map((o) => (o.op.tags || ['开放接口'])[0]))];
   const webhooks = Object.entries(spec.webhooks || {});
-  const key = state.selectedKey || state.userState?.keys?.find((k) => k.enabled)?.mask || '';
+  const key = safeHeaderValue(state.selectedKey) ? state.selectedKey : '';
   let debug = '';
   if (current) {
     const params = (current.op.parameters || []).filter((p) => !(p.in === 'header' && p.name === 'X-Sandbox'));
@@ -3725,6 +3730,7 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'docs-try') {
     const k = $('#tryKey')?.value.trim();
+    if (k && !safeHeaderValue(k)) return toast('API Key 含非法字符（可能复制到的是掩码），请粘贴完整密钥', true);
     const base = state.userState?.baseUrl || location.origin;
     const apiSel = $('#tryApi')?.value || 'media.parse';
     const sandbox = Boolean($('#trySandbox')?.checked);
@@ -4753,6 +4759,7 @@ document.addEventListener('click', async (e) => {
     const base = ($('#oaBase')?.value || '').trim().replace(/\/+$/, '');
     if (!/^https?:\/\//i.test(base)) return toast('请输入合法的服务器地址', true);
     const key = $('#oaKey')?.value.trim() || '';
+    if (key && !safeHeaderValue(key)) return toast('API Key 含非法字符（可能复制到的是掩码），请粘贴完整密钥', true);
     const sandbox = Boolean($('#oaSandbox')?.checked);
     state.openapiSandbox = sandbox;
     let path = cur.path;
@@ -4766,7 +4773,10 @@ document.addEventListener('click', async (e) => {
       if (!v) return;
       if (inp.dataset.paramIn === 'path') path = path.replace(`{${name}}`, encodeURIComponent(v));
       else if (inp.dataset.paramIn === 'query') qs.set(name, v);
-      else headers[name] = v;
+      else {
+        if (!safeHeaderValue(name) || !safeHeaderValue(v)) return toast(`请求头 ${name} 含非 ISO-8859-1 字符，请修改后重试`, true);
+        headers[name] = v;
+      }
     });
     const url = base + path + (qs.toString() ? `?${qs}` : '');
     const options = { method: cur.method, headers };
