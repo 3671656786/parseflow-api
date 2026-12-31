@@ -34,6 +34,7 @@ const AUTO_MERGE_KEYS = new Set([
   'REMOTE_BACKUP_TYPE', 'REMOTE_BACKUP_DIR', 'REMOTE_BACKUP_URL', 'REMOTE_BACKUP_USER',
   'REMOTE_BACKUP_PASS', 'REMOTE_BACKUP_BUCKET', 'REMOTE_BACKUP_REGION', 'REMOTE_BACKUP_KEY',
   'REMOTE_BACKUP_PORT', 'REMOTE_BACKUP_PREFIX', 'REMOTE_BACKUP_TIMEOUT_MS',
+  'SQLITE_ENABLED', 'SQLITE_FILE', 'SQLITE_RETENTION_DAYS',
 ]);
 export function ensureEnvKeys(envPath = path.join(ROOT, '.env'), example = path.join(ROOT, '.env.example')) {
   if (!fs.existsSync(envPath) || !fs.existsSync(example)) return [];
@@ -102,7 +103,7 @@ export const DATA_DIR = process.env.API_PLATFORM_DATA_DIR
 export const LOG_DIR = (process.env.API_PLATFORM_LOG_DIR || process.env.PM2_LOG_DIR)
   ? path.resolve(process.env.API_PLATFORM_LOG_DIR || process.env.PM2_LOG_DIR)
   : path.join(ROOT, 'logs');
-export const VERSION = '1.4.2';
+export const VERSION = '1.4.3';
 
 const FILE_CONFIG = (() => {
   try {

@@ -11,7 +11,7 @@ process.env.API_PLATFORM_DATA_DIR = TMP;
 const store = await import('../src/store.mjs');
 const billing = await import('../src/billing.mjs');
 const app = fs.readFileSync(path.join(ROOT, 'web', 'app.mjs'), 'utf8');
-test.after(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
+test.after(async () => { try { (await import('../src/sqlite.mjs')).closeArchive(); } catch { /* ignore */ } fs.rmSync(TMP, { recursive: true, force: true }); });
 
 test('后台可视化有效期配置生效：修改后按新天数入账', () => {
   const u = store.createUser({ username: 'ttl_user', password: 'pass123456' });

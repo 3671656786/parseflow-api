@@ -100,7 +100,7 @@ export function zipBundle(dest, { files = [], roots = [] } = {}) {
         const st = fs.statSync(full);
         const entryName = [rel, name].filter(Boolean).join('/');
         if (st.isDirectory()) walk(full, entryName);
-        else if (st.isFile() && !name.endsWith('.tmp') && name !== 'Cargo.lock') {
+        else if (st.isFile() && !name.endsWith('.tmp') && name !== 'Cargo.lock' && !/\.(exe|o|obj|dll|pdb)$/i.test(name)) {
           entries.push({ name: entryName, data: fs.readFileSync(full) });
         }
       }

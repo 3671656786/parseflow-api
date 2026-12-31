@@ -16,7 +16,7 @@
 - 🔗 **多平台解析**：内置 8 平台（B站 / 抖音 / 今日头条 / 小红书 / 快手 / TikTok / X / Telegram）+ 本地扩展 42 平台（**按官方 `ucmao/media-parser` Python 版逐平台移植为 TS/JS**：185 域名官方识别目录、短链解析、官方字段语义）
 - 🧩 **支持含链接文本**：`text` 参数直接吃整段中文分享文案，自动提取链接
 - 🛡️ **完整运营 SaaS**：前台体验页、用户中心、管理后台、注册登录、API Key、积分扣费、三级 QPS 限流、调用日志
-- 📚 **API 文档与示例**：网站内置完整文档与在线调试，附带 Python / JavaScript / TypeScript / PHP / Rust / Java 六语言完整可运行示例 + cURL
+- 📚 **API 文档与示例**：网站内置完整文档与在线调试，附带 Python / JavaScript / TypeScript / PHP / Rust / Java / C++ 七语言完整可运行示例 + cURL
 - ▶️ **前端在线观看**：解析结果页直接播放（浏览器直连 CDN，流量不经过本站服务器）；B 站用官方嵌入播放器，其它平台直连；防盗链 403 直链可用 `examples/nodejs/local-player-proxy.mjs` 本机代理观看/下载
 - ⬇️ **浏览器直连下载 + 原有代理**：解析结果提供「浏览器直连下载」——浏览器直接向 CDN 发起下载，**不消耗服务器流量**，按文件大小收取 **0.1 积分/MB** 服务费；同时保留原有「代理下载」——服务器中转、按实际流量 1 积分/MB 实时扣费，支持多线程、断点续传与失败只扣已消耗；检测到防盗链（Referer 校验）时自动切换代理下载，保证可下载
 - 📧 **邮箱唯一与找回密码**：一个邮箱仅可注册一个账号（忽略大小写与首尾空格）；登录弹窗支持「忘记密码？」通过邮箱验证码重置密码，重置后旧会话立即失效；验证码 / 找回密码 / 积分到期提醒 / Key 用量告警 / SMTP 测试邮件统一使用品牌化 HTML 模板并带纯文本回退
@@ -25,6 +25,7 @@
 - 🌏 **跨系统与反代**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真实 IP 识别（防伪造）
 - 📦 **完整运营能力**：批量解析队列、直链诊断（零流量代理）、OpenAPI / Postman / SDK、套餐与积分流水、Webhook 回调、统计看板、Key 精细化权限、热点缓存与并发控制、定时监控、自愿开启的 2FA 与审计、注册邮箱验证码
 - 💾 **远程自动备份**：每天凌晨 04:00 自动备份 1 次（时间/保留份数可改，默认保留 14 份），支持远端目录 / WebDAV / S3 兼容存储 / SSH 密钥同步，后台可一键测试与修改
+- 🗄️ **SQLite 历史归档（可选，默认开启）**：调用日志 / 积分流水 / 审计完整历史旁路归档到 `data/core/archive.db`（Node 22.5+ 内置零依赖），主存储保持权威、保留策略不变；批量异步写入不影响解析性能，Node 版本过低或出错自动禁用降级，备份前自动合并 WAL
 - 🚀 **可选 Redis 统一加速（总开关 `OTP_REDIS_ENABLED`）**：开启后验证码、解析结果热点缓存、QPS/限流计数、登录会话（登出/失效即时生效）、批量任务队列与实时排行榜全部接入 Redis 并在多实例间共享；默认关闭使用本地实现，Redis 临时不可用自动熔断并回退本地，不影响正常使用
 - 🗂️ **用户隔离与分类分片存储**：`data/` 按 core / users / apikeys / logs / runtime / backup 分类；每个用户拥有独立专属文件夹 `users/homes/<userId>/`，其 API Key（每 100 个一组）、个人日志与积分流水互不共用，管理员可全局查看；旧路径自动平滑迁移且保持兼容
 - 📖 **站内教程**：7 篇简体/繁體教程 + 2 篇英文教程（含 Java/Rust 接入指南），网站「使用教程」页直接阅读
@@ -69,7 +70,7 @@
 | `src/server/` | 开放接口 / 认证 / 用户中心 / 管理后台 |
 | `web/` | 前台体验页 / API 文档 / 用户中心 / 管理后台 |
 | `integrations/kakake-plugin/` | 咔咔珂插件适配（ESM JS） |
-| `examples/` | Python / JavaScript / TypeScript / PHP / Rust / Java / cURL 六语言示例 |
+| `examples/` | Python / JavaScript / TypeScript / PHP / Rust / Java / C++ / cURL 七语言示例 |
 | `scripts/` | `control.js`（控制中心）、`menu.js`、`register-cli.sh` |
 | `install.bat` / `install.sh` | Windows / Linux 一键安装（自动下载依赖 + 启动） |
 | `onekey.bat` / `onekey.sh` | Windows / Linux 一键运维菜单 |
@@ -136,6 +137,8 @@ sudo bash scripts/register-cli.sh /opt/parseflow-api
 
 **远程自动备份**：默认每天 04:00 自动备份 1 次并保留最新 14 份（可在「管理后台 → 系统维护 → 远程自动备份」或 `.env` 修改 `BACKUP_TIME`、`BACKUP_MAX_COUNT`、`REMOTE_BACKUP_*`）；远端支持 `dir` / `webdav` / `s3` / `ssh`，默认仅本地。2FA 为自愿开启，平台不强制启用。
 
+**SQLite 历史归档**：全站调用日志、积分流水、审计记录在本地 JSON 保留策略之外，完整历史旁路写入 `data/core/archive.db`（Node 22.5+ 内置 `node:sqlite`，无第三方依赖；SQLITE_ENABLED 默认 true，Node 版本过低自动禁用）。查询走管理后台 `GET /admin/api/archive`（统计）与 `GET /admin/api/archive/query?table=calls|ledger|audit&userId=&from=&to=&limit=`（全参数化防注入），`POST /admin/api/archive/prune` 手动清理；`SQLITE_RETENTION_DAYS` 设为正数时每 6 小时自动清理过期数据，0 为永久保留。写入为 2 秒批量异步，失败自动禁用不影响 API；备份前自动 checkpoint 合并 WAL，`archive.db` 随 `data/` 一起备份。
+
 **可选 Redis 加速**：在 `.env` 设置 `OTP_REDIS_ENABLED=true` 并配置 `REDIS_URL`（如 `redis://:密码@127.0.0.1:6379/0`）后，以下功能共用这一个总开关与同一连接：① 验证码与发码节流；② 解析结果热点缓存（5 分钟，多实例共享）；③ QPS/限流计数（全局/用户/Key/单日额度）；④ 登录会话（服务端会话白名单，登出/注销立即失效）；⑤ 批量解析任务队列（Redis 队列 + worker）；⑥ 实时排行榜（3 秒短缓存并随日志写入失效）。Redis 连接失败会自动熔断 15 秒并回退本地实现；未配置 Redis 时保持原有零依赖行为，无需安装 Redis。
 
 ---
@@ -178,7 +181,7 @@ curl -X POST https://api.xiaoqirui.top/api/v1/media/parse \
 
 错误码：`40001/40002/40003` 参数错误 · `40101` 密钥无效 · `40301–40304` 禁用/积分不足/黑名单 · `42201–42203` 解析失败 · `42901–42903` 三级限流 · `50300` 总开关关闭。
 
-## 六语言调用示例（均可直接复制运行、已实测通过）
+## 七语言调用示例（均可直接复制运行、已实测通过）
 
 | 语言 | 文件 | 运行命令 |
 | --- | --- | --- |
@@ -188,8 +191,9 @@ curl -X POST https://api.xiaoqirui.top/api/v1/media/parse \
 | PHP | `examples/php/parse.php` | `php examples/php/parse.php "链接"` |
 | Rust | `examples/rust/src/main.rs` | `cargo run --manifest-path examples/rust/Cargo.toml -- "链接"` |
 | Java | `examples/java/ParseFlowClient.java` | `javac examples/java/ParseFlowClient.java && java -cp examples/java ParseFlowClient "链接"` |
+| C++ 17 | `examples/cpp/parse.cpp` | `cd examples/cpp && make && ./parseflow-parse "链接"` |
 
-统一设置 `API_BASE_URL=https://api.xiaoqirui.top` 与 `API_KEY=apk_你的密钥`；网站「API 文档 → 完整示例」也提供六语言完整代码一键复制，并支持 `/sdk/{nodejs|typescript|php|java|rust}` 单文件下载。详见 `使用教程/03-Java与Rust接入.md`。
+统一设置 `API_BASE_URL=https://api.xiaoqirui.top` 与 `API_KEY=apk_你的密钥`；网站「API 文档 → 完整示例」也提供七语言完整代码一键复制，并支持 `/sdk/{nodejs|typescript|php|java|rust|cpp}` 单文件下载。详见 `使用教程/03-Java与Rust接入.md`。
 
 ## 咔咔珂（kakake）插件适配
 

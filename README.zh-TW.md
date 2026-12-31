@@ -14,7 +14,7 @@
 - 🔗 **多平台解析**：內建 8 平台（嗶哩嗶哩 / 抖音 / 今日頭條 / 小紅書 / 快手 / TikTok / X / Telegram）＋ 本地擴充 42 平台（**依官方 `ucmao/media-parser` Python 版逐平台移植為 TS/JS**：185 網域官方辨識目錄、短鏈解析、官方欄位語意）
 - 🧩 **支援含連結文字**：`text` 參數可直接傳入整段中文分享文案，自動擷取連結
 - 🛡️ **完整營運 SaaS**：前台體驗頁、使用者中心、管理後台、註冊登入、API Key、積分扣費、三級 QPS 限流、呼叫日誌
-- 📚 **API 文件與範例**：網站內建完整文件與線上除錯，附 Python / JavaScript / TypeScript / PHP / Rust / Java 六語言完整可執行範例 + cURL
+- 📚 **API 文件與範例**：網站內建完整文件與線上除錯，附 Python / JavaScript / TypeScript / PHP / Rust / Java / C++ 七語言完整可執行範例 + cURL
 - ▶️ **前端線上觀看**：解析結果頁直接播放（瀏覽器直連 CDN，流量不經過本站伺服器）；B 站用官方嵌入播放器，其他平台直連；防盜鏈 403 直鏈可用 `examples/nodejs/local-player-proxy.mjs` 本機代理觀看／下載
 - ⬇️ **瀏覽器直連下載 + 原有代理**：解析結果提供「瀏覽器直連下載」——瀏覽器直接向 CDN 發起下載，**不消耗伺服器流量**，依檔案大小收取 **0.1 積分/MB** 服務費；同時保留原有「代理下載」——伺服器中轉、依實際流量 1 積分/MB 即時扣費，支援多執行緒、斷點續傳與失敗只扣已消耗；偵測到防盜鏈（Referer 校驗）時自動切換代理下載，確保可下載
 - 📧 **信箱唯一與找回密碼**：一個信箱僅可註冊一個帳號（忽略大小寫與前後空白）；登入彈窗支援「忘記密碼？」透過信箱驗證碼重設密碼，重設後舊工作階段立即失效；驗證碼／找回密碼／積分到期提醒／Key 用量告警／SMTP 測試郵件統一使用品牌化 HTML 範本並附純文字回退
@@ -24,6 +24,7 @@
 - 🌐 **多語言介面**：網站一鍵切換簡體中文 / 繁體中文 / English，所有介面同步適配
 - 🖥️ **獨立控制台頁面**：`/user` 使用者中心、`/admin` 管理後台各自獨立，左側邊欄工作台＋概覽 KPI、呼叫統計、套餐積分、Webhook、定時任務、快取與 2FA，桌面／平板／手機全適配
 - 💾 **遠端自動備份**：每天凌晨 04:00 自動備份 1 次（時間／保留份數可改，預設保留 14 份），支援遠端目錄／WebDAV／S3 相容儲存／SSH 金鑰同步，後台可一鍵測試與修改；2FA 為自願開啟，不強制啟用
+- 🗄️ **SQLite 歷史歸檔（可選，預設開啟）**：呼叫日誌／積分流水／稽核完整歷史旁路歸檔到 `data/core/archive.db`（Node 22.5+ 內建零依賴），主儲保持權威、保留策略不變；批次非同步寫入不影響解析效能，Node 版本過低或出錯自動停用降級，備份前自動合併 WAL
 - 🚀 **可選 Redis 統一加速（總開關 `OTP_REDIS_ENABLED`）**：開啟後驗證碼、解析結果熱點快取、QPS／限流計數、登入工作階段（登出／失效即時生效）、批次任務佇列與即時排行榜全部接入 Redis 並跨實例共享；預設關閉使用本地實作，Redis 暫時不可用自動熔斷並回退本地，不影響正常使用
 - 🗂️ **使用者隔離與分類分片儲存**：`data/` 依 core／users／apikeys／logs／runtime／backup 分類；每個使用者擁有獨立專屬資料夾 `users/homes/<userId>/`，其 API Key（每 100 個一組）、個人日誌與積分流水的互不共用，管理員仍可全域查看；舊路徑自動平滑遷移且保持相容
 
@@ -61,7 +62,7 @@
 | `src/server/` | 開放介面 / 認證 / 使用者中心 / 管理後台 |
 | `web/` | 前台體驗頁 / API 文件 / 使用者中心 / 管理後台 / `i18n.js` |
 | `integrations/kakake-plugin/` | 咔咔珂外掛適配（ESM JS） |
-| `examples/` | Python / JavaScript / TypeScript / PHP / Rust / Java / cURL 六語言範例 |
+| `examples/` | Python / JavaScript / TypeScript / PHP / Rust / Java / C++ / cURL 七語言範例 |
 | `scripts/` | `control.js`（控制中心）、`menu.js`、`register-cli.sh` |
 | `install.bat` / `install.sh` | Windows / Linux 一鍵安裝（自動下載依賴 + 啟動） |
 | `onekey.bat` / `onekey.sh` | Windows / Linux 一鍵運維選單 |
@@ -128,6 +129,8 @@ sudo bash scripts/register-cli.sh /opt/parseflow-api
 
 **遠端自動備份**：每天 04:00 自動備份 1 次並保留最新 14 份（可在「管理後台 → 系統維護 → 遠端自動備份」或 `.env` 修改 `BACKUP_TIME`、`BACKUP_MAX_COUNT`、`REMOTE_BACKUP_*`）；遠端支援 `dir`／`webdav`／`s3`／`ssh`，預設僅本機。2FA 為自願開啟，平台不強制啟用。
 
+**SQLite 歷史歸檔**：全站呼叫日誌、積分流水、稽核記錄在本機 JSON 保留策略之外，完整歷史旁路寫入 `data/core/archive.db`（Node 22.5+ 內建 `node:sqlite`，無第三方依賴；`SQLITE_ENABLED` 預設 true，Node 版本過低自動停用）。查詢走管理後台 `GET /admin/api/archive`（統計）與 `GET /admin/api/archive/query?table=calls|ledger|audit&userId=&from=&to=&limit=`（全參數化防注入），`POST /admin/api/archive/prune` 手動清理；`SQLITE_RETENTION_DAYS` 設為正數時每 6 小時自動清理過期資料，0 為永久保留。寫入為 2 秒批次非同步，失敗自動停用不影響 API；備份前自動 checkpoint 合併 WAL，`archive.db` 隨 `data/` 一起備份。
+
 **可選 Redis 加速**：在 `.env` 設定 `OTP_REDIS_ENABLED=true` 並配置 `REDIS_URL`（如 `redis://:密碼@127.0.0.1:6379/0`）後，以下功能共用這一個總開關與同一連線：① 驗證碼與發碼節流；② 解析結果熱點快取（5 分鐘，多實例共享）；③ QPS／限流計數（全域／使用者／Key／單日額度）；④ 登入工作階段（伺服器端工作階段白名單，登出／註銷立即失效）；⑤ 批次解析任務佇列（Redis 佇列 + worker）；⑥ 即時排行榜（3 秒短快取並隨日誌寫入失效）。Redis 連線失敗會自動熔斷 15 秒並回退本地實作；未配置 Redis 時維持原有零依賴行為。
 
 ---
@@ -180,8 +183,9 @@ curl -X POST https://api.xiaoqirui.top/api/v1/media/parse \
 | PHP | `examples/php/parse.php` | `php examples/php/parse.php "連結"` |
 | Rust | `examples/rust/src/main.rs` | `cargo run --manifest-path examples/rust/Cargo.toml -- "連結"` |
 | Java | `examples/java/ParseFlowClient.java` | `javac examples/java/ParseFlowClient.java && java -cp examples/java ParseFlowClient "連結"` |
+| C++ 17 | `examples/cpp/parse.cpp` | `cd examples/cpp && make && ./parseflow-parse "連結"` |
 
-統一設定 `API_BASE_URL=https://api.xiaoqirui.top` 與 `API_KEY=apk_你的金鑰`；網站「API 文件 → 完整範例」亦提供六語言完整程式碼一鍵複製，並支援 `/sdk/{nodejs|typescript|php|java|rust}` 單檔下載。詳見 `使用教程/03-Java与Rust接入.md`。
+統一設定 `API_BASE_URL=https://api.xiaoqirui.top` 與 `API_KEY=apk_你的金鑰`；網站「API 文件 → 完整範例」亦提供七語言完整程式碼一鍵複製，並支援 `/sdk/{nodejs|typescript|php|java|rust|cpp}` 單檔下載。詳見 `使用教程/03-Java与Rust接入.md`。
 
 ## 咔咔珂（kakake）外掛適配
 

@@ -12,6 +12,7 @@ const scryptAsync = promisify(scrypt);
 import { DATA_DIR, ensureDataDir, config } from './config.mjs';
 import { recordMetric } from './metrics.mjs';
 import { clearKeyRateLimits } from './rate-limit.mjs';
+import { archiveCall } from './sqlite.mjs';
 import {
   dataPath, legacyPath, resolveReadPath, resolveWritePath,
   ensureDataLayout, ensureUserHomes, userHomeDir, userHomePath, legacyUserLogFile, GROUP_SIZE,
@@ -1870,6 +1871,7 @@ export function appendLog(entry) {
     dirtyUserLogs.add(key);
   }
   logVersion += 1;
+  void archiveCall(entry); // SQLite 旁路归档完整历史（主存储保留策略不变），失败自动禁用不影响主流程
   try { recordMetric(entry); } catch { /* 指标不影响日志 */ }
   markDirty('logs');
   scheduleDbSave();

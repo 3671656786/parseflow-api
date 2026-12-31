@@ -32,6 +32,7 @@ import { normalizeGroups, activeDiscounts, bestDiscount, priceBreakdown } from '
 import { otpBackendInfo, resetRedisClient } from '../otp-store.mjs';
 import { redisAuxInfo, resetAuxRedisClient } from '../redis-aux.mjs';
 import { publicBackupConfig, runAutoBackup, saveBackupConfig, testRemoteBackup, pruneRemoteNow } from '../remote-backup.mjs';
+import { archiveStats, queryArchive, pruneArchive, reloadArchive } from '../sqlite.mjs';
 import { dataLayoutStatus, DIR_CATEGORIES, userHomeDir } from '../data-paths.mjs';
 
 function csvCell(v) {
@@ -390,6 +391,7 @@ export async function handleAdminApi(req, res, url) {
         })(),
         otp: await otpBackendInfo(),
         redisAux: await redisAuxInfo(),
+        sqlite: archiveStats(),
         bannedIps: listBannedIps(),
       },
       api: 'admin.system', version: VERSION, elapsedMs: 0, rid,
@@ -410,7 +412,7 @@ export async function handleAdminApi(req, res, url) {
   }
   if (path === '/admin/api/system/reload-env' && method === 'POST') {
     const r = reloadEnvFile();
-    if (r.ok) { resetRedisClient(); resetAuxRedisClient(); }
+    if (r.ok) { resetRedisClient(); resetAuxRedisClient(); reloadArchive(); }
     audit({ action: 'system.reloadEnv', target: '', result: r.ok ? 'ok' : 'failed', ip: 'console' });
     const c = smtpConfig();
     return send(r.ok ? 200 : 400, okEnvelope({
@@ -486,6 +488,19 @@ export async function handleAdminApi(req, res, url) {
     audit({ action: 'system.update', target: r.to || '', result: r.ok ? 'ok' : 'blocked', ip: 'console' });
     if (!r.ok) return send(409, errEnvelope({ code: 40901, message: r.message, rid, data: r }));
     return send(200, okEnvelope({ data: r, api: 'admin.system.update', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/archive' && method === 'GET') {
+    return send(200, okEnvelope({ data: archiveStats(), api: 'admin.archive', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/archive/query' && method === 'GET') {
+    const q = queryArchive(Object.fromEntries(url.searchParams));
+    return send(q.ok ? 200 : 400, okEnvelope({ data: q, api: 'admin.archive.query', version: VERSION, elapsedMs: 0, rid }));
+  }
+  if (path === '/admin/api/archive/prune' && method === 'POST') {
+    const days = Number(body.retentionDays) || undefined;
+    const r = pruneArchive({ retentionDays: days });
+    audit({ action: 'archive.prune', result: r.ok ? 'ok' : 'failed', ip: 'console' });
+    return send(200, okEnvelope({ data: r, api: 'admin.archive.prune', version: VERSION, elapsedMs: 0, rid }));
   }
   if (path === '/admin/api/system/backup' && method === 'POST') {
     const r = await runAutoBackup({ manual: true });

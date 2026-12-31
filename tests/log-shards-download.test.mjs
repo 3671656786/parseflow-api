@@ -13,7 +13,7 @@ const { realtimeStats, recordMetric, resetMetrics } = await import('../src/metri
 const app = fs.readFileSync(path.join(ROOT, 'web', 'app.mjs'), 'utf8');
 const userApi = fs.readFileSync(path.join(ROOT, 'src', 'server', 'user-api.mjs'), 'utf8');
 const scheduler = fs.readFileSync(path.join(ROOT, 'src', 'scheduler.mjs'), 'utf8');
-test.after(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
+test.after(async () => { try { (await import('../src/sqlite.mjs')).closeArchive(); } catch { /* ignore */ } fs.rmSync(TMP, { recursive: true, force: true }); });
 
 test('全站日志分片：每文件 200 条，最多 10 文件（2000 条），超出整文件删除', () => {
   store.clearLogs();

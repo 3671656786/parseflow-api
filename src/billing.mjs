@@ -5,6 +5,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { dataPath, resolveReadPath, resolveWritePath, userHomeDir, userHomePath } from './data-paths.mjs';
 import { writeJsonAtomic, writeJsonFast } from './fs-util.mjs';
 import { db, saveDb, markDirty, getSettings, updateSettings, getUserById, updateUser, roundCredits, grantCredits, chargeCredits, usableCredits } from './store.mjs';
+import { archiveLedger } from './sqlite.mjs';
 
 const FILE = dataPath('core/billing.json');
 const MAX_REDEMPTIONS = 5000;
@@ -166,6 +167,7 @@ function appendLedger(userId, entry) {
   dirtyLedgerUsers.add(String(userId));
   ensureLedgerMirror();
   scheduleBillingSave();
+  void archiveLedger(entry); // SQLite 旁路归档完整流水历史
   return entry;
 }
 

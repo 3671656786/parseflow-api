@@ -14,7 +14,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 - 🔗 **Multi-platform parsing**: 8 built-in platforms + 42 local extended platforms ported per-parser from the official Python `ucmao/media-parser` (185-domain official detection catalog, short-link resolution, official field semantics)
 - 🧩 **Share-text input**: pass an entire share message containing a URL; the link is extracted automatically
 - 🛡️ **Complete SaaS ops**: landing demo page, user center, admin console, registration/login, API keys, credit billing, 3-tier QPS rate limiting, call logs
-- 📚 **Built-in API docs**: full reference, runnable Python / JavaScript / TypeScript / PHP / Rust / Java examples + cURL, live playground
+- 📚 **Built-in API docs**: full reference, runnable Python / JavaScript / TypeScript / PHP / Rust / Java / C++ examples + cURL, live playground
 - ▶️ **In-page playback**: results play directly from the CDN in the browser (no server relay); Bilibili uses the official embed player, other platforms stream directly; for 403 hotlink-protected CDN links use `examples/nodejs/local-player-proxy.mjs` as a local-only proxy
 - ⬇️ **Browser-direct download + original proxy**: parse results offer **browser-direct download** — the browser requests the CDN directly with **zero server bandwidth**, charged a **0.1 credit/MB** service fee by file size; the original **proxy download** is retained — relayed by the server at 1 credit/MB charged live by actual bytes, with multi-threading, resume, and pay-only-for-transferred-bytes on failure; when hotlink (Referer) protection is detected it automatically switches to proxy download so the file stays downloadable
 - 📧 **Unique email & password recovery**: one email can register only one account (case-insensitive and trimmed); the login dialog offers "Forgot password?" to reset via email verification code, and all existing sessions are invalidated immediately after reset. Verification, reset, credit-expiry, key-usage-alert and SMTP-test emails share a branded HTML template with a plain-text fallback
@@ -23,6 +23,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 - 🌏 **Cross-platform & reverse proxy**: Ubuntu 22.04 systemd / Docker Compose; trusted Nginx real-IP detection
 - 🖥️ **Separate console pages**: `/user` and `/admin` as dedicated pages with a sidebar dashboard, KPI cards, analytics, plans/credits, webhooks, scheduled tasks, cache, and optional 2FA — responsive on desktop, tablet, and mobile
 - 💾 **Scheduled remote backups**: automatic daily backup at 04:00 (configurable time and retention, 14 copies by default) with remote sync to a mounted directory, WebDAV, S3-compatible storage, or SSH/SCP; 2FA is strictly opt-in, never enforced
+- 🗄️ **SQLite history archive (optional, on by default)**: full call-log / credit-ledger / audit history archived to `data/core/archive.db` (built-in `node:sqlite`, zero third-party deps on Node 22.5+); the JSON sharded store stays authoritative with unchanged retention. Batched async writes never block parse hot paths, auto-disable on unsupported Node or errors, and WAL is checkpointed before backups
 - 🚀 **Optional unified Redis acceleration (master switch `OTP_REDIS_ENABLED`)**: when enabled, verification codes, parse-result hot cache, QPS/rate-limit counters, login sessions (logout/revocation effective immediately), batch job queue and live rankings all use Redis and share state across instances. Off by default with local fallbacks; if Redis is temporarily unavailable it trips a circuit breaker and falls back locally
 - 🗂️ **Per-user isolated sharded storage**: `data/` is organized into core / users / apikeys / logs / runtime / backup; every user has a dedicated folder `users/homes/<userId>/` holding their API keys (100 per group), personal logs, and credit ledger, with admins retaining a global view; legacy paths migrate automatically with full read compatibility
 
@@ -60,7 +61,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 | `src/server/` | Open API / auth / user center / admin console |
 | `web/` | Demo page / API docs / user center / admin console |
 | `integrations/kakake-plugin/` | kakake plugin adapter (ESM JS) |
-| `examples/` | Python / JavaScript / TypeScript / PHP / Rust / Java / cURL examples |
+| `examples/` | Python / JavaScript / TypeScript / PHP / Rust / Java / C++ / cURL examples |
 | `scripts/` | `control.js`, `menu.js`, `register-cli.sh` |
 | `install.bat` / `install.sh` | One-click installer (deps + start) |
 | `onekey.bat` / `onekey.sh` | Interactive ops menu |
@@ -127,6 +128,8 @@ sudo bash scripts/register-cli.sh /opt/parseflow-api
 
 **Scheduled remote backups**: by default, data is backed up once daily at 04:00 and the latest 14 copies are kept. Change `BACKUP_TIME`, `BACKUP_MAX_COUNT`, and `REMOTE_BACKUP_*` in `.env` or in **Admin → System → Remote Auto Backup** (takes effect immediately). Remote types: `dir`, `webdav`, `s3`, `ssh` (default `none` = local only). 2FA is optional and never forced.
 
+**SQLite history archive**: beyond the local JSON retention, the complete call-log, credit-ledger, and audit history is archived to `data/core/archive.db` (built-in `node:sqlite` on Node 22.5+, no third-party dependencies; `SQLITE_ENABLED` defaults to true, auto-disabled on older Node). Query via admin `GET /admin/api/archive` (stats) and `GET /admin/api/archive/query?table=calls|ledger|audit&userId=&from=&to=&limit=` (fully parameterized against SQL injection); `POST /admin/api/archive/prune` trims manually. Set `SQLITE_RETENTION_DAYS` to a positive number to auto-prune every 6 hours (0 = keep forever). Writes are batched async every 2 seconds with auto-disable on failure; WAL is checkpointed before backups so `archive.db` is included in `data/` backups.
+
 **Optional Redis acceleration**: set `OTP_REDIS_ENABLED=true` and `REDIS_URL` (e.g. `redis://:password@127.0.0.1:6379/0`) in `.env` to share one master switch and one connection for: (1) verification codes and send throttling; (2) parse-result hot cache (5 min, shared across instances); (3) QPS/rate-limit counters (global/user/key/daily quotas); (4) login sessions (server-side session allowlist, logout/revocation immediate); (5) batch parse job queue (Redis queue + worker); (6) live rankings (3-second cache invalidated on log writes). Redis failures trip a 15-second circuit breaker and fall back to local implementations; without Redis the platform keeps its zero-dependency local behavior.
 
 ---
@@ -179,8 +182,9 @@ Error codes: `40001–40003` bad request · `40101` invalid key · `40301–4030
 | PHP | `examples/php/parse.php` | `php examples/php/parse.php "link"` |
 | Rust | `examples/rust/src/main.rs` | `cargo run --manifest-path examples/rust/Cargo.toml -- "link"` |
 | Java 11+ | `examples/java/ParseFlowClient.java` | `javac examples/java/ParseFlowClient.java && java -cp examples/java ParseFlowClient "link"` |
+| C++ 17 | `examples/cpp/parse.cpp` | `cd examples/cpp && make && ./parseflow-parse "link"` |
 
-Set `API_BASE_URL=https://api.xiaoqirui.top` and `API_KEY=apk_YOUR_KEY`. All six languages plus cURL are also copy-paste ready in **API Docs → Examples** on the website, with single-file SDKs at `/sdk/{nodejs|typescript|php|java|rust}`. See `使用教程/en/03-Java-Rust.md`.
+Set `API_BASE_URL=https://api.xiaoqirui.top` and `API_KEY=apk_YOUR_KEY`. All seven languages plus cURL are also copy-paste ready in **API Docs → Examples** on the website, with single-file SDKs at `/sdk/{nodejs|typescript|php|java|rust|cpp}`. See `使用教程/en/03-Java-Rust.md`.
 
 ## kakake Plugin Adapter
 

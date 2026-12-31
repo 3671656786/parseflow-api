@@ -2,12 +2,27 @@
  * 首个开放 API：多平台视频/图文解析（100% 本地执行，无任何上游服务依赖）。
  * 8 个主力平台由内置 TS 引擎处理，其余扩展平台由本地 TS/JS 解析器处理。
  */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseMedia, detectPlatform } from '../engines/media-engine.mjs';
 import { LOCAL_EXT_PLATFORMS, detectExtPlatform, parseExtPlatform } from '../engines/local-platforms.mjs';
 import { UCMao_PLATFORMS } from './ucmao-catalog.mjs';
 import { cacheGet, cacheSet, cacheKey, withPlatformSlot } from '../cache.mjs';
 import { dispatchWebhooks } from '../webhooks.mjs';
 import { withVideoSizeMb } from '../video-size.mjs';
+
+/** C++ 示例与 examples/cpp/parse.cpp 同源：读取文件并替换默认域名与示例密钥，避免双份维护 */
+function cppExample(baseUrl, apiKey) {
+  try {
+    const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'examples', 'cpp', 'parse.cpp');
+    return fs.readFileSync(file, 'utf8')
+      .replaceAll('https://api.xiaoqirui.top', baseUrl)
+      .replaceAll('apk_xxx', apiKey || 'YOUR_API_KEY');
+  } catch {
+    return '// C++ 示例文件缺失（examples/cpp/parse.cpp），请重新拉取仓库或访问 /sdk/cpp';
+  }
+}
 
 const DOWNLOAD_HEADERS = {
   blbl: { Referer: 'https://www.bilibili.com/', 'User-Agent': 'Mozilla/5.0' },
@@ -221,6 +236,7 @@ export const mediaParseApi = {
     const key = apiKey || 'YOUR_API_KEY';
     const url = `${baseUrl}${this.path}`;
     return {
+      cpp: cppExample(baseUrl, key),
       nodejs: `// Node.js 18+（内置 fetch，零依赖）
 // 运行：API_BASE_URL=https://your-domain API_KEY=apk_xxx node parse.mjs "粘贴任意链接或含链接文本"
 // 下载/播放提示：按 data.downloadHeaders 客户端下载；本地观看用 examples/nodejs/local-player-proxy.mjs

@@ -191,10 +191,10 @@ const server = http.createServer(async (req, res) => {
       return sendCached(req, res, 200, 'application/json; charset=utf-8',
         Buffer.from(JSON.stringify(payload), 'utf8'), REVALIDATE, { 'Vary': 'Origin' });
     }
-    const sdkMatch = /^\/sdk\/(nodejs|typescript|php|java|rust)$/.exec(p);
+    const sdkMatch = /^\/sdk\/(nodejs|typescript|php|java|rust|cpp)$/.exec(p);
     if (sdkMatch) {
       const lang = sdkMatch[1];
-      const ext = ({ nodejs: 'mjs', typescript: 'ts', php: 'php', java: 'java', rust: 'rs' })[lang];
+      const ext = ({ nodejs: 'mjs', typescript: 'ts', php: 'php', java: 'java', rust: 'rs', cpp: 'cpp' })[lang];
       return sendCached(req, res, 200, 'text/plain; charset=utf-8',
         Buffer.from(sdkSource(lang, baseUrlOf(req)), 'utf8'), REVALIDATE, {
           'Content-Disposition': `attachment; filename="parseflow-${lang}.${ext}"`,

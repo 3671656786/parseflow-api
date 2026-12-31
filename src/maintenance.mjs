@@ -10,6 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ROOT, DATA_DIR } from './config.mjs';
 import { ensureDataLayout } from './data-paths.mjs';
+import { checkpointArchive } from './sqlite.mjs';
 import {
   UPDATE_REPO, UPDATE_SOURCES, SOURCE_IDS,
   ALLOWED_UPDATE_REPOS, ALLOWED_UPDATE_HOSTS,
@@ -59,7 +60,7 @@ function collectDataFiles(dir, base = dir, out = []) {
   if (!fs.existsSync(dir)) return out;
   for (const name of fs.readdirSync(dir)) {
     if (base === dir && name === 'backup') continue;
-    if (name.endsWith('.tmp') || name.endsWith('.log')) continue;
+    if (name.endsWith('.tmp') || name.endsWith('.log') || name.endsWith('.db-wal') || name.endsWith('.db-shm')) continue;
     const full = path.join(dir, name);
     let st;
     try { st = fs.statSync(full); } catch { continue; }
@@ -80,6 +81,7 @@ export function backupData({ maxBackups = getBackupMaxCount() } = {}) {
   }
   const dataDest = path.join(dest, 'data');
   fs.mkdirSync(dataDest, { recursive: true });
+  checkpointArchive(); // 先把 SQLite WAL 合并进 archive.db，确保单文件备份完整
   let files = 0;
   for (const item of collectDataFiles(DATA_DIR)) {
     const target = path.join(dataDest, item.rel);

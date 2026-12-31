@@ -104,6 +104,7 @@ test('套餐开通与每月月初重置积分', () => {
   assert.equal(lots.filter((l) => l.status === 'active').length, 1);
 });
 
-test.after(() => {
+test.after(async () => {
+  try { (await import('../src/sqlite.mjs')).closeArchive(); } catch { /* ignore */ }
   fs.rmSync(TMP, { recursive: true, force: true });
 });

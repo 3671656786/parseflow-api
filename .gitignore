@@ -6,3 +6,8 @@ node_modules/
 logs/
 examples/**/target/
 examples/rust/Cargo.lock
+
+# C++ 示例编译产物
+examples/cpp/parseflow-parse
+examples/cpp/parseflow-parse.exe
+examples/cpp/*.o

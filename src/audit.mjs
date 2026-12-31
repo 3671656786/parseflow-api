@@ -1,16 +1,19 @@
 /** 安全与审计：TOTP 2FA、登录/操作审计、风险 IP 自动封禁 */
 import { createHmac, randomBytes } from 'node:crypto';
 import { db, saveDb, markDirty, appendLog, getSettings, updateSettings, isIpBanned, addTempIpBan } from './store.mjs';
+import { archiveAudit } from './sqlite.mjs';
 
 const AUDIT_MAX = 1000;
 
 export function audit(entry) {
   const d = db();
   if (!d.audit) d.audit = [];
-  d.audit.unshift({ id: randomBytes(6).toString('hex'), at: Date.now(), ...entry });
+  const rec = { id: randomBytes(6).toString('hex'), at: Date.now(), ...entry };
+  d.audit.unshift(rec);
   if (d.audit.length > AUDIT_MAX) d.audit.length = AUDIT_MAX;
   markDirty('audit');
   saveDb();
+  void archiveAudit(rec); // SQLite 旁路归档完整审计历史
 }
 
 export function listAudit(limit = 100) {

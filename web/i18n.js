@@ -694,6 +694,8 @@ const EN_PHRASES = [
   ["请先勾选要清空的平台", "Select platforms to clear first"],
   ["已清空全部平台单独定价，保存后生效", "Cleared all platform prices; save to apply"],
   ["重新加载 .env（SMTP / Redis 立即生效）", "Reload .env (apply SMTP / Redis immediately)"],
+  ["libcurl 初始化失败", "libcurl initialization failed"],
+  ["SQLITE_ENABLED=false 或 Node 版本低于 22.5", "SQLITE_ENABLED=false or Node below 22.5"],
   ["重新加载失败", "Reload failed"],
   ["按实际下载流量扣费，不预扣、不多扣", "Charged by actual transferred bytes; no prepayment or overcharge"],
   ["按实际下载流量扣费，不预扣、不多扣，无缓存", "Charged by actual transferred bytes; no prepayment, no overcharge, no caching"],
