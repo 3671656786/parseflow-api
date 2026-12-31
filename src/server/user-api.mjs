@@ -1,7 +1,7 @@
 /** 用户中心：/api/user/* —— 个人 Key、积分、日志、体验页解析 */
 import { createHash } from 'node:crypto';
 import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp, baseUrlOf } from '../http.mjs';
-import { currentSessionUser } from '../auth.mjs';
+import { currentSessionUser, sessionTokenFromReq } from '../auth.mjs';
 import {
   listKeys, publicKeyView, createKey, getKeyById, revealKey, updateKey, deleteKey,
   listLogs, clearLogs, getSettings, chargeCredits, apiCost, effectiveCost, minApiCost,
@@ -20,7 +20,7 @@ import { affiliateStats, bindAffiliate, withdrawAffiliate } from '../affiliate.m
 import { transferCredits, listTransfers } from '../transfers.mjs';
 import { publicPaymentConfig, createRechargeOrder, cancelRechargeOrder, listRechargeOrders } from '../payments.mjs';
 import { buildUsageReport, reportAttachment, getReportPref, setReportPref, sendReportEmailNow } from '../reports.mjs';
-import { listLoginAlerts, freezeAllSessions } from '../login-security.mjs';
+import { listLoginAlerts, freezeAllSessions, listSessions, revokeSessionById } from '../login-security.mjs';
 import { createShare, listShares, deleteShare } from '../shares.mjs';
 import { listJobs, getJob, exportJobZip, exportJob, createBatchJob } from '../queue.mjs';
 import { parseBatchContent } from '../registry/media-batch.mjs';
@@ -891,6 +891,21 @@ export async function handleUserApi(req, res, url) {
     } catch (e) {
       return send(e.status || 502, errEnvelope({ code: 50201, message: `报表邮件发送失败：${e.message || '未知错误'}`, rid }));
     }
+  }
+
+  // ── 在线会话：查看登录设备（含外部授权会话）、单踢 ──
+  if (path === '/api/user/sessions' && method === 'GET') {
+    return send(200, okEnvelope({
+      data: { sessions: listSessions(user.id, sessionTokenFromReq(req)) },
+      api: 'user.sessions', version: '1.0', elapsedMs: 0, rid,
+    }));
+  }
+  const sessionKick = /^\/api\/user\/sessions\/([A-Za-z0-9_-]+)\/revoke$/.exec(path);
+  if (sessionKick && method === 'POST') {
+    const r = revokeSessionById(user.id, sessionKick[1], { ip: clientIp(req) });
+    if (!r.ok) return send(404, errEnvelope({ code: 40401, message: r.message, rid }));
+    audit({ action: 'auth.session.kick', target: sessionKick[1], username: user.username, result: r.kind === 'external' ? `external:${r.appName}` : r.device, ip: clientIp(req) });
+    return send(200, okEnvelope({ data: r, api: 'user.sessions.revoke', version: '1.0', elapsedMs: 0, rid }));
   }
 
   // ── 登录安全：异常登录告警与一键冻结全部会话 ──

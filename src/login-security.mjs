@@ -192,3 +192,175 @@ export function freezeAllSessions(userId, actor = null) {
   try { audit({ action: 'auth.session.freeze', target: user.username, result: actor ? `by:${actor}` : 'self', ip: 'console' }); } catch { /* ignore */ }
   return { ok: true, frozenAt: now, frozenAlerts: count };
 }
+
+/* ───────────── 在线会话登记与单踢（网页会话 + 外部授权会话统一列表） ─────────────
+ * - 登录/注册/外部授权换取时登记会话（token 只存 SHA-256）；
+ * - 每次鉴权成功心跳更新最后活跃（内存聚合，1 秒批量落盘）；
+ * - 单踢：web 会话把 token 哈希加入用户撤销名单；外部会话联动吊销授权（经 external-auth 钩子，禁用专用 Key 并令 Token 失效）。
+ */
+import { userHomePath } from './data-paths.mjs';
+
+const SESSIONS_MAX = 20;
+const ONLINE_WINDOW_MS = 30 * 60_000;
+const TOKEN_REVOKE_KEEP = 20;
+const TOKEN_REVOKE_TTL = 7 * 24 * 3600_000;
+
+function sessionsFile(userId) {
+  return userHomePath(userId, 'sessions.json');
+}
+
+function readSessions(userId) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(sessionsFile(userId), 'utf8'));
+    if (raw && Array.isArray(raw.sessions)) return raw.sessions;
+  } catch { /* 不存在按空处理 */ }
+  return [];
+}
+
+function writeSessions(userId, sessions) {
+  fs.mkdirSync(userHomePath(userId), { recursive: true });
+  writeJsonAtomic(sessionsFile(userId), { sessions: sessions.slice(0, SESSIONS_MAX) });
+}
+
+function sha256hex(v) {
+  return createHash('sha256').update(String(v || '')).digest('hex');
+}
+
+function shortDevice(userAgent = '') {
+  return deviceLabel(userAgent).slice(0, 60);
+}
+
+const touchMap = new Map(); // `${userId}:${hash}` -> ts
+let touchTimer = null;
+
+function scheduleTouchFlush() {
+  if (touchTimer) return;
+  touchTimer = setInterval(flushTouches, 1000);
+  touchTimer.unref?.();
+}
+
+function flushTouches() {
+  if (!touchMap.size) return;
+  const byUser = new Map();
+  for (const [key, ts] of touchMap) {
+    const idx = key.indexOf(':');
+    const uid = key.slice(0, idx);
+    const hash = key.slice(idx + 1);
+    if (!byUser.has(uid)) byUser.set(uid, new Map());
+    byUser.get(uid).set(hash, ts);
+  }
+  touchMap.clear();
+  for (const [uid, hashes] of byUser) {
+    try {
+      const sessions = readSessions(uid);
+      let changed = false;
+      for (const s of sessions) {
+        const t = hashes.get(s.tokenHash);
+        if (t && t > (s.lastSeenAt || 0)) { s.lastSeenAt = t; changed = true; }
+      }
+      if (changed) writeSessions(uid, sessions);
+    } catch { /* ignore */ }
+  }
+}
+
+/** 登记会话（登录 / 注册 / 外部授权换取时调用；同 token 幂等更新） */
+export function registerSession(userId, token, { ip = '', userAgent = '', kind = 'web', appName = '', grantId = '' } = {}) {
+  if (!userId || !token) return null;
+  const tokenHash = sha256hex(token);
+  const now = Date.now();
+  const sessions = readSessions(userId);
+  const hit = sessions.find((s) => s.tokenHash === tokenHash);
+  if (hit) {
+    hit.lastSeenAt = now;
+    hit.revokedAt = 0;
+    if (ip) hit.ip = String(ip).slice(0, 60);
+    writeSessions(userId, sessions);
+    return hit.id;
+  }
+  const entry = {
+    id: 'ss_' + randomBytes(6).toString('hex'),
+    tokenHash,
+    kind,
+    appName: String(appName || '').slice(0, 60),
+    grantId: String(grantId || '').slice(0, 40),
+    device: kind === 'external' ? String(appName || '外部应用').slice(0, 60) : shortDevice(userAgent),
+    ip: String(ip || '').slice(0, 60),
+    createdAt: now,
+    lastSeenAt: now,
+    revokedAt: 0,
+  };
+  sessions.unshift(entry);
+  while (sessions.length > SESSIONS_MAX) {
+    const revokedIdx = sessions.map((s, i) => [s, i]).filter(([x]) => x.revokedAt).map(([, i]) => i);
+    if (revokedIdx.length) { sessions.splice(revokedIdx[revokedIdx.length - 1], 1); continue; }
+    sessions.pop();
+  }
+  writeSessions(userId, sessions);
+  scheduleTouchFlush();
+  return entry.id;
+}
+
+/** 鉴权心跳：仅更新内存，1 秒批量落盘 */
+export function touchSession(userId, token) {
+  if (!userId || !token) return;
+  touchMap.set(`${userId}:${sha256hex(token)}`, Date.now());
+  scheduleTouchFlush();
+}
+
+function pushTokenRevoke(userId, tokenHash, now = Date.now()) {
+  const user = getUserById(userId);
+  if (!user) return;
+  const keep = now - TOKEN_REVOKE_TTL;
+  const list = (Array.isArray(user.tokenRevokes) ? user.tokenRevokes : []).filter((r) => r && Number(r.at || 0) > keep);
+  list.push({ h: tokenHash, at: now });
+  updateUser(userId, { tokenRevokes: list.slice(-TOKEN_REVOKE_KEEP) });
+}
+
+// 外部授权吊销钩子（由 external-auth 模块注入，避免模块环）
+const externalRevokeHooks = [];
+export function registerExternalRevokeHook(fn) {
+  if (typeof fn === 'function') externalRevokeHooks.push(fn);
+}
+
+/** 单踢：web 会话加入撤销名单；外部会话联动吊销授权（禁用专用 Key 并令 Token 失效） */
+export function revokeSessionById(userId, sessionId, { ip = '' } = {}) {
+  const sessions = readSessions(userId);
+  const entry = sessions.find((s) => s.id === String(sessionId || ''));
+  if (!entry) return { ok: false, message: '会话不存在' };
+  if (entry.revokedAt) return { ok: true, alreadyRevoked: true };
+  const now = Date.now();
+  entry.revokedAt = now;
+  writeSessions(userId, sessions);
+  pushTokenRevoke(userId, entry.tokenHash, now);
+  flushTouches();
+  if (entry.grantId) {
+    for (const fn of externalRevokeHooks) {
+      try { fn(userId, entry.grantId, ip); } catch { /* 吊销钩子失败不影响名单生效 */ }
+    }
+  }
+  try { audit({ action: 'auth.session.kick', target: entry.id, result: entry.kind === 'external' ? (entry.appName || 'external') : entry.device, ip: ip || 'self' }); } catch { /* ignore */ }
+  return { ok: true, kind: entry.kind, appName: entry.appName || '', device: entry.device };
+}
+
+/** 会话列表视图（online = 30 分钟内有心跳；current = 当前请求携带的 token） */
+export function listSessions(userId, currentToken = '') {
+  const now = Date.now();
+  const currentHash = currentToken ? sha256hex(currentToken) : '';
+  return readSessions(userId)
+    .sort((a, b) => (b.lastSeenAt || b.createdAt || 0) - (a.lastSeenAt || a.createdAt || 0))
+    .map((s) => ({
+      id: s.id,
+      kind: s.kind || 'web',
+      appName: s.appName || '',
+      device: s.device || (s.kind === 'external' ? (s.appName || '外部应用') : '未知设备'),
+      ip: s.ip || '',
+      createdAt: s.createdAt || 0,
+      lastSeenAt: s.lastSeenAt || s.createdAt || 0,
+      online: !s.revokedAt && now - (s.lastSeenAt || s.createdAt || 0) <= ONLINE_WINDOW_MS,
+      revoked: Boolean(s.revokedAt),
+      current: Boolean(currentHash) && s.tokenHash === currentHash && !s.revokedAt,
+      grantId: s.grantId || '',
+    }));
+}
+
+process.on('exit', () => { try { flushTouches(); } catch { /* ignore */ } });

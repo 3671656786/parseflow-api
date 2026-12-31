@@ -834,6 +834,7 @@ async function loadExtras() {
           ['/api/user/affiliate', 'affiliate'], ['/api/user/transfers', 'transfers'],
           ['/api/user/recharges', 'recharges'], ['/api/user/reports/pref', 'pref'],
           ['/api/user/security/login-alerts', 'login-alerts'], ['/api/user/webhook-deliveries', 'webhook-deliveries'],
+          ['/api/user/sessions', 'sessions'],
           ['/api/user/webhook-events', 'webhook-events'], ['/api/user/shares', 'shares'],
           ['/api/user/batch/jobs', 'jobs'],
           ['/api/user/external-auth/grants', 'extauth'],
@@ -2130,12 +2131,21 @@ function renderUserCenter() {
     const sec = state.userExtras['login-alerts'] || {};
     const alerts = sec.alerts || [];
     const frozenAt = Number(sec.sessionFrozenAt) || 0;
-    content = `<div class="section-head"><div><h1>登录安全</h1><p>异常登录告警（新 IP / 新设备）与一键冻结全部登录会话</p></div>
-      <span class="chip builtin">${alerts.length} 条告警</span></div>
-    <div class="card"><h3 class="card-title">会话冻结</h3>
-      <p class="card-sub">检测到新 IP 或新设备登录时会记录告警并向绑定邮箱发送告警邮件，邮件内附一键冻结链接；也可以在此立即冻结全部会话（当前会话也会失效，需要重新登录）</p>
-      ${frozenAt ? `<div class="warn-box" style="margin-bottom:12px">上次冻结会话时间：${fmtTime(frozenAt)}</div>` : ''}
-      <div class="btn-row"><button type="button" class="btn btn-danger" data-action="freeze-sessions">冻结全部登录会话</button></div>
+    const allSessions = state.userExtras.sessions?.sessions || [];
+    const onlineSessions = allSessions.filter((x) => x.online && !x.revoked);
+    const KIND_LABEL = { web: '🌐 网页浏览器', external: '⧉ 外部应用' };
+    content = `<div class="section-head"><div><h1>登录安全</h1><p>在线会话管理（含外部应用登录）、异常登录告警（新 IP / 新设备）与一键全部下线</p></div>
+      <span class="chip ok">在线 ${onlineSessions.length} · 共 ${allSessions.length}</span></div>
+    <div class="card"><h3 class="card-title">在线会话（${allSessions.length}）</h3>
+      <p class="card-sub">列出本账号的全部登录会话：网页浏览器登录与外部应用授权登录（如 chat-deepseek）。可单独踢下线，也可一键全部下线（含当前会话，需重新登录）；外部应用被踢会同时吊销其专用 API Key</p>
+      ${allSessions.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>类型 / 设备</th><th>IP</th><th>登录时间</th><th>最后活跃</th><th>状态</th><th>操作</th></tr></thead><tbody>      ${allSessions.map((x) => `<tr><td><strong>${esc(KIND_LABEL[x.kind] || x.kind)}</strong>${x.appName ? ` · ${esc(x.appName)}` : ''}<br><span class="muted" style="font-size:10.5px">${esc(x.device || '')}</span></td>
+        <td class="mono" style="font-size:11px">${esc(x.ip || '—')}</td>
+        <td>${fmtTime(x.createdAt)}</td><td>${fmtTime(x.lastSeenAt)}</td>
+        <td>${x.revokedAt || x.revoked ? '<span class="tag off">已下线</span>' : (x.current ? '<span class="tag ok">当前会话</span>' : (x.online ? '<span class="tag builtin">在线</span>' : '<span class="tag off">离线</span>'))}</td>
+        <td>${x.revokedAt || x.revoked ? '—' : (x.current ? '<span class="muted" style="font-size:11px">本机</span>' : `<button type="button" class="btn btn-danger btn-sm" data-action="kick-session" data-value="${esc(x.id)}">踢下线</button>`)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无会话记录，登录后自动登记</div>'}
+      ${frozenAt ? `<div class="warn-box" style="margin-top:12px">上次一键全部下线时间：${fmtTime(frozenAt)}</div>` : ''}
+      <div class="btn-row" style="margin-top:12px"><button type="button" class="btn btn-danger" data-action="freeze-sessions">一键全部下线（含当前会话）</button></div>
     </div>
     <div class="card"><h3 class="card-title">异常登录告警（${alerts.length}）</h3>
       ${alerts.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>时间</th><th>IP</th><th>设备</th><th>触发原因</th><th>状态</th><th>告警邮件</th><th>冻结时间</th></tr></thead><tbody>
@@ -4075,6 +4085,12 @@ document.addEventListener('click', async (e) => {
     if (!res.ok) return toast(res.message || '发送失败', true);
     toast('测试报表邮件已发送');
     return loadExtras();
+  }
+  if (action === 'kick-session') {
+    if (!confirm(translateText('确认将该会话踢下线？外部应用会话会同时吊销其专用 API Key。', getLang()))) return;
+    const res = await api(`/api/user/sessions/${encodeURIComponent(value)}/revoke`, { method: 'POST', body: {} });
+    if (!res.ok) return toast(res.message || '操作失败', true);
+    toast('已踢下线'); return refreshState();
   }
   if (action === 'freeze-sessions') {
     if (!confirm(translateText('确认冻结全部登录会话？当前会话也会失效并需要重新登录。', getLang()))) return;

@@ -1,7 +1,8 @@
 /** 会话令牌（HMAC 自包含，支持普通用户与管理员；Redis 开启时可选服务端会话白名单） */
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { getServerSecret, getUserById } from './store.mjs';
 import { sessionCheck } from './redis-aux.mjs';
+import { touchSession } from './login-security.mjs';
 
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -35,6 +36,13 @@ export function verifySessionToken(token) {
     // 异常登录告警：一键冻结会话后，冻结时间之前签发的会话全部失效
     const frozenAt = Number(user.sessionFrozenAt || 0);
     if (frozenAt && Number(data.iat || 0) <= frozenAt) return null;
+    // 在线会话单踢：命中撤销名单的 token 哈希立即失效（踢下线 / 吊销外部授权）
+    const revokes = Array.isArray(user.tokenRevokes) ? user.tokenRevokes : [];
+    if (revokes.length) {
+      const tokenHash = createHash('sha256').update(token).digest('hex');
+      if (revokes.some((r) => r && r.h === tokenHash)) return null;
+    }
+    touchSession(user.id, token);
     return user;
   } catch {
     return null;

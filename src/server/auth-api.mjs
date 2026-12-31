@@ -14,7 +14,7 @@ import { ledger } from '../billing.mjs';
 import { publicApiList } from '../registry/index.mjs';
 import { getUptimeMs } from '../uptime.mjs';
 import { activeDiscounts, bestDiscount, priceBreakdown } from '../pricing.mjs';
-import { inspectLogin, freezeSessionByToken } from '../login-security.mjs';
+import { inspectLogin, freezeSessionByToken, registerSession } from '../login-security.mjs';
 import { bindAffiliate, findAffiliateByCode } from '../affiliate.mjs';
 import { publicCampaigns } from '../campaigns.mjs';
 import { publicPaymentConfig } from '../payments.mjs';
@@ -231,6 +231,7 @@ export async function handleAuthApi(req, res, url) {
       const token = signSessionToken(user.id);
       setSessionCookie(res, token);
       await sessionCreate(token, user.id);
+      registerSession(user.id, token, { ip: clientIp(req), userAgent: String(req.headers['user-agent'] || ''), kind: 'web' });
       audit({ action: 'auth.register', target: user.username, ip: clientIp(req), ref: inviter ? inviter.username : '' });
       const fresh = getUserById(user.id);
       return send(200, okEnvelope({
@@ -271,6 +272,7 @@ export async function handleAuthApi(req, res, url) {
     const token = signSessionToken(user.id);
     setSessionCookie(res, token);
     await sessionCreate(token, user.id);
+    registerSession(user.id, token, { ip, userAgent: String(req.headers['user-agent'] || ''), kind: 'web' });
     audit({ action: 'auth.login', target: user.username, ip });
     return send(200, okEnvelope({
       data: {

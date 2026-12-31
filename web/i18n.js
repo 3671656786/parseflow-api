@@ -1611,6 +1611,9 @@ const EN_PHRASES = [
   ["允许第三方应用通过设备授权流获取用户凭据（用户中心确认）", "Let third-party apps obtain user credentials via device authorization (confirmed in user center)"],
   ["外部登录授权费（积分/次，0=免费；应用首次免费）", "External login fee (credits per grant, 0 = free; first grant per app is free)"],
   ["外部登录每日免费次数（0=无免费）", "Daily free external logins per user (0 = none)"],
+  ["🌐 网页浏览器", "🌐 Web browser"],
+  ["确认将该会话踢下线？外部应用会话会同时吊销其专用 API Key。", "Kick this session? External app sessions also revoke their dedicated API key."],
+  ["已踢下线", "Session kicked"],
 ];
 
 

@@ -521,11 +521,26 @@ test('异常登录告警：新设备告警、告警列表、冻结全部会话',
   assert.equal(l2.json.data.security.newDevice, true, '不同设备应触发告警');
   assert.ok(l2.json.data.security.alertId);
   const token2 = l2.json.data.token;
+  const l1Token = l1.json.data.token;
 
   const alerts = await req('/api/user/security/login-alerts', { token: token2 });
   assert.equal(alerts.status, 200);
   assert.ok(alerts.json.data.alerts.length >= 1);
   assert.ok(alerts.json.data.alerts.some((a) => a.id === l2.json.data.security.alertId && a.newDevice));
+
+  // 在线会话列表：两次网页登录均登记；单踢旧会话后其 token 立即失效，当前会话不受影响
+  const sess = await req('/api/user/sessions', { token: token2 });
+  assert.equal(sess.status, 200);
+  const webSessions = sess.json.data.sessions.filter((x) => x.kind === 'web');
+  assert.ok(webSessions.length >= 2, '应登记两次网页登录会话');
+  const firstSession = webSessions.find((x) => !x.current);
+  assert.ok(firstSession, '应存在非当前会话');
+  const kick = await req(`/api/user/sessions/${firstSession.id}/revoke`, { method: 'POST', token: token2, body: {} });
+  assert.equal(kick.status, 200, kick.text.slice(0, 200));
+  const l1me = await req('/api/auth/me', { token: l1Token });
+  assert.equal(l1me.json.data.user, null, '被单踢的旧会话应立即失效');
+  const curMe = await req('/api/auth/me', { token: token2 });
+  assert.equal(curMe.json.data.user?.username, 'secuser', '当前会话不受影响');
 
   const adminAlerts = await req('/admin/api/ops/login-alerts?username=secuser', { token: adminToken });
   assert.equal(adminAlerts.status, 200);
@@ -888,6 +903,12 @@ test('外部应用设备授权与云端 KV 存储', async () => {
   assert.ok(String(pd.apiKey.secret).startsWith('apk_'), '应签发专用 API Key');
   assert.ok(String(pd.sessionToken).length > 40, '应签发会话 Token');
   assert.equal(pd.user.username, 'buyer');
+  const buyerSess = await req('/api/user/sessions', { token: buyer.token });
+  assert.equal(buyerSess.status, 200);
+  const extEntry = buyerSess.json.data.sessions.find((x) => x.kind === 'external' && x.appName.includes('前端演示'));
+  assert.ok(extEntry, '外部授权会话应出现在在线会话列表');
+  assert.ok(extEntry.grantId, '外部会话应关联授权记录');
+
   assert.equal(pd.free, true, '同一应用首次授权应免费');
   assert.equal(pd.creditsCost, 0);
 

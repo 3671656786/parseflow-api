@@ -18,6 +18,7 @@ import { getSettings, getUserById, createKey, getKeyById, updateKey, chargeCredi
 import { signSessionToken, verifySessionToken } from './auth.mjs';
 import { recordLedgerEntry } from './billing.mjs';
 import { audit } from './audit.mjs';
+import { registerSession, registerExternalRevokeHook } from './login-security.mjs';
 
 const FILE = dataPath('core/external-auth.json');
 const MAX_APPS = 100;
@@ -406,6 +407,12 @@ export function pollAuthRequest(clientId, deviceCode, { clientSecret = '', ip = 
       dailyFree: chargeCost === 0 && pricing.freeReason === 'daily',
     };
     data.grants.unshift(grant);
+    // 登记「外部应用」会话，纳入用户中心在线会话列表（支持单踢，踢下线联动吊销授权）
+    registerSession(user.id, sessionToken, {
+      ip: ip || '', kind: 'external',
+      appName: r.deviceName ? `${appName} · ${r.deviceName}` : appName,
+      grantId: grant.id,
+    });
     r.status = 'consumed';
     r.endedAt = now;
     r.consumedAt = now;
@@ -631,3 +638,8 @@ export function cloudDeleteNs(userId, ns) {
   try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
   return { ok: true, ns, removed };
 }
+
+// 注入外部授权吊销钩子：在线会话单踢外部会话时，联动吊销授权（禁用专用 Key 并令 Token 失效）
+registerExternalRevokeHook((userId, grantId, ip) => {
+  revokeGrant(grantId, { userId, actor: 'session-kick', ip: ip || 'session-kick' });
+});
