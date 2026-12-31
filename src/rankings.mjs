@@ -1,5 +1,6 @@
-/** 调用排行榜：按今天 / 本周 / 本月 / 今年聚合调用日志（公开只读，不暴露敏感信息） */
-import { db, roundCredits } from './store.mjs';
+/** 调用排行榜：按今天 / 本周 / 本月 / 今年聚合调用日志（公开只读，不暴露敏感信息）；Redis 开启时短缓存加速 */
+import { db, roundCredits, getLogVersion } from './store.mjs';
+import { auxExec, redisConfig } from './redis-aux.mjs';
 
 const PLATFORM_NAMES = {
   blbl: '哔哩哔哩',
@@ -67,8 +68,20 @@ function topList(map, limit = 10) {
   return [...map.values()].sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name, 'zh-CN')).slice(0, limit);
 }
 
-export function buildRankings({ range = 'week', now = Date.now() } = {}) {
+export async function buildRankings({ range = 'week', now = Date.now(), skipCache = false } = {}) {
   const r = RANK_RANGES.includes(range) ? range : 'week';
+  if (!skipCache && redisConfig().enabled) {
+    const cached = await auxExec((c, p) => c.command('GET', `${p}rank:data:${r}`));
+    if (cached.ok && cached.value) {
+      try {
+        const data = JSON.parse(String(cached.value));
+        if (data && data.range === r && data._v === getLogVersion()) {
+          const { _v, ...payload } = data;
+          return { ...payload, fromCache: true };
+        }
+      } catch { /* ignore broken cache */ }
+    }
+  }
   const start = rangeStart(r, now);
   const allLogs = (db().logs || []).filter((l) => !String(l.api || '').startsWith('security.'));
   const logs = allLogs.filter((l) => Number(l.at) >= start);
@@ -124,7 +137,7 @@ export function buildRankings({ range = 'week', now = Date.now() } = {}) {
     failed: allLogs.filter((l) => !l.ok).length,
     credits: roundCredits(allLogs.reduce((a, l) => a + (Number(l.creditsCost) || 0), 0)),
   };
-  return {
+  const result = {
     range: r,
     updatedAt: now,
     allTime,
@@ -140,4 +153,8 @@ export function buildRankings({ range = 'week', now = Date.now() } = {}) {
     apis: topList(apis).map((a) => ({ ...a, credits: roundCredits(a.credits) })),
     users: topList(users).map((u) => ({ username: u.username, calls: u.calls, credits: roundCredits(u.credits) })),
   };
+  if (redisConfig().enabled) {
+    await auxExec((c, p) => c.command('SET', `${p}rank:data:${r}`, JSON.stringify({ ...result, _v: getLogVersion() }), 'EX', '3'));
+  }
+  return result;
 }

@@ -1274,6 +1274,15 @@ const EN_PHRASES = [
   ["密码已重置，请使用新密码登录", "Password reset. Please sign in with your new password"],
   ["返回登录", "Back to sign in"],
   ["邮件服务暂不可用，请稍后重试或联系管理员。", "Email service is temporarily unavailable. Please try again later or contact the administrator."],
+  ["Redis 存储（总开关）", "Redis storage (master switch)"],
+  ["本地", "Local"],
+  ["Redis 已启用并连接", "Redis enabled and connected"],
+  ["已接入：验证码 / 解析热点缓存 / QPS 限流 / 会话 / 任务队列 / 实时排行榜", "Enabled: verification codes / parse result cache / QPS rate limits / sessions / task queue / live rankings"],
+  ["防盗链受限，将自动切换代理下载", "Hotlink-protected: switching to proxy download automatically"],
+  ["不可用（防盗链校验）", "Unavailable (hotlink protection)"],
+  ["检测到该平台直链有防盗链校验，浏览器直接下载会被拒绝，将自动改用原有代理下载（服务器中转，按实际传输流量计费）。", "This platform's direct link has hotlink (Referer) protection, so browser-direct download would be rejected. The original proxy download will be used automatically (relayed by the server, billed by actual bytes)."],
+  ["代理下载（推荐）", "Proxy download (recommended)"],
+  ["该平台直链有防盗链限制，已自动切换为代理下载", "This platform's direct link is hotlink-protected; switched to proxy download automatically"],
 ];
 
 

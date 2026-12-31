@@ -1,6 +1,7 @@
-/** 会话令牌（HMAC 自包含，支持普通用户与管理员） */
+/** 会话令牌（HMAC 自包含，支持普通用户与管理员；Redis 开启时可选服务端会话白名单） */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { getServerSecret, getUserById } from './store.mjs';
+import { sessionCheck } from './redis-aux.mjs';
 
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -42,17 +43,24 @@ export function extractBearer(req) {
   return auth.trim();
 }
 
-export function currentSessionUser(req) {
+export function sessionTokenFromReq(req) {
   const fromHeader = extractBearer(req);
-  const user = verifySessionToken(fromHeader);
-  if (user) return user;
+  if (fromHeader) return fromHeader;
   const cookie = String(req.headers.cookie || '');
   for (const part of cookie.split(';')) {
     const idx = part.indexOf('=');
     if (idx < 0) continue;
-    if (part.slice(0, idx).trim() === 'ap_session') {
-      return verifySessionToken(part.slice(idx + 1).trim());
-    }
+    if (part.slice(0, idx).trim() === 'ap_session') return part.slice(idx + 1).trim();
   }
-  return null;
+  return '';
+}
+
+export async function currentSessionUser(req) {
+  const token = sessionTokenFromReq(req);
+  if (!token) return null;
+  const user = verifySessionToken(token);
+  if (!user) return null;
+  // Redis 会话开启且可用时校验服务端会话是否存在（登出 / 清理后立即失效）；Redis 故障则回退 HMAC
+  const alive = await sessionCheck(token, user.id);
+  return alive ? user : null;
 }

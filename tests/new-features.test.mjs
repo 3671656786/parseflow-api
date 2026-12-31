@@ -247,10 +247,16 @@ test('浏览器直连下载：服务端只校验直链并按文件大小收服�
   assert.match(api, /浏览器直连下载服务费/);
   assert.match(api, /mode: 'direct'/);
   assert.match(api, /\/api\/user\/proxy-download\?/);
+  assert.match(api, /directSupported/);
+  assert.match(api, /directBlockedReason/);
   assert.match(app, /data-action="direct-start"/);
   assert.match(app, /startDirectDownload/);
   assert.match(app, /mode: 'cors'/);
   assert.match(app, /data-action="proxy-start"/);
+  assert.match(app, /info\.directSupported === false/);
+  assert.match(app, /r\.code === 42204/);
+  assert.match(app, /switchProxy/);
+  assert.match(app, /代理下载（推荐）/);
   assert.match(storeSrc, /directCreditPerMB: 0\.1/);
   assert.match(storeSrc, /proxyCreditPerMB: 1/);
   assert.match(auth, /directCreditPerMB: s\.directCreditPerMB \?\? 0\.1/);

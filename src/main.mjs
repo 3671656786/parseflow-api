@@ -19,6 +19,7 @@ import { openApiSpec, postmanCollection, sdkSource } from './registry/openapi.mj
 import { statusCatalog } from './status-codes.mjs';
 import { buildRankings, RANK_RANGES } from './rankings.mjs';
 import { loadTasks } from './scheduler.mjs';
+import { startQueueWorker } from './queue.mjs';
 import { startAutoBackup } from './remote-backup.mjs';
 import { dataPath } from './data-paths.mjs';
 import { runCompatMigration } from './data-compat.mjs';
@@ -134,7 +135,7 @@ const server = http.createServer(async (req, res) => {
       if (!RANK_RANGES.includes(range)) {
         return sendJson(res, 400, { code: 40001, message: 'range 仅支持 today / week / month / year', requestId: requestId(), data: null });
       }
-      const payload = okEnvelope({ data: buildRankings({ range }), api: 'rankings', version: VERSION, elapsedMs: 0, rid: requestId() });
+      const payload = okEnvelope({ data: await buildRankings({ range }), api: 'rankings', version: VERSION, elapsedMs: 0, rid: requestId() });
       return sendJson(res, 200, payload);
     }
     if (p === '/api/downloads/tutorials') {
@@ -243,6 +244,8 @@ const migratedFreePlan = migrateFreePlanForUsers();
 if (migratedFreePlan) console.log(`[INFO] 已为 ${migratedFreePlan} 个存量用户补发免费套餐月度积分`);
 loadTasks();
 startAutoBackup();
+// Redis 开启时启动批量任务队列 worker（未开启自动空转，不影响本地队列）
+startQueueWorker();
 // 未启用 Redis 时：验证码存本地数据库表，定期清理过期行（每 10 分钟）
 startOtpCleanup(10 * 60_000);
 

@@ -17,7 +17,7 @@ export const mediaBatchApi = {
   async handler({ params, method, key, user }) {
     if (method === 'GET') {
       const jobId = String(params.jobId || '');
-      const job = getJob(jobId);
+      const job = await getJob(jobId);
       if (!job) return { status: 404, code: 40401, message: '任务不存在' };
       if (job.userId && user && job.userId !== user.id && user.role !== 'admin') {
         return { status: 403, code: 40304, message: '无权查看该任务' };
@@ -35,7 +35,7 @@ export const mediaBatchApi = {
     if (!items.length || items.length > 100) {
       return { status: 400, code: 40001, message: 'items 必须是 1-100 条链接的数组' };
     }
-    const job = createBatchJob({ items, userId: user?.id || '', keyId: key?.id || '', cost: user?.role === 'admin' ? 0 : 1 });
+    const job = await createBatchJob({ items, userId: user?.id || '', keyId: key?.id || '', cost: user?.role === 'admin' ? 0 : 1 });
     return { status: 202, code: 0, message: 'accepted', data: { jobId: job.id, status: job.status, total: job.total, queryUrl: `/api/v1/media/batch?jobId=${job.id}` } };
   },
 };

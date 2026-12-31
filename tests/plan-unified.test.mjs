@@ -80,7 +80,7 @@ test('积分状态卡片：无显式套餐时按默认免费套餐展示每月�
   const child = spawn(process.execPath, ['src/main.mjs'], {
     cwd: ROOT,
     env: {
-      ...process.env,
+      ...process.env, OTP_REDIS_ENABLED: 'false',
       API_PLATFORM_DATA_DIR: tmp,
       API_PLATFORM_PORT: String(port),
       API_PLATFORM_ADMIN_USERNAME: 'admin',

@@ -1,4 +1,4 @@
-/** 批量解析任务队列：异步并发处理 + JSON/CSV 导出 */
+/** 批量解析任务队列：异步并发处理 + JSON/CSV 导出；Redis 开启时可选共享队列（RPUSH / RPOP worker） */
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -6,6 +6,7 @@ import { dataPath, resolveReadPath, resolveWritePath, ensureDataLayout } from '.
 import { writeJsonAtomic } from './fs-util.mjs';
 import { getApiByPath } from './registry/index.mjs';
 import { chargeCredits } from './store.mjs';
+import { auxExec, redisConfig } from './redis-aux.mjs';
 
 const FILE = dataPath('core/jobs.json');
 const MAX_JOBS = 50;
@@ -20,16 +21,38 @@ function load() {
     }
   } catch { /* ignore */ }
 }
-function persist() {
+function mirrorJob(job) {
+  if (!job?.id || !redisConfig().enabled) return;
+  const snapshot = JSON.stringify(job);
+  void auxExec((c, p) => c.command('SET', `${p}job:${job.id}`, snapshot, 'EX', '86400'));
+}
+function persist(job = null) {
   writeJsonAtomic(resolveWritePath(FILE), { jobs: [...jobs.values()].slice(0, MAX_JOBS) });
+  if (job) mirrorJob(job);
 }
 load();
 
-export function getJob(id) {
-  return jobs.get(String(id || '')) || null;
+async function fetchJobFromRedis(id) {
+  const r = await auxExec((c, p) => c.command('GET', `${p}job:${id}`));
+  if (!r.ok || !r.value) return null;
+  try {
+    const j = JSON.parse(String(r.value));
+    return j && j.id ? j : null;
+  } catch { return null; }
 }
 
-export function createBatchJob({ items, userId, keyId, cost = 1 }) {
+export async function getJob(id) {
+  const key = String(id || '');
+  const local = jobs.get(key);
+  if (local) return local;
+  if (redisConfig().enabled) {
+    const j = await fetchJobFromRedis(key);
+    if (j) { jobs.set(j.id, j); return j; }
+  }
+  return null;
+}
+
+export async function createBatchJob({ items, userId, keyId, cost = 1 }) {
   const id = randomBytes(8).toString('hex');
   const job = {
     id, userId, keyId, status: 'queued', createdAt: Date.now(), startedAt: 0, finishedAt: 0,
@@ -40,12 +63,16 @@ export function createBatchJob({ items, userId, keyId, cost = 1 }) {
     const oldest = [...jobs.keys()].slice(MAX_JOBS);
     oldest.forEach((k) => jobs.delete(k));
   }
-  persist();
+  persist(job);
+  if (redisConfig().enabled) {
+    const queued = await auxExec((c, p) => c.command('RPUSH', `${p}queue:batch`, JSON.stringify({ jobId: id, items, cost })));
+    if (queued.ok) return job;
+  }
   void runJob(job, items, cost).catch((e) => {
     console.error('[批量任务异常]', job.id, e);
     job.status = 'failed';
     job.finishedAt = Date.now();
-    persist();
+    persist(job);
   });
   return job;
 }
@@ -55,7 +82,7 @@ async function runJob(job, items, cost) {
   const concurrency = 3;
   job.status = 'running';
   job.startedAt = Date.now();
-  persist();
+  persist(job);
   let cursor = 0;
   const worker = async () => {
     while (cursor < items.length) {
@@ -75,13 +102,44 @@ async function runJob(job, items, cost) {
       }
       job.done += 1;
       if (job.results[idx].ok) job.success += 1; else job.failed += 1;
-      persist();
+      persist(job);
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
   job.status = 'done';
   job.finishedAt = Date.now();
-  persist();
+  persist(job);
+}
+
+let queueWorkerStarted = false;
+/** 启动 Redis 批量任务 worker（Redis 未开启时自动空转，不会影响本地队列） */
+export function startQueueWorker() {
+  if (queueWorkerStarted) return;
+  queueWorkerStarted = true;
+  let running = false;
+  const tick = async () => {
+    if (!running && redisConfig().enabled) {
+      running = true;
+      try {
+        const r = await auxExec((c, p) => c.command('RPOP', `${p}queue:batch`));
+        if (r.ok && typeof r.value === 'string' && r.value.startsWith('{')) {
+          let payload = null;
+          try { payload = JSON.parse(r.value); } catch { payload = null; }
+          if (payload?.jobId) {
+            const job = jobs.get(payload.jobId) || await fetchJobFromRedis(payload.jobId);
+            if (job && job.status === 'queued') {
+              jobs.set(job.id, job);
+              await runJob(job, Array.isArray(payload.items) ? payload.items : [], Number(payload.cost) || 0);
+            }
+          }
+        }
+      } catch { /* ignore worker errors */ }
+      running = false;
+    }
+    const timer = setTimeout(tick, 300);
+    timer.unref?.();
+  };
+  tick();
 }
 
 function csvCell(v) {

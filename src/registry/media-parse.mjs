@@ -167,10 +167,10 @@ export const mediaParseApi = {
       return result;
     };
 
-    // 热点缓存（成功结果，5 分钟）
+    // 热点缓存（成功结果，5 分钟；Redis 开启时多实例共享）
     const ck = cacheKey(text);
     if (!params.skipCache) {
-      const hit = cacheGet(ck);
+      const hit = await cacheGet(ck);
       if (hit) return done({ status: 200, code: 0, message: 'ok', data: { ...hit, cached: true } });
     }
 
@@ -190,7 +190,7 @@ export const mediaParseApi = {
           const headers = DOWNLOAD_HEADERS[builtin] || { 'User-Agent': 'Mozilla/5.0' };
           nb = await withVideoSizeMb(nb, headers);
           const data = { ...nb, downloadHeaders: headers, cached: false };
-          cacheSet(ck, data);
+          await cacheSet(ck, data);
           return { status: 200, code: 0, message: 'ok', data };
         }
         return {
@@ -204,7 +204,7 @@ export const mediaParseApi = {
           const headers = DOWNLOAD_HEADERS[ext] || { 'User-Agent': 'Mozilla/5.0' };
           const parsed = await withVideoSizeMb(await parseExtPlatform(ext, text), headers);
           const data = { ...parsed, downloadHeaders: headers, cached: false };
-          cacheSet(ck, data);
+          await cacheSet(ck, data);
           return { status: 200, code: 0, message: 'ok', data };
         } catch (e) {
           return {

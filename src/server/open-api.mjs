@@ -89,10 +89,10 @@ export async function handleOpenApi(req, res, url) {
 
   // 2) 三级限流：全局 QPS → 用户/用户组 QPS → Key QPS
   const group = resolveUserGroup(settings, user);
-  const globalLimit = takeRateToken('global', settings.globalQps);
+  const globalLimit = await takeRateToken('global', settings.globalQps);
   const userQps = effectiveUserQps(user, settings);
-  const userLimit = takeRateToken(`user:${user.id}`, userQps);
-  const keyLimit = takeRateToken(`key:${key.id}`, key.rateLimit || user.defaultKeyRateLimit || config.defaultRateLimit);
+  const userLimit = await takeRateToken(`user:${user.id}`, userQps);
+  const keyLimit = await takeRateToken(`key:${key.id}`, key.rateLimit || user.defaultKeyRateLimit || config.defaultRateLimit);
   const rateHeaders = {
     'X-RateLimit-Limit': String(keyLimit.limit),
     'X-RateLimit-Remaining': String(keyLimit.remaining),
@@ -109,7 +109,7 @@ export async function handleOpenApi(req, res, url) {
   // 单 Key 单日额度
   if (key.dailyLimit > 0) {
     const dayKey = `daily:${key.id}:${new Date().toISOString().slice(0, 10)}`;
-    const dayLimit = takeRateToken(dayKey, key.dailyLimit);
+    const dayLimit = await takeRateToken(dayKey, key.dailyLimit);
     if (!dayLimit.allowed) {
       return finish(429, errEnvelope({ code: 42904, message: `密钥单日额度已用尽（${key.dailyLimit} 次/天）`, rid }), rateHeaders);
     }

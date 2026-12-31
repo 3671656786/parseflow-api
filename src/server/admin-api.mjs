@@ -30,6 +30,7 @@ import { smtpTestMail } from '../email-templates.mjs';
 import { reloadEnvFile } from '../config.mjs';
 import { normalizeGroups, activeDiscounts, bestDiscount, priceBreakdown } from '../pricing.mjs';
 import { otpBackendInfo, resetRedisClient } from '../otp-store.mjs';
+import { redisAuxInfo, resetAuxRedisClient } from '../redis-aux.mjs';
 import { publicBackupConfig, runAutoBackup, saveBackupConfig, testRemoteBackup, pruneRemoteNow } from '../remote-backup.mjs';
 import { dataLayoutStatus, DIR_CATEGORIES, userHomeDir } from '../data-paths.mjs';
 
@@ -49,7 +50,7 @@ export async function handleAdminApi(req, res, url) {
   const path = url.pathname.replace(/\/+$/, '');
   const send = (status, body) => sendJson(res, status, body, { 'X-Request-Id': rid });
 
-  const user = currentSessionUser(req);
+  const user = await currentSessionUser(req);
   if (!user) return send(401, errEnvelope({ code: 40101, message: '请先登录', rid }));
   if (user.role !== 'admin') return send(403, errEnvelope({ code: 40301, message: '仅管理员可访问', rid }));
 
@@ -388,6 +389,7 @@ export async function handleAdminApi(req, res, url) {
           return { configured: c.enabled, host: c.host, port: c.port, secure: c.secure, authMethod: c.authMethod || 'auto' };
         })(),
         otp: await otpBackendInfo(),
+        redisAux: await redisAuxInfo(),
         bannedIps: listBannedIps(),
       },
       api: 'admin.system', version: VERSION, elapsedMs: 0, rid,
@@ -395,9 +397,11 @@ export async function handleAdminApi(req, res, url) {
   }
   if (path === '/admin/api/system/test-redis' && method === 'POST') {
     resetRedisClient();
+    resetAuxRedisClient();
     const info = await otpBackendInfo();
+    const aux = await redisAuxInfo();
     return send(200, okEnvelope({
-      data: info,
+      data: { ...info, aux },
       api: 'admin.system.testRedis',
       version: VERSION,
       elapsedMs: 0,
@@ -406,7 +410,7 @@ export async function handleAdminApi(req, res, url) {
   }
   if (path === '/admin/api/system/reload-env' && method === 'POST') {
     const r = reloadEnvFile();
-    if (r.ok) resetRedisClient();
+    if (r.ok) { resetRedisClient(); resetAuxRedisClient(); }
     audit({ action: 'system.reloadEnv', target: '', result: r.ok ? 'ok' : 'failed', ip: 'console' });
     const c = smtpConfig();
     return send(r.ok ? 200 : 400, okEnvelope({
@@ -414,6 +418,7 @@ export async function handleAdminApi(req, res, url) {
         ...r,
         smtp: { configured: c.enabled, host: c.host, port: c.port, secure: c.secure, authMethod: c.authMethod || 'auto' },
         otp: await otpBackendInfo(),
+        redisAux: await redisAuxInfo(),
       },
       api: 'admin.system.reloadEnv', version: VERSION, elapsedMs: 0, rid,
     }));
@@ -574,10 +579,10 @@ export async function handleAdminApi(req, res, url) {
     return send(200, okEnvelope({ data: { tasks: listTasks() }, api: 'admin.tasks', version: VERSION, elapsedMs: 0, rid }));
   }
   if (path === '/admin/api/cache' && method === 'GET') {
-    return send(200, okEnvelope({ data: { ...cacheStats(), ...concurrencyStats() }, api: 'admin.cache', version: VERSION, elapsedMs: 0, rid }));
+    return send(200, okEnvelope({ data: { ...(await cacheStats()), ...concurrencyStats() }, api: 'admin.cache', version: VERSION, elapsedMs: 0, rid }));
   }
   if (path === '/admin/api/cache' && method === 'DELETE') {
-    cacheClear();
+    await cacheClear();
     return send(200, okEnvelope({ data: { cleared: true }, api: 'admin.cache.clear', version: VERSION, elapsedMs: 0, rid }));
   }
   if (path === '/admin/api/analytics' && method === 'GET') {

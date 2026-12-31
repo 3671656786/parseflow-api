@@ -728,14 +728,16 @@ function openProxyConfirm(info) {
     <table class="kv-table"><tbody>
       <tr><td>文件名</td><td class="mono">${esc(info.filename)}</td></tr>
       <tr><td>文件大小</td><td>${fmtNum(info.sizeMb)} MB（${fmtNum(info.sizeBytes)} 字节）</td></tr>
-      <tr><td>浏览器直连服务费</td><td>${fmtNum(info.directEstimatedCost ?? 0)} 积分（${fmtNum(info.directRate ?? 0.1)} 积分/MB，按文件大小预扣）</td></tr>
+      <tr><td>浏览器直连</td><td>${info.directSupported === false ? '<span class="tag off">防盗链受限，将自动切换代理下载</span>' : '<span class="tag ok">可用</span>'}</td></tr>
+      <tr><td>浏览器直连服务费</td><td>${info.directSupported === false ? '不可用（防盗链校验）' : `${fmtNum(info.directEstimatedCost ?? 0)} 积分（${fmtNum(info.directRate ?? 0.1)} 积分/MB，按文件大小预扣）`}</td></tr>
       <tr><td>代理并发线程</td><td><select class="input" id="proxyThreads" style="width:170px;padding:4px 6px">${options}</select></td></tr>
       <tr><td>代理预计消耗</td><td>${fmtNum(info.estimatedCost)} 积分${info.threadMultiplier > 1 ? `（含 ${info.threadMultiplier} 倍多线程系数）` : ''}</td></tr>
       <tr><td>当前余额</td><td>${fmtNum(info.creditsRemaining)} 积分</td></tr>
     </tbody></table>
-    <p class="card-sub" style="margin:12px 0">浏览器直连：由你的浏览器直接向 CDN 发起下载请求，不消耗本站服务器流量，按文件大小预收服务费；部分平台有防盗链或跨域限制，受限时请使用原有代理下载。代理下载：服务器中转，按实际传输流量实时扣费，不预扣、不多扣，失败只扣已消耗。</p>
-    <div class="btn-row"><button type="button" class="btn btn-primary" data-action="direct-start">浏览器直连下载</button>
-      <button type="button" class="btn btn-soft" data-action="proxy-start">代理下载</button>
+    <p class="card-sub" style="margin:12px 0">${info.directSupported === false ? '检测到该平台直链有防盗链校验，浏览器直接下载会被拒绝，将自动改用原有代理下载（服务器中转，按实际传输流量计费）。' : '浏览器直连：由你的浏览器直接向 CDN 发起下载请求，不消耗本站服务器流量，按文件大小预收服务费；部分平台有防盗链或跨域限制，受限时请使用原有代理下载。代理下载：服务器中转，按实际传输流量实时扣费，不预扣、不多扣，失败只扣已消耗。'}</p>
+    <div class="btn-row">${info.directSupported === false
+      ? '<button type="button" class="btn btn-primary" data-action="proxy-start">代理下载（推荐）</button>'
+      : '<button type="button" class="btn btn-primary" data-action="direct-start">浏览器直连下载</button><button type="button" class="btn btn-soft" data-action="proxy-start">代理下载</button>'}
       <button type="button" class="btn btn-soft" data-action="proxy-close">取消</button></div>
   </div>`;
   document.body.appendChild(box);
@@ -904,22 +906,44 @@ async function startProxyDownload(info) {
   }
 }
 
-/** 浏览器直连下载：服务端仅校验直链并按文件大小收服务费，文件由浏览器直连 CDN，不经过本站流量 */
+/** 浏览器直连下载：服务端仅校验直链并按文件大小收服务费，文件由浏览器直连 CDN，不经过本站流量；
+ *  防盗链直链（Referer 校验）无法由浏览器伪造请求头，自动改用原有代理下载完成。 */
 async function startDirectDownload(info) {
+  if (!info) return;
+  const switchProxy = (msg = '该平台直链有防盗链限制，已自动切换为代理下载') => {
+    closeProxyConfirm();
+    state.proxyTask = null;
+    updateProxyProgress();
+    toast(msg);
+    return startProxyDownload(state.proxyInfo || info);
+  };
+  if (info.directSupported === false) return switchProxy();
   closeProxyConfirm();
   const raw = state.proxyRaw || {};
-  proxyAbort = new AbortController();
   state.proxyTask = {
     mode: 'direct', filename: info.filename, total: info.sizeBytes || 0, received: 0,
     estimatedCost: info.directEstimatedCost ?? 0, status: 'downloading',
     rawUrl: raw.url || '', platform: raw.platform || '',
   };
   updateProxyProgress();
+  let r;
   try {
-    const r = await api('/api/user/proxy-download/direct', {
+    r = await api('/api/user/proxy-download/direct', {
       method: 'POST', body: { url: raw.url || '', platform: raw.platform || '' },
     });
-    if (!r.ok) throw new Error(r.message || '浏览器直连下载开通失败');
+  } catch (e) {
+    if (state.proxyTask) { state.proxyTask.status = 'error'; updateProxyProgress(); }
+    toast(e?.message || '浏览器直连下载失败', true);
+    return;
+  }
+  if (!r.ok) {
+    if (r.code === 42204) return switchProxy();
+    if (state.proxyTask) { state.proxyTask.status = 'error'; updateProxyProgress(); }
+    toast(r.message || '浏览器直连下载失败', true);
+    return;
+  }
+  proxyAbort = new AbortController();
+  try {
     const d = r.data || {};
     state.proxyTask.filename = d.filename || info.filename;
     state.proxyTask.total = d.sizeBytes || info.sizeBytes || 0;
@@ -968,7 +992,7 @@ async function startDirectDownload(info) {
         return;
       } catch (e) {
         if (e?.name === 'AbortError') throw e;
-        // 跨域或防盗链导致浏览器无法读取文件：退回打开直链另存，可改用原有代理
+        // 跨域导致浏览器无法读取文件：保留直链打开/代理下载兜底
       }
     }
     if (!state.proxyTask || state.proxyTask.status === 'canceled') return;
@@ -2170,8 +2194,8 @@ function renderAdmin() {
       </div>
       <div class="switch-row" style="margin-top:14px"><div><strong>SMTP 邮件服务</strong><small>${sys.smtp?.configured ? `已配置 · ${esc(sys.smtp.host)}:${sys.smtp.port}${sys.smtp.secure ? ' · TLS' : ' · STARTTLS'} · 认证 ${esc(sys.smtp.authMethod || 'auto')}` : '未配置：请在 .env 填写 SMTP_*（兼容 QQ / 163 / Gmail / Outlook / 企业邮）后重启'}</small></div>
         <button type="button" class="btn btn-soft btn-sm" data-action="sys-test-mail">发送测试邮件</button></div>
-      <div class="switch-row"><div><strong>验证码存储</strong><small>${sys.otp?.redisEnabled ? (sys.otp.reachable ? `Redis 已启用并连接 · ${esc(sys.otp.redisUrl)} · 前缀 ${esc(sys.otp.keyPrefix)}` : `Redis 已开启但暂不可达，已回退本地数据库 · ${esc(sys.otp.lastError || '')} · 目标 ${esc(sys.otp.config?.host)}:${esc(sys.otp.config?.port)}/${esc(sys.otp.config?.db)}（密码 ${sys.otp.config?.hasPassword ? '已读取' : '未读取'}）`) : '本地数据库表（按 expireAt 过滤 + 每 10 分钟清理过期行）；当前进程未读到 OTP_REDIS_ENABLED=true，请点下方重新加载 .env 或执行 apikzt restart'}</small></div>
-        <span class="tag ${sys.otp?.redisEnabled && sys.otp?.reachable ? 'ok' : ''}">${sys.otp?.redisEnabled && sys.otp?.reachable ? 'Redis' : '本地表'}</span></div>
+      <div class="switch-row"><div><strong>Redis 存储（总开关）</strong><small>${sys.otp?.redisEnabled ? (sys.otp.reachable ? `Redis 已启用并连接 · ${esc(sys.otp.redisUrl)} · 前缀 ${esc(sys.otp.keyPrefix)} · 已接入：验证码 / 解析热点缓存 / QPS 限流 / 会话 / 任务队列 / 实时排行榜` : `Redis 已开启但暂不可达，全部功能自动回退本地 · ${esc(sys.otp.lastError || '')} · 目标 ${esc(sys.otp.config?.host)}:${esc(sys.otp.config?.port)}/${esc(sys.otp.config?.db)}（密码 ${sys.otp.config?.hasPassword ? '已读取' : '未读取'}）`) : '当前使用本地存储（验证码 / 缓存 / 限流 / 会话 / 任务队列 / 排行榜）；在 .env 设置 OTP_REDIS_ENABLED=true 与 REDIS_* 后点击「重新加载 .env」或重启即可全部启用 Redis（共用同一个总开关）'}</small></div>
+        <span class="tag ${sys.otp?.redisEnabled && sys.otp?.reachable ? 'ok' : ''}">${sys.otp?.redisEnabled && sys.otp?.reachable ? 'Redis' : '本地'}</span></div>
       <div class="btn-row" style="margin-top:10px"><button type="button" class="btn btn-soft btn-sm" data-action="reload-env">重新加载 .env（SMTP / Redis 立即生效）</button>
         <button type="button" class="btn btn-soft btn-sm" data-action="sys-test-redis">测试 Redis 连接</button></div>
       ${state.redisTest ? `<pre class="code" style="margin-top:10px"><code>${esc(JSON.stringify(state.redisTest, null, 2))}</code></pre>` : ''}

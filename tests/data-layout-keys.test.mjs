@@ -23,7 +23,7 @@ function runChild(code, tmp) {
     ${code}
   `], {
     cwd: ROOT, encoding: 'utf8', timeout: 120000,
-    env: { ...process.env, API_PLATFORM_DATA_DIR: tmp },
+    env: { ...process.env, API_PLATFORM_DATA_DIR: tmp, OTP_REDIS_ENABLED: 'false' },
   });
   assert.equal(r.status, 0, r.stderr || r.stdout);
   return JSON.parse(r.stdout.trim().split('\n').pop());
@@ -160,8 +160,8 @@ test('删除 API Key 同步清理用户专属文件夹文件、目录清单关�
       flushDbSave();
       const dir = keyDirOf(a.no, u.id);
       const beforeIndex = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')).length;
-      takeRateToken('key:' + a.id, 10);
-      takeRateToken('daily:' + a.id + ':2026-12-29', 10);
+      await takeRateToken('key:' + a.id, 10);
+      await takeRateToken('daily:' + a.id + ':2026-12-29', 10);
       const res = deleteKey(a.id);
       const afterIndex = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
       const r2 = deleteKey(b.id);

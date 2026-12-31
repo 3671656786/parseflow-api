@@ -1,6 +1,7 @@
 /** 用户注册 / 邮箱验证码 / 登录 / 2FA / 会话：/api/auth/* */
 import { sendJson, okEnvelope, errEnvelope, readJsonBody, requestId, clientIp } from '../http.mjs';
-import { signSessionToken, currentSessionUser } from '../auth.mjs';
+import { signSessionToken, currentSessionUser, sessionTokenFromReq } from '../auth.mjs';
+import { sessionCreate, sessionRevoke } from '../redis-aux.mjs';
 import {
   getUserByName, getUserByEmail, getUserById, createUser, verifySecret, updateUser, takeSignupSlot, getSettings, publicUserView,
   ensureInviteCode, findUserByInviteCode, roundCredits, isIpBanned, ensurePlanReset, shanghaiMonthStart,
@@ -69,7 +70,7 @@ export async function handleAuthApi(req, res, url) {
   }
 
   if (path === '/api/auth/me' && method === 'GET') {
-    const user = currentSessionUser(req);
+    const user = await currentSessionUser(req);
     if (user) ensureInviteCode(user);
     return send(200, okEnvelope({ data: { user: user ? publicUserView(user) : null }, api: 'auth.me', version: '1.0', elapsedMs: 0, rid }));
   }
@@ -199,6 +200,7 @@ export async function handleAuthApi(req, res, url) {
       }
       const token = signSessionToken(user.id);
       setSessionCookie(res, token);
+      await sessionCreate(token, user.id);
       audit({ action: 'auth.register', target: user.username, ip: clientIp(req), ref: inviter ? inviter.username : '' });
       const fresh = getUserById(user.id);
       return send(200, okEnvelope({
@@ -232,17 +234,19 @@ export async function handleAuthApi(req, res, url) {
     updateUser(user.id, { lastLoginAt: Date.now() });
     const token = signSessionToken(user.id);
     setSessionCookie(res, token);
+    await sessionCreate(token, user.id);
     audit({ action: 'auth.login', target: user.username, ip });
     return send(200, okEnvelope({ data: { token, user: publicUserView(getUserByName(user.username)) }, api: 'auth.login', version: '1.0', elapsedMs: 0, rid }));
   }
 
   if (path === '/api/auth/logout' && method === 'POST') {
+    await sessionRevoke(sessionTokenFromReq(req));
     res.setHeader('Set-Cookie', 'ap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
     return send(200, okEnvelope({ data: { loggedOut: true }, api: 'auth.logout', version: '1.0', elapsedMs: 0, rid }));
   }
 
   if (path === '/api/auth/2fa/setup' && method === 'POST') {
-    const user = currentSessionUser(req);
+    const user = await currentSessionUser(req);
     if (!user) return send(401, errEnvelope({ code: 40102, message: '请先登录', rid }));
     if (!verifySecret(body.password || '', user.passwordSalt, user.passwordHash)) {
       return send(401, errEnvelope({ code: 40101, message: '密码错误', rid }));
@@ -253,7 +257,7 @@ export async function handleAuthApi(req, res, url) {
   }
 
   if (path === '/api/auth/2fa/enable' && method === 'POST') {
-    const user = currentSessionUser(req);
+    const user = await currentSessionUser(req);
     if (!user || !user.totpSecret) return send(400, errEnvelope({ code: 40001, message: '请先获取 2FA 密钥', rid }));
     if (!verifyTotp(user.totpSecret, body.code)) return send(400, errEnvelope({ code: 40004, message: '动态验证码错误', rid }));
     updateUser(user.id, { totpEnabled: true });
@@ -262,7 +266,7 @@ export async function handleAuthApi(req, res, url) {
   }
 
   if (path === '/api/auth/2fa/disable' && method === 'POST') {
-    const user = currentSessionUser(req);
+    const user = await currentSessionUser(req);
     if (!user) return send(401, errEnvelope({ code: 40102, message: '请先登录', rid }));
     if (!verifyTotp(user.totpSecret, body.code) && !verifySecret(body.password || '', user.passwordSalt, user.passwordHash)) {
       return send(400, errEnvelope({ code: 40004, message: '动态验证码或密码错误', rid }));

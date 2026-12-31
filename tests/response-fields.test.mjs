@@ -39,7 +39,7 @@ test.before(async () => {
   localPort = await new Promise((resolve) => localServer.listen(0, '127.0.0.1', () => resolve(localServer.address().port)));
   child = spawn(process.execPath, ['src/main.mjs'], {
     cwd: ROOT,
-    env: { ...process.env, API_PLATFORM_HOST: '127.0.0.1', API_PLATFORM_PORT: String(PORT), API_PLATFORM_DATA_DIR: TMP, API_PLATFORM_ADMIN_PASSWORD: 'test123456' },
+    env: { ...process.env, OTP_REDIS_ENABLED: 'false', API_PLATFORM_HOST: '127.0.0.1', API_PLATFORM_PORT: String(PORT), API_PLATFORM_DATA_DIR: TMP, API_PLATFORM_ADMIN_PASSWORD: 'test123456' },
     stdio: 'ignore',
   });
   for (let i = 0; i < 60; i++) {

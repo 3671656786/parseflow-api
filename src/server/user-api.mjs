@@ -120,7 +120,7 @@ export async function handleUserApi(req, res, url) {
   const method = (req.method || 'GET').toUpperCase();
   const path = url.pathname.replace(/\/+$/, '');
   const send = (status, body) => sendJson(res, status, body, { 'X-Request-Id': rid });
-  const user = currentSessionUser(req);
+  const user = await currentSessionUser(req);
   if (!user) return send(401, errEnvelope({ code: 40101, message: '请先登录', rid }));
 
   // 代理下载第一步：仅探测大小与预计消耗，不传输文件本体、不扣费
@@ -156,6 +156,13 @@ export async function handleUserApi(req, res, url) {
     const threadMultiplier = proxyThreadMultiplier(threads);
     const estimatedCost = roundCredits(proxyCharge(contentLen, st, user) * threadMultiplier);
     const directEstimatedCost = roundCredits(directCharge(contentLen, st, user));
+    // 探测浏览器直连可行性：不带平台 Referer 模拟浏览器直连，防盗链直链会 403 → 自动建议/切换代理下载
+    let directSupported = true;
+    if (platform) {
+      const probe = await proxyFetchUpstream(rawUrl, '', 'GET', { 'Accept-Encoding': 'identity', Range: 'bytes=0-0' });
+      directSupported = Boolean(!probe.error && probe.upstream && probe.upstream.ok);
+      if (probe.upstream?.body) { try { await probe.upstream.body.cancel(); } catch {} }
+    }
     const qs = new URLSearchParams({ url: rawUrl, platform, filename, threads: String(threads) });
     return send(200, okEnvelope({
       data: {
@@ -165,6 +172,8 @@ export async function handleUserApi(req, res, url) {
         threads, maxThreads, threadMultiplier,
         estimatedCost,
         directEstimatedCost,
+        directSupported,
+        directBlockedReason: directSupported ? '' : 'hotlink',
         proxyRate: Math.max(0, Number(st.proxyCreditPerMB) || 0),
         directRate: Math.max(0, Number(st.directCreditPerMB) || 0),
         creditsRemaining: available,
@@ -354,7 +363,7 @@ export async function handleUserApi(req, res, url) {
     }
     // 模拟浏览器直连：不带平台 Referer 探测直链是否允许站外直接访问（防盗链会 403）
     const probe = await proxyFetchUpstream(rawUrl, '', 'GET', { 'Accept-Encoding': 'identity', Range: 'bytes=0-0' });
-    if (probe.error) return send(probe.status, errEnvelope({ code: probe.code, message: probe.error, rid }));
+    if (probe.error) return send(probe.status || 422, errEnvelope({ code: 42204, message: '浏览器直连探测失败，请使用原有代理下载', rid }));
     const probeOk = Boolean(probe.upstream && probe.upstream.ok);
     const probeHeaders = probe.upstream?.headers;
     if (probe.upstream?.body) { try { await probe.upstream.body.cancel(); } catch {} }
@@ -545,7 +554,7 @@ export async function handleUserApi(req, res, url) {
   // 前台体验页解析：IP 限流 + 积分扣除；与开放接口共享同一解析引擎
   // 天气接口登录态在线体验（无 Key 时走此处，按接口价格扣费并限流）
   if (path === '/api/user/weather-demo' && method === 'GET') {
-    const limit = takeRateToken(`demo-weather:${clientIp(req)}|${user.id}`, 10);
+    const limit = await takeRateToken(`demo-weather:${clientIp(req)}|${user.id}`, 10);
     if (!limit.allowed) return send(429, errEnvelope({ code: 42901, message: '天气在线体验每分钟最多 10 次', rid }));
     const api = getApiByPath('/api/weather');
     if (!api) return send(404, errEnvelope({ code: 40401, message: '天气接口未注册', rid }));
@@ -578,7 +587,7 @@ export async function handleUserApi(req, res, url) {
   if (path === '/api/user/demo' && method === 'POST') {
     const settings = getSettings();
     if (!settings.demoEnabled) return send(403, errEnvelope({ code: 40301, message: '体验解析已关闭', rid }));
-    const limit = takeRateToken(`demo:${clientIp(req)}|${user.id}`, 10);
+    const limit = await takeRateToken(`demo:${clientIp(req)}|${user.id}`, 10);
     if (!limit.allowed) return send(429, errEnvelope({ code: 42901, message: '体验解析每分钟最多 10 次', rid }));
     const api = getApiByPath('/api/v1/media/parse');
     // 预检：按最低可能价格判断，实际成功后再按平台定价扣费
@@ -634,7 +643,7 @@ export async function handleUserApi(req, res, url) {
     return send(200, okEnvelope({ data: checkinStatus(user.id), api: 'user.checkin.status', version: '1.0', elapsedMs: 0, rid }));
   }
   if (path === '/api/user/checkin' && method === 'POST') {
-    const limit = takeRateToken(`checkin:${user.id}`, 20);
+    const limit = await takeRateToken(`checkin:${user.id}`, 20);
     if (!limit.allowed) return send(429, errEnvelope({ code: 42901, message: '操作过于频繁，请稍后再试', rid }));
     const r = performCheckin(user.id, body.captcha);
     if (!r.ok) {
@@ -726,10 +735,10 @@ export async function handleUserApi(req, res, url) {
     return send(200, okEnvelope({ data: buildAnalytics({ userId: user.id }), api: 'user.analytics', version: '1.0', elapsedMs: 0, rid }));
   }
   if (path === '/api/user/cache' && method === 'GET') {
-    return send(200, okEnvelope({ data: cacheStats(), api: 'user.cache', version: '1.0', elapsedMs: 0, rid }));
+    return send(200, okEnvelope({ data: await cacheStats(), api: 'user.cache', version: '1.0', elapsedMs: 0, rid }));
   }
   if (path === '/api/user/cache' && method === 'DELETE') {
-    cacheClear();
+    await cacheClear();
     return send(200, okEnvelope({ data: { cleared: true }, api: 'user.cache.clear', version: '1.0', elapsedMs: 0, rid }));
   }
 

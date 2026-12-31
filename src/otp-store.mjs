@@ -12,40 +12,17 @@ import {
   cleanupExpiredEmailCodes, getSettings, verifySecret,
 } from './store.mjs';
 import { createHash } from 'node:crypto';
-import { MiniRedis, parseRedisUrl } from './redis-mini.mjs';
+import { MiniRedis } from './redis-mini.mjs';
+import { redisConfig } from './redis-config.mjs';
 
-const KEY_PREFIX_DEFAULT = 'parseflow:otp:';
 let redisClient = null;
 let redisClientKey = '';
 let redisDownUntil = 0;
 let lastRedisError = '';
 
-function envBool(name, fallback = false) {
-  const v = process.env[name];
-  if (v === undefined || v === '') return fallback;
-  return /^(1|true|yes|on)$/i.test(String(v).trim());
-}
-
+/** 验证码 Redis 配置（与缓存 / 限流 / 会话 / 队列 / 排行榜共用 OTP_REDIS_ENABLED 总开关） */
 export function otpConfig() {
-  const enabled = envBool('OTP_REDIS_ENABLED', false);
-  const urlRaw = (process.env.REDIS_URL || '').trim();
-  const urlCfg = parseRedisUrl(urlRaw);
-  // REDIS_URL 为完整连接串时优先于拆分的 REDIS_HOST/PORT 等字段（避免模板默认值干扰）
-  const host = (urlCfg?.host || process.env.REDIS_HOST || '127.0.0.1').trim();
-  const port = Number(urlCfg?.port || process.env.REDIS_PORT || 6379);
-  const username = urlCfg?.username || process.env.REDIS_USERNAME || '';
-  const password = urlCfg?.password || process.env.REDIS_PASSWORD || '';
-  const db = Number(urlCfg?.db ?? process.env.REDIS_DB ?? 0);
-  const useTls = Boolean(urlCfg?.tls) || envBool('REDIS_TLS', false);
-  const prefix = (urlCfg?.keyPrefix || process.env.REDIS_KEY_PREFIX || KEY_PREFIX_DEFAULT).trim();
-  const timeoutMs = Math.max(500, Number(process.env.REDIS_TIMEOUT_MS) || 2500);
-  return {
-    enabled,
-    host, port, username, password, db, tls: useTls,
-    keyPrefix: prefix.endsWith(':') ? prefix : prefix + ':',
-    timeoutMs,
-    displayUrl: `${useTls ? 'rediss' : 'redis'}://${host}:${port}/${db}`,
-  };
+  return redisConfig();
 }
 
 function getClient() {

@@ -44,7 +44,7 @@ test('集成：Nginx 代理头写入调用日志', async () => {
   const child = spawn(process.execPath, ['src/main.mjs'], {
     cwd: ROOT,
     env: {
-      ...process.env,
+      ...process.env, OTP_REDIS_ENABLED: 'false',
       API_PLATFORM_HOST: '127.0.0.1',
       API_PLATFORM_PORT: String(port),
       API_PLATFORM_DATA_DIR: tmp,

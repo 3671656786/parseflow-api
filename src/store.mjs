@@ -29,6 +29,11 @@ const KEY_BUCKETS = 8;    // 密钥分 8 桶
 const LOG_CHUNK = 200;
 const LOG_MAX_FILES = 10;
 const MAX_LOGS = LOG_CHUNK * LOG_MAX_FILES;
+let logVersion = 0;
+/** 调用日志版本号：每次写入/清理日志自增，用于实时排行榜缓存一致性校验 */
+export function getLogVersion() {
+  return logVersion;
+}
 // 普通用户日志：每文件 200 条，最多 1 个文件（200 条）；超出 1 个文件（200）后清除旧文件
 const USER_LOG_CHUNK = 200;
 const USER_LOG_MAX_FILES = 1;
@@ -1864,6 +1869,7 @@ export function appendLog(entry) {
     userLogsCache.set(key, userLogs);
     dirtyUserLogs.add(key);
   }
+  logVersion += 1;
   try { recordMetric(entry); } catch { /* 指标不影响日志 */ }
   markDirty('logs');
   scheduleDbSave();
@@ -1878,6 +1884,7 @@ process.on('exit', () => {
 
 export function clearLogs(userId = null) {
   const d = db();
+  logVersion += 1;
   d.logs = userId ? (d.logs || []).filter((l) => l.userId !== userId) : [];
   if (userId) {
     const key = String(userId);
