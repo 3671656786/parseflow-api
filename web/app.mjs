@@ -609,11 +609,18 @@ function syncRoute() {
   if (PAGE === 'user') {
     state.route = 'user';
     const tab = new URLSearchParams(location.search).get('tab');
-    if (tab) state.userTab = tab;
+    if (tab) {
+      state.userTab = tab;
+      // 用掉一次性 tab 参数后立即从地址栏清除，避免后续 refreshState 反复跳回该标签
+      history.replaceState(null, '', location.pathname);
+    }
   } else if (PAGE === 'admin') {
     state.route = 'admin';
     const tab = new URLSearchParams(location.search).get('tab');
-    if (tab) state.adminTab = tab;
+    if (tab) {
+      state.adminTab = tab;
+      history.replaceState(null, '', location.pathname);
+    }
   }
   else {
     const hash = (location.hash || '#/home').replace(/^#\/?/, '');
