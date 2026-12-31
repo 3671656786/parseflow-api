@@ -85,6 +85,29 @@ function maskSecret(v) {
   return s ? `${s.slice(0, 10)}••••` : '';
 }
 
+/** 东八区当日 0 点时间戳（每日免费额度按此边界重置） */
+function shanghaiDayStart(now = Date.now()) {
+  const d = new Date(now + 8 * 3600_000);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - 8 * 3600_000;
+}
+
+/**
+ * 计算一次授权的费用。返回 { cost, freeReason, appFirstTime, dailyFreeLeft }
+ * freeReason：'first'=应用首次授权（不占每日额度）；'daily'=当日免费额度；null=正常计费
+ */
+function computeAuthCost(data, userId, appId, now = Date.now()) {
+  const st = getSettings();
+  const cost = Math.max(0, Math.round(Number(st.externalAuthCost) || 0));
+  const freePerDay = Math.max(0, Math.round(Number(st.externalAuthFreePerDay) || 0));
+  const appFirstTime = !data.grants.some((g) => g.appId === appId && g.userId === userId);
+  if (appFirstTime) return { cost: 0, freeReason: 'first', appFirstTime, dailyFreeLeft: freePerDay };
+  const dayStart = shanghaiDayStart(now);
+  const dailyFreeUsed = data.grants.filter((g) => g.userId === userId && g.dailyFree && Number(g.createdAt || 0) >= dayStart).length;
+  const dailyFreeLeft = Math.max(0, freePerDay - dailyFreeUsed);
+  if (dailyFreeLeft > 0) return { cost: 0, freeReason: 'daily', appFirstTime, dailyFreeLeft };
+  return { cost, freeReason: null, appFirstTime, dailyFreeLeft: 0 };
+}
+
 /* ───────────── 外部应用管理（管理后台） ───────────── */
 
 export function listExternalApps() {
@@ -229,9 +252,10 @@ export function createAuthRequest(app, { deviceName = '', ip = '' } = {}) {
     user_code: request.userCode,
     expires_in: Math.round(REQUEST_TTL_MS / 1000),
     interval: request.intervalSec,
-    verification_path: '/user?utab=extauth',
+    verification_path: '/user?tab=extauth',
     auth_cost: cost,
     first_free: true,
+    free_per_day: Math.max(0, Math.round(Number(getSettings().externalAuthFreePerDay) || 0)),
   };
 }
 
@@ -247,8 +271,10 @@ export function getRequestByUserCode(code) {
 export function pendingRequestView(r, userId = '') {
   const data = read();
   const app = data.apps.find((a) => a.id === r.appId);
-  const cost = Math.max(0, Math.round(Number(getSettings().externalAuthCost) || 0));
-  const firstFree = !userId || !data.grants.some((g) => g.appId === r.appId && g.userId === userId);
+  const freePerDay = Math.max(0, Math.round(Number(getSettings().externalAuthFreePerDay) || 0));
+  const p = userId
+    ? computeAuthCost(data, userId, r.appId, Date.now())
+    : { cost: Math.max(0, Math.round(Number(getSettings().externalAuthCost) || 0)), freeReason: null, appFirstTime: false, dailyFreeLeft: freePerDay };
   return {
     code: r.userCode,
     appName: app?.name || '未知应用',
@@ -259,8 +285,11 @@ export function pendingRequestView(r, userId = '') {
     createdAt: r.createdAt,
     expiresAt: r.expiresAt,
     intervalSec: r.intervalSec,
-    authCost: firstFree ? 0 : cost,
-    firstFree,
+    authCost: p.cost,
+    firstFree: p.freeReason === 'first',
+    freeReason: p.freeReason,
+    freePerDay,
+    dailyFreeLeft: p.dailyFreeLeft,
   };
 }
 
@@ -330,13 +359,12 @@ export function pollAuthRequest(clientId, deviceCode, { clientSecret = '', ip = 
       write(data);
       return { ok: true, status: 'expired', httpStatus: 410, message: '授权确认已超时未换取，请重新发起' };
     }
-    // 一次性颁发：专用受限 API Key + 用户中心会话 Token；授权费同次收取（每应用首次免费）
+    // 一次性颁发：专用受限 API Key + 用户中心会话 Token；授权费同次收取（应用首次免费，另有每日免费额度）
     const user = getUserById(r.authorizedUserId);
     if (!user) return { ok: false, status: 'expired', httpStatus: 410, message: '授权用户不存在' };
     const appName = data.apps.find((a) => a.id === r.appId)?.name || '外部应用';
-    const cost = Math.max(0, Math.round(Number(getSettings().externalAuthCost) || 0));
-    const firstFree = !data.grants.some((g) => g.appId === r.appId && g.userId === user.id);
-    const chargeCost = firstFree ? 0 : cost;
+    const pricing = computeAuthCost(data, user.id, r.appId, now);
+    const chargeCost = pricing.cost;
     let charged = 0;
     if (chargeCost > 0) {
       const charge = chargeCredits(user.id, chargeCost);
@@ -373,6 +401,7 @@ export function pollAuthRequest(clientId, deviceCode, { clientSecret = '', ip = 
       revokedAt: 0,
       creditsCost: charged,
       freeCharge: chargeCost === 0,
+      dailyFree: chargeCost === 0 && pricing.freeReason === 'daily',
     };
     data.grants.unshift(grant);
     r.status = 'consumed';
@@ -382,8 +411,9 @@ export function pollAuthRequest(clientId, deviceCode, { clientSecret = '', ip = 
     r.grantId = grant.id;
     r.creditsCost = charged;
     r.freeCharge = chargeCost === 0;
+    r.freeReason = pricing.freeReason;
     write(data);
-    audit({ action: 'externalauth.token', target: r.userCode, result: `${user.username} key=${record.id} cost=${charged}`, ip: ip || 'gateway' });
+    audit({ action: 'externalauth.token', target: r.userCode, result: `${user.username} key=${record.id} cost=${charged}${pricing.freeReason ? ` (${pricing.freeReason})` : ''}`, ip: ip || 'gateway' });
     return {
       ok: true,
       status: 'authorized',
@@ -395,6 +425,7 @@ export function pollAuthRequest(clientId, deviceCode, { clientSecret = '', ip = 
       appName,
       creditsCost: charged,
       free: chargeCost === 0,
+      freeReason: pricing.freeReason,
     };
   }
   return { ok: false, status: 'not_found', httpStatus: 404, message: '授权请求不存在' };
@@ -419,6 +450,9 @@ export function grantView(g) {
     createdAt: g.createdAt,
     lastUsedAt: g.lastUsedAt || g.createdAt,
     revokedAt: g.revokedAt || 0,
+    creditsCost: Number(g.creditsCost) || 0,
+    freeReason: Number(g.creditsCost) > 0 ? null : (g.dailyFree ? 'daily' : 'first'),
+    dailyFree: Boolean(g.dailyFree),
   };
 }
 

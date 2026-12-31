@@ -1609,7 +1609,8 @@ const EN_PHRASES = [
   ["确认吊销该授权？对应 API Key 将被禁用。", "Revoke this grant? The API key will be disabled."],
   ["免费", "Free"],
   ["允许第三方应用通过设备授权流获取用户凭据（用户中心确认）", "Let third-party apps obtain user credentials via device authorization (confirmed in user center)"],
-  ["外部登录授权费（积分/次，0=免费；每应用首次免费）", "External login fee (credits per grant, 0 = free; first grant per app is free)"],
+  ["外部登录授权费（积分/次，0=免费；应用首次免费）", "External login fee (credits per grant, 0 = free; first grant per app is free)"],
+  ["外部登录每日免费次数（0=无免费）", "Daily free external logins per user (0 = none)"],
 ];
 
 

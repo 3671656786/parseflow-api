@@ -946,7 +946,9 @@ test('外部应用设备授权与云端 KV 存储', async () => {
   const keyAfter = await req('/api/v1/media/audio', { method: 'POST', key: pd.apiKey.secret, body: { text: 'https://www.bilibili.com/video/BV1xx411c7mD', sandbox: true } });
   assert.equal(keyAfter.status, 403, '吊销后专用 Key 应失效');
 
-  // 吊销后再次授权：按 externalAuthCost（默认 100）扣费
+  // 吊销后再次授权：关闭每日免费后按 externalAuthCost（默认 100）扣费
+  const setFree0 = await req('/admin/api/settings', { method: 'POST', token: adminToken, body: { externalAuthFreePerDay: 0 } });
+  assert.equal(setFree0.status, 200);
   const bal0 = (await req('/api/auth/me', { token: buyer.token })).json.data.user.credits;
   const start3 = await req('/api/external-auth/start', { method: 'POST', body: { clientId: pubApp.clientId, deviceName: 'second' } });
   assert.equal(start3.status, 200);
@@ -964,6 +966,35 @@ test('外部应用设备授权与云端 KV 存储', async () => {
   assert.equal(poll5.json.data.creditsCost, 100);
   const bal1 = (await req('/api/auth/me', { token: buyer.token })).json.data.user.credits;
   assert.equal(Math.round((bal0 - bal1) * 10000) / 10000, 100, '应扣除 100 积分授权费');
+
+  // 恢复每日免费额度（默认 1 次）：第三次授权走每日免费，第四次再次计费
+  const setFree1 = await req('/admin/api/settings', { method: 'POST', token: adminToken, body: { externalAuthFreePerDay: 1 } });
+  assert.equal(setFree1.status, 200);
+  const start4 = await req('/api/external-auth/start', { method: 'POST', body: { clientId: pubApp.clientId, deviceName: 'daily-free' } });
+  assert.equal(start4.status, 200);
+  const sd4 = start4.json.data;
+  assert.equal(sd4.free_per_day, 1);
+  const pend4 = await req(`/api/user/external-auth/pending?code=${encodeURIComponent(sd4.user_code)}`, { token: buyer.token });
+  assert.equal(pend4.json.data.freeReason, 'daily', '应命中每日免费额度');
+  assert.equal(pend4.json.data.authCost, 0);
+  await req('/api/user/external-auth/confirm', { method: 'POST', token: buyer.token, body: { code: sd4.user_code, approve: true } });
+  const poll6 = await req('/api/external-auth/poll', { method: 'POST', body: { clientId: pubApp.clientId, deviceCode: sd4.device_code } });
+  assert.equal(poll6.json.data.status, 'authorized');
+  assert.equal(poll6.json.data.free, true);
+  assert.equal(poll6.json.data.freeReason, 'daily');
+  assert.equal(poll6.json.data.creditsCost, 0);
+
+  const start5 = await req('/api/external-auth/start', { method: 'POST', body: { clientId: pubApp.clientId, deviceName: 'over-quota' } });
+  assert.equal(start5.status, 200);
+  const sd5 = start5.json.data;
+  const pend5 = await req(`/api/user/external-auth/pending?code=${encodeURIComponent(sd5.user_code)}`, { token: buyer.token });
+  assert.equal(pend5.json.data.freeReason, null, '当日免费额度已用完应计费');
+  assert.equal(pend5.json.data.authCost, 100);
+  await req('/api/user/external-auth/confirm', { method: 'POST', token: buyer.token, body: { code: sd5.user_code, approve: true } });
+  const poll7 = await req('/api/external-auth/poll', { method: 'POST', body: { clientId: pubApp.clientId, deviceCode: sd5.device_code } });
+  assert.equal(poll7.json.data.status, 'authorized');
+  assert.equal(poll7.json.data.free, false);
+  assert.equal(poll7.json.data.creditsCost, 100, '超出每日免费额度应扣 100 积分');
 
   const ov = await req('/admin/api/external-auth', { token: adminToken });
   assert.equal(ov.status, 200);

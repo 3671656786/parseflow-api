@@ -1581,6 +1581,21 @@ function renderHome() {
 
   ${uptimeCardHtml()}
 
+  <div class="card" style="margin-top:18px;border:2px solid var(--accent, var(--brand));position:relative" id="extAuthBanner">
+    <div class="section-head">
+      <div>
+        <h2 class="card-title">⧉ 外部应用登录授权 · 让第三方应用用本站账号登录</h2>
+        <p class="card-sub">第三方应用（如 chat-deepseek）发起授权 → 你在本站输入验证码确认（类 2FA 二次验证）→ 应用获得绑定你账号的<strong>专用 API Key + 会话 Token</strong>。应用首次授权免费，每日另有免费额度（默认 1 次），可随时吊销。</p>
+      </div>
+      <span class="chip ok">首次免费</span>
+    </div>
+    <div class="btn-row">
+      ${state.user ? '<a class="btn btn-primary btn-sm" href="/user?tab=extauth">进入授权确认页 →</a>' : '<button type="button" class="btn btn-primary btn-sm" data-action="open-auth">登录后确认授权 →</button>'}
+      <a class="btn btn-soft btn-sm" href="/#/docs">开发者接入文档 →</a>
+      ${state.user?.role === 'admin' ? '<a class="btn btn-soft btn-sm" href="/admin?tab=extapps">管理外部应用 →</a>' : ''}
+    </div>
+  </div>
+
   <div id="parseResultSlot">${renderParseResult(state.parseResult)}</div>
 
   <div class="card" style="margin-top:18px">
@@ -2127,7 +2142,7 @@ function renderUserCenter() {
       ${pd ? `<div class="warn-box" style="margin-top:12px">
         <div><strong>${esc(pd.appName)}</strong> <span class="mono muted" style="font-size:11px">${esc(pd.appClientId)}</span> 请求访问你的账号</div>
         <div class="muted" style="font-size:12px;margin-top:4px">设备：${esc(pd.deviceName || '未提供')} · 来源 IP：${esc(pd.ip || '未知')} · 发起于 ${fmtTime(pd.createdAt)} · ${Math.max(0, Math.round((pd.expiresAt - Date.now()) / 1000))} 秒后过期</div>
-        <div class="muted" style="font-size:12px;margin-top:2px">本次授权费用：${pd.authCost > 0 ? `<strong>${fmtNum(pd.authCost)} 积分</strong>（确认后从余额扣除）` : '免费'}</div>
+        <div class="muted" style="font-size:12px;margin-top:2px">本次授权费用：${pd.authCost > 0 ? `<strong>${fmtNum(pd.authCost)} 积分</strong>（确认后从余额扣除）` : (pd.freeReason === 'daily' ? `免费（今日免费额度，剩余 ${fmtNum(Math.max(0, (pd.dailyFreeLeft || 1) - 1))} 次）` : '免费（该应用首次授权）')}</div>
         <div class="btn-row" style="margin-top:10px">
           <button type="button" class="btn btn-primary btn-sm" data-action="confirm-extauth" data-approve="true" data-value="${esc(pd.code)}">确认授权</button>
           <button type="button" class="btn btn-danger btn-sm" data-action="confirm-extauth" data-approve="false" data-value="${esc(pd.code)}">拒绝</button>
@@ -2924,7 +2939,7 @@ function renderAdmin() {
       ].map(([k, label, desc]) => `<div class="switch-row"><div><strong>${label}</strong><small>${desc}</small></div>
         <input type="checkbox" data-setting="${k}" ${st[k] ? 'checked' : ''} /></div>`).join('')}
       <div class="form-grid" style="margin-top:16px">
-        ${[['defaultCredits', '新用户注册赠送积分'], ['inviteRewardInviter', '邀请人奖励积分'], ['inviteRewardInvitee', '被邀请人额外奖励积分'], ['checkinMin', '签到最低积分'], ['checkinMax', '签到最高积分'], ['emailCooldownSeconds', '邮箱验证码冷却（秒）'], ['emailHourlyLimit', '同邮箱每小时发码上限'], ['ipEmailHourlyLimit', '同 IP 每小时发码上限'], ['emailCodeTtlMinutes', '验证码有效期（分钟）'], ['emailCodeMaxAttempts', '验证码最多错误次数'], ['defaultQps', '新用户 QPS（次/分）'], ['globalQps', '平台全局 QPS（次/分）'], ['creditCostPerCall', '默认单次扣费（仅接口未单独定价时生效）'], ['webhookCostPerDelivery', 'Webhook 每条推送积分（0=免费）'], ['externalAuthCost', '外部登录授权费（积分/次，0=免费；每应用首次免费）'], ['dailyRegisterLimit', '每日注册上限'], ['autoBanThreshold', '登录失败自动封禁阈值']]
+        ${[['defaultCredits', '新用户注册赠送积分'], ['inviteRewardInviter', '邀请人奖励积分'], ['inviteRewardInvitee', '被邀请人额外奖励积分'], ['checkinMin', '签到最低积分'], ['checkinMax', '签到最高积分'], ['emailCooldownSeconds', '邮箱验证码冷却（秒）'], ['emailHourlyLimit', '同邮箱每小时发码上限'], ['ipEmailHourlyLimit', '同 IP 每小时发码上限'], ['emailCodeTtlMinutes', '验证码有效期（分钟）'], ['emailCodeMaxAttempts', '验证码最多错误次数'], ['defaultQps', '新用户 QPS（次/分）'], ['globalQps', '平台全局 QPS（次/分）'], ['creditCostPerCall', '默认单次扣费（仅接口未单独定价时生效）'], ['webhookCostPerDelivery', 'Webhook 每条推送积分（0=免费）'], ['externalAuthCost', '外部登录授权费（积分/次，0=免费；应用首次免费）'], ['externalAuthFreePerDay', '外部登录每日免费次数（0=无免费）'], ['dailyRegisterLimit', '每日注册上限'], ['autoBanThreshold', '登录失败自动封禁阈值']]
           .map(([k, label]) => `<div class="field"><label>${label}</label><input class="input" type="number" min="0" ${['defaultCredits', 'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax', 'creditCostPerCall', 'webhookCostPerDelivery'].includes(k) ? 'step="0.0001"' : 'step="1"'} data-setting="${k}" value="${Number(st[k] ?? 0)}" /></div>`).join('')}
         <div class="field"><label>IP 黑名单（逗号分隔）</label><input class="input" data-setting="ipBlacklist" value="${esc((st.ipBlacklist || []).join(', '))}" /></div>
       </div>

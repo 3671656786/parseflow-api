@@ -560,6 +560,8 @@ export const DEFAULT_SETTINGS = {
   externalAuthEnabled: true,
   // 外部应用授权登录费用（积分/次，0 = 免费）；同一用户对同一应用首次授权免费
   externalAuthCost: 100,
+  // 外部登录每日免费授权次数（每用户每天，0 = 无每日免费；应用首次授权始终免费且不占额度）
+  externalAuthFreePerDay: 1,
   strictCredits: true,
   // 用户组 / 折扣 / 缓存价 / 代理下载
   groups: [],
@@ -629,7 +631,7 @@ const NUMERIC_SETTINGS = new Set([
   'autoBanDurationMs', 'proxyMaxMB', 'directCreditPerMB',
   'affiliateRate', 'affiliateWithdrawMin', 'transferFeeRate', 'transferDailyLimit', 'transferMin',
   'healthCheckIntervalMin', 'healthCheckSampleSize', 'healthAlertSuccessRate',
-  'externalAuthCost',
+  'externalAuthCost', 'externalAuthFreePerDay',
   'externalAuthEnabled',
 ]);
 const BOOLEAN_SETTINGS = new Set([
