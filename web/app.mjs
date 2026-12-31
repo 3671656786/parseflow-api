@@ -4140,6 +4140,7 @@ document.addEventListener('click', async (e) => {
   if (action === 'confirm-extauth') {
     const approve = el.dataset.approve === 'true';
     if (!approve && !confirm(translateText('确认拒绝该授权请求？', getLang()))) return;
+    const pd = state.extAuthPending;
     const res = await api('/api/user/external-auth/confirm', { method: 'POST', body: { code: value, approve } });
     if (!res.ok) return toast(res.message || '操作失败', true);
     toast(approve ? `已授权，外部应用轮询后即可换取凭据${pd?.authCost > 0 ? `（已扣 ${fmtNum(pd.authCost)} 积分）` : ''}` : '已拒绝该授权请求');
