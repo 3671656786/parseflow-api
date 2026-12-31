@@ -48,6 +48,8 @@ const state = {
   pendingInvite: '',
   pendingAffiliate: '',
   extAuthPending: null,
+  extAppCreated: null,
+  newKeyCreated: null,
   docsTab: 'spec',
   reportData: null,
   reportPeriod: 'monthly',
@@ -1813,7 +1815,9 @@ function renderUserCenter() {
         <div class="field"><label>单 Key 限流（次/分，0=跟随账号）</label><input class="input" id="newKeyRate" type="number" min="0" value="0" /></div>
       </div>
       <div class="btn-row"><button type="button" class="btn btn-primary" data-action="create-key">创建密钥</button></div>
-      <div id="newSecretSlot"></div>
+      ${state.newKeyCreated ? `<div class="warn-box" style="margin-top:12px"><div>密钥「<strong>${esc(state.newKeyCreated.name)}</strong>」创建成功，仅显示一次，请立即保存：</div>
+        <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><code class="mono" style="flex:1;word-break:break-all">${esc(state.newKeyCreated.secret)}</code>
+        <button type="button" class="btn btn-primary btn-sm" data-action="copy" data-value="${esc(state.newKeyCreated.secret)}">复制</button></div></div>` : ''}
       </div>
       <div class="card"><h3 class="card-title">我的密钥（${s.keys.length}）</h3>
       ${s.keys.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>编号</th><th>名称</th><th>掩码</th><th>限流</th><th>调用次数</th><th>状态</th><th>操作</th></tr></thead><tbody>
@@ -2860,7 +2864,12 @@ function renderAdmin() {
         <div class="field"><label>备注（可选）</label><input class="input" id="extAppNote" placeholder="用途说明" /></div>
       </div>
       <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="create-extapp">创建应用</button></div>
-      <div id="extAppSecretSlot"></div>
+      ${state.extAppCreated ? `<div class="warn-box" style="margin-top:12px">
+        <div>创建成功：<strong>${esc(state.extAppCreated.name)}</strong> · clientId <code class="mono">${esc(state.extAppCreated.clientId)}</code>
+          <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(state.extAppCreated.clientId)}">复制 Client ID</button></div>
+        ${state.extAppCreated.secret ? `<div style="margin-top:8px">client_secret（仅显示一次，请立即保存）：<code class="mono" style="word-break:break-all">${esc(state.extAppCreated.secret)}</code>
+          <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(state.extAppCreated.secret)}">复制 Secret</button></div>` : ''}
+      </div>` : ''}
     </div>
     <div class="card"><h3 class="card-title">应用列表（${apps.length}）</h3>
       ${apps.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>应用</th><th>Client ID</th><th>类型</th><th>状态</th><th>待确认 / 授权</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
@@ -3786,6 +3795,7 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'utab') {
     state.userTab = value;
+    if (value !== 'keys') state.newKeyCreated = null;
     renderNav();
     closeSidebar();
     if (value === 'reports') {
@@ -3800,6 +3810,7 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'atab') {
     state.adminTab = value;
+    if (value !== 'extapps') state.extAppCreated = null;
     renderNav();
     closeSidebar();
     renderView();
@@ -3911,11 +3922,9 @@ document.addEventListener('click', async (e) => {
     if (!res.ok) return toast(res.message, true);
     toast('API Key 创建成功');
     state.selectedKey = res.data.secret;
+    // 存入状态由模板渲染，避免异步刷新重绘后提示丢失（secret 仅本次会话内显示）
+    state.newKeyCreated = { name: res.data.key?.name || $('#newKeyName')?.value || 'API Key', secret: res.data.secret };
     await refreshState();
-    const slot = $('#newSecretSlot');
-    if (slot) slot.innerHTML = `<div class="secret-box" style="margin-top:14px"><span class="muted" style="font-size:12px">请立即保存（仅显示一次）：</span>
-      <code class="mono" style="flex:1;word-break:break-all">${esc(res.data.secret)}</code>
-      <button type="button" class="btn btn-primary btn-sm" data-action="copy" data-value="${esc(res.data.secret)}">复制</button></div>`;
     return;
   }
   if (action === 'reveal-key') return openRevealKey(value, el.dataset.name);
@@ -4146,19 +4155,9 @@ document.addEventListener('click', async (e) => {
     } });
     if (!res.ok) return toast(res.message || '创建失败', true);
     toast('外部应用已创建');
-    // 先刷新列表再写 secret 提示，避免 renderView 覆盖（secret 仅本次显示）
+    // 存入状态由模板渲染，避免 loadExtras 异步重绘后 secret 提示丢失（仅当前标签页会话内显示）
+    state.extAppCreated = { name: res.data.app.name, clientId: res.data.app.clientId, secret: res.data.clientSecret || '' };
     await refreshState();
-    const slot = $('#extAppSecretSlot');
-    if (slot) {
-      const a = res.data.app;
-      const secret = res.data.clientSecret || '';
-      slot.innerHTML = `<div class="warn-box" style="margin-top:12px">
-        <div>创建成功：<strong>${esc(a.name)}</strong> · clientId <code class="mono">${esc(a.clientId)}</code>
-          <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(a.clientId)}">复制 Client ID</button></div>
-        ${secret ? `<div style="margin-top:8px">client_secret（仅显示一次，请立即保存）：<code class="mono" style="word-break:break-all">${esc(secret)}</code>
-          <button type="button" class="btn btn-soft btn-sm" data-action="copy" data-value="${esc(secret)}">复制 Secret</button></div>` : ''}
-      </div>`;
-    }
     return;
   }
   if (action === 'toggle-extapp') {
