@@ -539,7 +539,8 @@ export const DEFAULT_SETTINGS = {
   lowCreditAlert: 50,
   cacheCostFactor: 0.05, // 缓存命中按实时价 5% 扣费
   proxyEnabled: true,
-  proxyCreditPerMB: 1,   // 每 1MB 实际下载消耗 1 积分（按实际字节扣，不预扣、不多扣）
+  proxyCreditPerMB: 1,      // 原有代理下载：每 1MB 实际传输消耗 1 积分（按实际字节扣，不预扣、不多扣）
+  directCreditPerMB: 0.1,   // 浏览器直连下载服务费：每 1MB 文件收 0.1 积分（不消耗服务器流量）
   proxyMaxMB: 500,
   ipBlacklist: [],
   ipBanExpires: {}, // 自动封禁 IP → 到期时间戳（默认 1 小时后自动解除）
@@ -584,13 +585,13 @@ export function roundCredits(n) {
 const CREDIT_SETTINGS = new Set([
   'defaultCredits', 'creditCostPerCall', 'webhookCostPerDelivery',
   'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax',
-  'cacheCostFactor', 'proxyCreditPerMB', 'freePlanCredits',
+  'cacheCostFactor', 'proxyCreditPerMB', 'directCreditPerMB', 'freePlanCredits',
 ]);
 const NUMERIC_SETTINGS = new Set([
   'dailyRegisterLimit', 'defaultCredits', 'defaultQps', 'globalQps', 'creditCostPerCall', 'webhookCostPerDelivery', 'lowCreditAlert',
   'autoBanThreshold', 'inviteRewardInviter', 'inviteRewardInvitee', 'checkinMin', 'checkinMax',
   'emailCooldownSeconds', 'emailHourlyLimit', 'ipEmailHourlyLimit', 'emailCodeTtlMinutes', 'emailCodeMaxAttempts',
-  'autoBanDurationMs', 'proxyMaxMB',
+  'autoBanDurationMs', 'proxyMaxMB', 'directCreditPerMB',
 ]);
 const BOOLEAN_SETTINGS = new Set([
   'apiEnabled', 'homepageEnabled', 'demoEnabled', 'registrationEnabled', 'strictCredits', 'checkinEnabled',

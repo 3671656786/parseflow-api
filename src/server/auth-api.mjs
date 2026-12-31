@@ -57,6 +57,7 @@ export async function handleAuthApi(req, res, url) {
           cacheCostFactor: s.cacheCostFactor ?? 0.05,
           proxyEnabled: s.proxyEnabled !== false,
           proxyCreditPerMB: s.proxyCreditPerMB ?? 1,
+          directCreditPerMB: s.directCreditPerMB ?? 0.1,
           proxyMaxMB: s.proxyMaxMB ?? 500,
           discounts: activeDiscounts(s),
           apiPrices: Object.fromEntries(publicApiList().map((a) => [a.id, priceBreakdown(s, null, a.id)])),

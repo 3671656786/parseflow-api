@@ -18,6 +18,7 @@
 - 🛡️ **完整运营 SaaS**：前台体验页、用户中心、管理后台、注册登录、API Key、积分扣费、三级 QPS 限流、调用日志
 - 📚 **API 文档与示例**：网站内置完整文档与在线调试，附带 Python / JavaScript / TypeScript / PHP / Rust / Java 六语言完整可运行示例 + cURL
 - ▶️ **前端在线观看**：解析结果页直接播放（浏览器直连 CDN，流量不经过本站服务器）；B 站用官方嵌入播放器，其它平台直连；防盗链 403 直链可用 `examples/nodejs/local-player-proxy.mjs` 本机代理观看/下载
+- ⬇️ **浏览器直连下载 + 原有代理**：解析结果提供「浏览器直连下载」——浏览器直接向 CDN 发起下载，**不消耗服务器流量**，按文件大小收取 **0.1 积分/MB** 服务费；同时保留原有「代理下载」——服务器中转、按实际流量 1 积分/MB 实时扣费，支持多线程、断点续传与失败只扣已消耗
 - 🤖 **完整 QQ 官方机器人插件**：`integrations/kakake-plugin/GF-plugin-parseflow` 可直接装入咔咔珂 `plugins/`，完整文档在网站「使用教程」直接展示
 - ⬆️ **一键脚本**：Windows / Linux 双端 `install.*` 与 `onekey.*`，Linux 注册系统命令 `apikzt`
 - 🌏 **跨系统与反代**：Ubuntu 22.04 systemd / Docker Compose；Nginx 反代真实 IP 识别（防伪造）

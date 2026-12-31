@@ -18,7 +18,7 @@ import { listWebhooks, addWebhook, deleteWebhook } from '../webhooks.mjs';
 import { listTasks, addTask, deleteTask, runTaskNow } from '../scheduler.mjs';
 import { buildAnalytics } from '../analytics.mjs';
 import { cacheStats, cacheClear } from '../cache.mjs';
-import { resolveUserGroup, effectiveUserQps, effectiveProxyThreads, proxyThreadMultiplier, PROXY_THREAD_MAX, bestDiscount, proxyCharge } from '../pricing.mjs';
+import { resolveUserGroup, effectiveUserQps, effectiveProxyThreads, proxyThreadMultiplier, PROXY_THREAD_MAX, bestDiscount, proxyCharge, directCharge } from '../pricing.mjs';
 
 const PROXY_REFERERS = {
   blbl: 'https://www.bilibili.com/',
@@ -154,6 +154,7 @@ export async function handleUserApi(req, res, url) {
     const threads = Math.min(maxThreads, Math.max(1, Math.floor(Number(url.searchParams.get('threads')) || 1)));
     const threadMultiplier = proxyThreadMultiplier(threads);
     const estimatedCost = roundCredits(proxyCharge(contentLen, st, user) * threadMultiplier);
+    const directEstimatedCost = roundCredits(directCharge(contentLen, st, user));
     const qs = new URLSearchParams({ url: rawUrl, platform, filename, threads: String(threads) });
     return send(200, okEnvelope({
       data: {
@@ -162,6 +163,9 @@ export async function handleUserApi(req, res, url) {
         sizeMb: Math.round((contentLen / 1048576) * 100) / 100,
         threads, maxThreads, threadMultiplier,
         estimatedCost,
+        directEstimatedCost,
+        proxyRate: Math.max(0, Number(st.proxyCreditPerMB) || 0),
+        directRate: Math.max(0, Number(st.directCreditPerMB) || 0),
         creditsRemaining: available,
         canAfford: available >= 0.0001,
         downloadUrl: `/api/user/proxy-download?${qs}`,
@@ -205,8 +209,10 @@ export async function handleUserApi(req, res, url) {
     if (!upstream || !upstream.ok || !upstream.body) {
       return send(422, errEnvelope({ code: 42203, message: `上游直链不可用（HTTP ${upstream?.status || 0}）`, rid }));
     }
-    const cr = /^bytes\s+\d+-\d+\/(\d+|\*)$/.exec(upstream.headers.get('content-range') || '');
-    const upstreamTotal = Number(cr?.[1] && cr[1] !== '*' ? cr[1] : upstream.headers.get('content-length') || 0);
+    const cr = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/.exec(upstream.headers.get('content-range') || '');
+    const upstreamTotal = Number(cr ? (cr[3] !== '*' ? cr[3] : 0) : (upstream.headers.get('content-length') || 0));
+    const crPartLen = cr ? (Number(cr[2]) - Number(cr[1]) + 1) : 0;
+    const respLen = Number(upstream.headers.get('content-length') || 0) || crPartLen;
     if (upstreamTotal > maxBytes) return send(413, errEnvelope({ code: 41301, message: `文件超过代理上限 ${st.proxyMaxMB || 500} MB`, rid }));
 
     const { filename, contentType } = proxyFileName(target, upstream.headers.get('content-disposition'), upstream.headers.get('content-type'));
@@ -221,14 +227,17 @@ export async function handleUserApi(req, res, url) {
       'X-Request-Id': rid,
       'X-ParseFlow-Threads': String(threads),
     };
-    if (rangeMatch && upstreamTotal > 0) {
-      const partEnd = rangeStart + upstreamTotal - 1;
-      outHeaders['Content-Range'] = `bytes ${rangeStart}-${partEnd}/${partEnd + 1}`;
-      outHeaders['Content-Length'] = String(upstreamTotal);
+    // 只有上游真正按 Range 返回 206 时才向客户端返回 206，并严格按实际分片长度设置响应头
+    const rangeSatisfied = Boolean(rangeMatch && upstream.status === 206 && upstreamTotal > 0);
+    if (rangeSatisfied) {
+      const partStart = cr ? Number(cr[1]) : rangeStart;
+      const partLen = respLen || (Number.isFinite(rangeEnd) ? Math.min(rangeEnd - partStart + 1, upstreamTotal - partStart) : upstreamTotal - partStart);
+      outHeaders['Content-Range'] = `bytes ${partStart}-${partStart + partLen - 1}/${upstreamTotal}`;
+      outHeaders['Content-Length'] = String(partLen);
     } else if (upstreamTotal > 0) {
       outHeaders['Content-Length'] = String(upstreamTotal);
     }
-    res.writeHead(rangeMatch && upstreamTotal > 0 ? 206 : 200, outHeaders);
+    res.writeHead(rangeSatisfied ? 206 : 200, outHeaders);
 
     let sent = 0;
     let chargedBytes = 0;
@@ -309,6 +318,82 @@ export async function handleUserApi(req, res, url) {
   let body = {};
   if (method === 'POST') {
     try { body = await readJsonBody(req); } catch (e) { return send(e.status || 400, errEnvelope({ code: 40003, message: e.message, rid })); }
+  }
+
+  // 浏览器直连下载：服务端只校验直链、按文件大小收取 0.1 积分/MB 服务费并返回 CDN 直链，
+  // 文件本体由用户浏览器直接向 CDN 请求，不消耗服务器流量；原有 /api/user/proxy-download 代理保留。
+  if (path === '/api/user/proxy-download/direct' && method === 'POST') {
+    proxyNoCache(res);
+    const st = getSettings();
+    const group = resolveUserGroup(st, user);
+    if (st.proxyEnabled === false || group.proxyEnabled === false) {
+      return send(403, errEnvelope({ code: 40305, message: '当前用户组或站点未开启代理下载', rid }));
+    }
+    const rawUrl = String(body.url || '').trim();
+    const platform = String(body.platform || '').trim();
+    const maxBytes = Math.max(1, Number(st.proxyMaxMB) || 500) * 1024 * 1024;
+    let r = await proxyFetchUpstream(rawUrl, platform, 'HEAD');
+    if (r.error) return send(r.status, errEnvelope({ code: r.code, message: r.error, rid }));
+    let { target, upstream } = r;
+    let contentLen = Number(upstream.headers.get('content-length') || 0);
+    if (!upstream.ok || !contentLen) {
+      if (upstream.body) { try { await upstream.body.cancel(); } catch {} }
+      r = await proxyFetchUpstream(rawUrl, platform, 'GET');
+      if (r.error) return send(r.status, errEnvelope({ code: r.code, message: r.error, rid }));
+      target = r.target; upstream = r.upstream;
+      contentLen = Number(upstream.headers.get('content-length') || 0);
+      if (upstream.body) { try { await upstream.body.cancel(); } catch {} }
+    }
+    if (!upstream.ok) return send(422, errEnvelope({ code: 42203, message: `上游直链不可用（HTTP ${upstream.status}）`, rid }));
+    if (contentLen <= 0) {
+      return send(422, errEnvelope({ code: 42204, message: '无法获取文件大小，浏览器直连不可用，请使用原有代理下载', rid }));
+    }
+    if (contentLen > maxBytes) {
+      return send(413, errEnvelope({ code: 41301, message: `文件超过代理上限 ${st.proxyMaxMB || 500} MB`, rid }));
+    }
+    // 模拟浏览器直连：不带平台 Referer 探测直链是否允许站外直接访问（防盗链会 403）
+    const probe = await proxyFetchUpstream(rawUrl, '', 'GET', { 'Accept-Encoding': 'identity', Range: 'bytes=0-0' });
+    if (probe.error) return send(probe.status, errEnvelope({ code: probe.code, message: probe.error, rid }));
+    const probeOk = Boolean(probe.upstream && probe.upstream.ok);
+    const probeHeaders = probe.upstream?.headers;
+    if (probe.upstream?.body) { try { await probe.upstream.body.cancel(); } catch {} }
+    if (!probeOk) {
+      return send(422, errEnvelope({ code: 42204, message: '该平台直链有防盗链限制，浏览器直连不可用，请使用原有代理下载', rid }));
+    }
+    const acao = String(probeHeaders?.get('access-control-allow-origin') || '');
+    const reqOrigin = String(req.headers.origin || '').trim();
+    const canFetch = acao === '*' || Boolean(reqOrigin && acao === reqOrigin);
+    const { filename, contentType } = proxyFileName(target, upstream.headers.get('content-disposition'), upstream.headers.get('content-type'));
+    const fee = roundCredits(directCharge(contentLen, st, user));
+    const available = usableCredits(user);
+    if (fee > 0 && available < fee) {
+      return send(403, errEnvelope({ code: 40303, message: `积分不足：浏览器直连服务费需 ${fee} 积分`, rid, data: { credits: available, cost: fee } }));
+    }
+    if (fee > 0) {
+      const charged = chargeCredits(user.id, fee);
+      if (!charged.ok) return send(403, errEnvelope({ code: 40303, message: '积分不足，请联系管理员充值', rid }));
+      const mb = (contentLen / 1048576).toFixed(2);
+      recordLedgerEntry(user.id, -fee, `浏览器直连下载服务费 ${mb} MB`, `direct:${rid}`);
+    }
+    const fresh = getUserById(user.id) || user;
+    recordProxyTask(user.id, {
+      filename, url: rawUrl, platform, mode: 'direct', sizeBytes: contentLen,
+      sent: contentLen, creditsCost: fee, threads: 1, status: 'done',
+    });
+    return send(200, okEnvelope({
+      data: {
+        mode: 'direct',
+        url: target.href,
+        filename, contentType,
+        sizeBytes: contentLen,
+        sizeMb: Math.round((contentLen / 1048576) * 100) / 100,
+        rate: Math.max(0, Number(st.directCreditPerMB) || 0),
+        charged: fee,
+        creditsRemaining: usableCredits(fresh),
+        canFetch,
+      },
+      api: 'user.proxyDownload.direct', version: '1.0', elapsedMs: 0, rid,
+    }));
   }
 
   if (path === '/api/user/credits' && method === 'GET') {

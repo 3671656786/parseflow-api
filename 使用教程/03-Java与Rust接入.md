@@ -127,10 +127,11 @@ API_BASE_URL=https://api.xiaoqirui.top API_KEY=apk_你的密钥 cargo run -- "�
 
 ## 六、防盗链与代理下载
 
-部分平台 CDN 校验 Referer，浏览器直接打开裸链可能 403。请按 `data.downloadHeaders` 在客户端带对应请求头下载；登录用户也可使用站内代理下载接口（按实际字节扣费、支持多线程与断点续传、全程禁缓存）：
+部分平台 CDN 校验 Referer，浏览器直接打开裸链可能 403。请按 `data.downloadHeaders` 在客户端带对应请求头下载；登录用户也可使用站内下载服务：
 
-- `GET /api/user/proxy-download/info?url=<直链>`：先探测文件大小、预计积分、文件名与可用线程数（不传输文件、不扣费）。
-- `GET /api/user/proxy-download?url=<直链>&threads=<1-10>`：Range 分片流式下载，按实际已传输字节每 256KB 增量扣费，失败只扣已消耗。
+- `GET /api/user/proxy-download/info?url=<直链>`：先探测文件大小、直连服务费、代理预计积分、文件名与可用线程数（不传输文件、不扣费）。
+- `POST /api/user/proxy-download/direct`：**浏览器直连下载**，服务端校验直链并按文件大小收取 **0.1 积分/MB** 服务费，返回 CDN 直链由浏览器直接下载，不消耗服务器流量。
+- `GET /api/user/proxy-download?url=<直链>&threads=<1-10>`：**原有代理下载**，Range 分片流式下载，按实际已传输字节每 256KB 增量扣费（默认 1 积分/MB），失败只扣已消耗，支持多线程与断点续传。
 
 ## 七、其他新能力速览（1.3.6）
 

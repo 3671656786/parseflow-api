@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { updateSettings, createUser, addTempIpBan, unbanIp, isIpBanned, listBannedIps, roundCredits } from '../src/store.mjs';
-import { DEFAULT_GROUP, normalizeGroups, resolveUserGroup, effectiveUserQps, effectiveProxyThreads, proxyThreadMultiplier, bestDiscount, priceBreakdown, proxyCharge, fmtDiscount } from '../src/pricing.mjs';
+import { updateSettings, createUser, addTempIpBan, unbanIp, isIpBanned, listBannedIps, roundCredits, DEFAULT_SETTINGS } from '../src/store.mjs';
+import { DEFAULT_GROUP, normalizeGroups, resolveUserGroup, effectiveUserQps, effectiveProxyThreads, proxyThreadMultiplier, bestDiscount, priceBreakdown, proxyCharge, directCharge, fmtDiscount } from '../src/pricing.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STORE = pathToFileURL(path.join(ROOT, 'src', 'store.mjs')).href;
@@ -223,6 +223,37 @@ test('多线程代理下载：普通用户上限 2、管理员组可设至 10、
   assert.equal(proxyThreadMultiplier(4), 1.04);
   assert.equal(proxyThreadMultiplier(5), 1.05);
   assert.equal(proxyThreadMultiplier(10), 1.1);
+});
+
+test('浏览器直连下载：0.1 积分/MB 服务费，原有代理保持 1 积分/MB', () => {
+  assert.equal(DEFAULT_SETTINGS.proxyCreditPerMB, 1);
+  assert.equal(DEFAULT_SETTINGS.directCreditPerMB, 0.1);
+  assert.equal(directCharge(0, { directCreditPerMB: 0.1 }, null), 0);
+  assert.equal(directCharge(1024 * 1024, { directCreditPerMB: 0.1 }, null), 0.1);
+  assert.equal(directCharge(10 * 1024 * 1024, { directCreditPerMB: 0.1 }, null), 1);
+  assert.equal(directCharge(1024 * 1024, { proxyCreditPerMB: 1, directCreditPerMB: 0.1 }, null), 0.1, '直连不串用代理费率');
+  assert.equal(proxyCharge(1024 * 1024, { proxyCreditPerMB: 1, directCreditPerMB: 0.1 }, null), 1, '原有代理费率不变');
+  assert.equal(directCharge(1024 * 1024, { directCreditPerMB: 0.1, groups: [{ id: 'vip', name: 'VIP', discount: 0.5, expiresAt: 0 }] }, { groupId: 'vip' }), 0.05);
+});
+
+test('浏览器直连下载：服务端只校验直链并按文件大小收服务费，不中转文件；原有代理保留', () => {
+  const api = fs.readFileSync(path.join(ROOT, 'src', 'server', 'user-api.mjs'), 'utf8');
+  const app = fs.readFileSync(path.join(ROOT, 'web', 'app.mjs'), 'utf8');
+  const storeSrc = fs.readFileSync(path.join(ROOT, 'src', 'store.mjs'), 'utf8');
+  const auth = fs.readFileSync(path.join(ROOT, 'src', 'server', 'auth-api.mjs'), 'utf8');
+  assert.match(api, /\/api\/user\/proxy-download\/direct/);
+  assert.match(api, /proxyFetchUpstream\(rawUrl, '', 'GET'/);
+  assert.match(api, /directCharge\(contentLen, st, user\)/);
+  assert.match(api, /浏览器直连下载服务费/);
+  assert.match(api, /mode: 'direct'/);
+  assert.match(api, /\/api\/user\/proxy-download\?/);
+  assert.match(app, /data-action="direct-start"/);
+  assert.match(app, /startDirectDownload/);
+  assert.match(app, /mode: 'cors'/);
+  assert.match(app, /data-action="proxy-start"/);
+  assert.match(storeSrc, /directCreditPerMB: 0\.1/);
+  assert.match(storeSrc, /proxyCreditPerMB: 1/);
+  assert.match(auth, /directCreditPerMB: s\.directCreditPerMB \?\? 0\.1/);
 });
 
 test('网页不提供在线重启入口（避免脱离 PM2 拉起进程）', () => {

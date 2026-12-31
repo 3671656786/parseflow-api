@@ -16,6 +16,7 @@ A self-hosted, extensible SaaS API platform for multi-platform media parsing. Bu
 - 🛡️ **Complete SaaS ops**: landing demo page, user center, admin console, registration/login, API keys, credit billing, 3-tier QPS rate limiting, call logs
 - 📚 **Built-in API docs**: full reference, runnable Python / JavaScript / TypeScript / PHP / Rust / Java examples + cURL, live playground
 - ▶️ **In-page playback**: results play directly from the CDN in the browser (no server relay); Bilibili uses the official embed player, other platforms stream directly; for 403 hotlink-protected CDN links use `examples/nodejs/local-player-proxy.mjs` as a local-only proxy
+- ⬇️ **Browser-direct download + original proxy**: parse results offer **browser-direct download** — the browser requests the CDN directly with **zero server bandwidth**, charged a **0.1 credit/MB** service fee by file size; the original **proxy download** is retained — relayed by the server at 1 credit/MB charged live by actual bytes, with multi-threading, resume, and pay-only-for-transferred-bytes on failure
 - 🤖 **Complete QQ Official Bot plugin**: `integrations/kakake-plugin/GF-plugin-parseflow` drops straight into kakake's `plugins/`; full documentation is displayed on the website Tutorials page
 - ⬆️ **One-click scripts**: `install.*` and `onekey.*` for Windows and Linux; Linux system command `apikzt`
 - 🌏 **Cross-platform & reverse proxy**: Ubuntu 22.04 systemd / Docker Compose; trusted Nginx real-IP detection

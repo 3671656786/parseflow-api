@@ -153,6 +153,13 @@ export function proxyCharge(sentBytes, settings, user = null, now = Date.now()) 
   return roundCredits((Math.max(0, Number(sentBytes) || 0) / (1024 * 1024)) * rate * discount.multiplier);
 }
 
+/** 浏览器直连下载服务费：浏览器直接请求 CDN，不经过服务器流量；按文件大小计费 */
+export function directCharge(sizeBytes, settings, user = null, now = Date.now()) {
+  const rate = Math.max(0, Number(settings?.directCreditPerMB) || 0);
+  const discount = bestDiscount(settings, user, 'media.parse', now);
+  return roundCredits((Math.max(0, Number(sizeBytes) || 0) / (1024 * 1024)) * rate * discount.multiplier);
+}
+
 /** 价格明细：原价 / 折后实时价 / 缓存价（缓存命中为实时价 5%）。管理员免费 */
 export function priceBreakdown(settings, user = null, apiId = '', data = null, { cached = false, now = Date.now() } = {}) {
   if (user?.role === 'admin') {

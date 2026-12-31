@@ -293,7 +293,7 @@ export async function handleAdminApi(req, res, url) {
   // 系统维护：版本信息 / 备份 / 检查更新 / 安全更新 / 重启 / 导出
   if (path === '/admin/api/groups' && method === 'GET') {
     const st = getSettings();
-    return send(200, okEnvelope({ data: { groups: normalizeGroups(st), discounts: activeDiscounts(st), settings: { cacheCostFactor: st.cacheCostFactor, proxyEnabled: st.proxyEnabled, proxyCreditPerMB: st.proxyCreditPerMB, proxyMaxMB: st.proxyMaxMB } }, api: 'admin.groups', version: VERSION, elapsedMs: 0, rid }));
+    return send(200, okEnvelope({ data: { groups: normalizeGroups(st), discounts: activeDiscounts(st), settings: { cacheCostFactor: st.cacheCostFactor, proxyEnabled: st.proxyEnabled, proxyCreditPerMB: st.proxyCreditPerMB, directCreditPerMB: st.directCreditPerMB, proxyMaxMB: st.proxyMaxMB } }, api: 'admin.groups', version: VERSION, elapsedMs: 0, rid }));
   }
   if (path === '/admin/api/groups' && method === 'POST') {
     const res = updateSettings({ groups: Array.isArray(body.groups) ? body.groups : [] });

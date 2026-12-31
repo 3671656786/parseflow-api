@@ -663,25 +663,36 @@ function wirePlayer() {
 function proxyDownloadLink(url, platform = '') {
   if (!url || !state.user || state.publicSettings?.pricing?.proxyEnabled === false) return '';
   const rate = state.publicSettings?.pricing?.proxyCreditPerMB ?? 1;
-  return `<button type="button" class="btn btn-soft btn-sm" data-action="proxy-info" data-url="${esc(url)}" data-platform="${esc(platform || '')}" title="先返回文件大小与预计积分，确认后开始实时下载；按实际流量扣费，不预扣、不多扣">代理下载（${fmtNum(rate)} 积分/MB）</button>`;
+  const directRate = state.publicSettings?.pricing?.directCreditPerMB ?? 0.1;
+  return `<button type="button" class="btn btn-soft btn-sm" data-action="proxy-info" data-url="${esc(url)}" data-platform="${esc(platform || '')}" title="浏览器直接向 CDN 发起下载请求，不消耗本站服务器流量；按文件大小收取 ${fmtNum(directRate)} 积分/MB 服务费">浏览器直连下载（${fmtNum(directRate)} 积分/MB）</button>
+    <button type="button" class="btn btn-soft btn-sm" data-action="proxy-info" data-url="${esc(url)}" data-platform="${esc(platform || '')}" title="原有代理下载保留：服务器中转，按实际传输流量实时扣费，不预扣、不多扣">代理下载（${fmtNum(rate)} 积分/MB）</button>`;
 }
 
 function renderProxyProgress() {
   const t = state.proxyTask;
   if (!t) return '';
   const pct = t.total > 0 ? Math.min(100, Math.round((t.received / t.total) * 1000) / 10) : 0;
+  const isDirect = t.mode === 'direct';
   const rate = Number(state.publicSettings?.pricing?.proxyCreditPerMB ?? 1) || 1;
-  const used = roundCredits(((t.chargedBytes ?? t.received) / 1048576) * rate * (t.threadMultiplier || 1));
-  const statusText = t.status === 'done' ? '下载完成' : t.status === 'error' ? '下载失败' : t.status === 'canceled' ? '已取消' : '实时下载中';
+  const used = isDirect
+    ? Number(t.chargedFee ?? t.estimatedCost ?? 0)
+    : roundCredits(((t.chargedBytes ?? t.received) / 1048576) * rate * (t.threadMultiplier || 1));
+  const statusText = ({
+    done: '下载完成', error: '下载失败', canceled: '已取消', open: '直连已开通',
+  }[t.status]) || (isDirect ? '浏览器直连中' : '实时下载中');
+  const fallback = isDirect && t.status === 'open';
   return `<div class="proxy-progress" id="proxyProgress">
     <div class="proxy-progress-head"><strong>${esc(t.filename || '代理下载')}</strong><span class="tag ${t.status === 'done' ? 'ok' : t.status === 'error' ? 'off' : ''}">${statusText}</span></div>
     <div class="proxy-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
     <div class="proxy-progress-meta">
       <span>${pct}% · ${fmtNum(Math.round(t.received / 1024) / 1024)} / ${fmtNum(Math.round((t.total || 0) / 1024) / 1024)} MB</span>
-      <span>已消耗积分 <strong>${fmtNum(used)}</strong> · 预计 ${fmtNum(t.estimatedCost || 0)}</span>
+      <span>${isDirect ? `服务费 <strong>${fmtNum(used)}</strong> 积分（已按文件大小预扣）` : `已消耗积分 <strong>${fmtNum(used)}</strong> · 预计 ${fmtNum(t.estimatedCost || 0)}`}</span>
     </div>
+    ${fallback ? '<div class="warn-box" style="margin:10px 0;font-size:12px">浏览器受跨域或防盗链限制无法直接保存文件：请点击「在新窗口打开直链」后右键另存，或改用原有代理下载。</div>' : ''}
     <div class="btn-row">
       ${t.status === 'downloading' ? '<button type="button" class="btn btn-soft btn-sm" data-action="proxy-cancel">取消下载</button>' : ''}
+      ${fallback && t.url ? `<a class="btn btn-primary btn-sm" href="${esc(t.url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">在新窗口打开直链</a>` : ''}
+      ${fallback && t.rawUrl ? `<button type="button" class="btn btn-soft btn-sm" data-action="proxy-info" data-url="${esc(t.rawUrl)}" data-platform="${esc(t.platform || '')}">改用代理下载</button>` : ''}
       <button type="button" class="btn btn-soft btn-sm" data-action="proxy-dismiss">关闭</button>
     </div>
   </div>`;
@@ -712,17 +723,19 @@ function openProxyConfirm(info) {
   box.id = 'proxyBackdrop';
   box.className = 'modal-backdrop';
   box.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="proxyTitle">
-    <div class="modal-head"><h3 id="proxyTitle">准备代理下载</h3>
+    <div class="modal-head"><h3 id="proxyTitle">准备下载</h3>
       <button type="button" class="icon-btn" data-action="proxy-close" aria-label="关闭">✕</button></div>
     <table class="kv-table"><tbody>
       <tr><td>文件名</td><td class="mono">${esc(info.filename)}</td></tr>
       <tr><td>文件大小</td><td>${fmtNum(info.sizeMb)} MB（${fmtNum(info.sizeBytes)} 字节）</td></tr>
-      <tr><td>并发线程</td><td><select class="input" id="proxyThreads" style="width:170px;padding:4px 6px">${options}</select></td></tr>
-      <tr><td>预计消耗</td><td>${fmtNum(info.estimatedCost)} 积分${info.threadMultiplier > 1 ? `（含 ${info.threadMultiplier} 倍多线程系数）` : ''}</td></tr>
+      <tr><td>浏览器直连服务费</td><td>${fmtNum(info.directEstimatedCost ?? 0)} 积分（${fmtNum(info.directRate ?? 0.1)} 积分/MB，按文件大小预扣）</td></tr>
+      <tr><td>代理并发线程</td><td><select class="input" id="proxyThreads" style="width:170px;padding:4px 6px">${options}</select></td></tr>
+      <tr><td>代理预计消耗</td><td>${fmtNum(info.estimatedCost)} 积分${info.threadMultiplier > 1 ? `（含 ${info.threadMultiplier} 倍多线程系数）` : ''}</td></tr>
       <tr><td>当前余额</td><td>${fmtNum(info.creditsRemaining)} 积分</td></tr>
     </tbody></table>
-    <p class="card-sub" style="margin:12px 0">分片并发下载抗丢包；按实际传输字节实时扣费，不预扣、不多扣，失败只扣已消耗。</p>
-    <div class="btn-row"><button type="button" class="btn btn-primary" data-action="proxy-start">开始下载</button>
+    <p class="card-sub" style="margin:12px 0">浏览器直连：由你的浏览器直接向 CDN 发起下载请求，不消耗本站服务器流量，按文件大小预收服务费；部分平台有防盗链或跨域限制，受限时请使用原有代理下载。代理下载：服务器中转，按实际传输流量实时扣费，不预扣、不多扣，失败只扣已消耗。</p>
+    <div class="btn-row"><button type="button" class="btn btn-primary" data-action="direct-start">浏览器直连下载</button>
+      <button type="button" class="btn btn-soft" data-action="proxy-start">代理下载</button>
       <button type="button" class="btn btn-soft" data-action="proxy-close">取消</button></div>
   </div>`;
   document.body.appendChild(box);
@@ -891,6 +904,88 @@ async function startProxyDownload(info) {
   }
 }
 
+/** 浏览器直连下载：服务端仅校验直链并按文件大小收服务费，文件由浏览器直连 CDN，不经过本站流量 */
+async function startDirectDownload(info) {
+  closeProxyConfirm();
+  const raw = state.proxyRaw || {};
+  proxyAbort = new AbortController();
+  state.proxyTask = {
+    mode: 'direct', filename: info.filename, total: info.sizeBytes || 0, received: 0,
+    estimatedCost: info.directEstimatedCost ?? 0, status: 'downloading',
+    rawUrl: raw.url || '', platform: raw.platform || '',
+  };
+  updateProxyProgress();
+  try {
+    const r = await api('/api/user/proxy-download/direct', {
+      method: 'POST', body: { url: raw.url || '', platform: raw.platform || '' },
+    });
+    if (!r.ok) throw new Error(r.message || '浏览器直连下载开通失败');
+    const d = r.data || {};
+    state.proxyTask.filename = d.filename || info.filename;
+    state.proxyTask.total = d.sizeBytes || info.sizeBytes || 0;
+    state.proxyTask.chargedFee = Number(d.charged ?? 0);
+    state.proxyTask.url = d.url || '';
+    state.proxyTask.rawUrl = raw.url || '';
+    state.proxyTask.platform = raw.platform || '';
+    if (state.user && typeof d.creditsRemaining === 'number') state.user.credits = d.creditsRemaining;
+    renderNav();
+    updateProxyProgress();
+    if (d.canFetch !== false && d.url) {
+      try {
+        const res = await fetch(d.url, {
+          mode: 'cors', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal: proxyAbort.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const chunks = [];
+        let received = 0;
+        if (res.body?.getReader) {
+          const reader = res.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            received += value.length;
+            if (state.proxyTask) { state.proxyTask.received = received; updateProxyProgress(); }
+          }
+        } else {
+          const buf = new Uint8Array(await res.arrayBuffer());
+          chunks.push(buf);
+          received = buf.length;
+        }
+        if (!state.proxyTask || state.proxyTask.status === 'canceled') return;
+        const blob = new Blob(chunks, { type: d.contentType || 'application/octet-stream' });
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = d.filename || state.proxyTask.filename || 'download';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+        state.proxyTask.received = received;
+        state.proxyTask.status = 'done';
+        updateProxyProgress();
+        return;
+      } catch (e) {
+        if (e?.name === 'AbortError') throw e;
+        // 跨域或防盗链导致浏览器无法读取文件：退回打开直链另存，可改用原有代理
+      }
+    }
+    if (!state.proxyTask || state.proxyTask.status === 'canceled') return;
+    state.proxyTask.status = 'open';
+    updateProxyProgress();
+    toast('浏览器直连已开通，请在新窗口打开直链另存，或改用原有代理下载');
+  } catch (e) {
+    if (state.proxyTask) {
+      state.proxyTask.status = e?.name === 'AbortError' ? 'canceled' : 'error';
+      updateProxyProgress();
+    }
+    if (e?.name !== 'AbortError') toast(e?.message || '浏览器直连下载失败', true);
+  } finally {
+    proxyAbort = null;
+  }
+}
+
 function renderParseResult(r) {
   if (!r) return '';
   if (!r.ok) {
@@ -1045,7 +1140,7 @@ function renderPrices() {
           <td>${fmtNum(roundCredits(apiCostOf(a.id) * (a.id === 'media.parse' ? pi.cacheFactor : 1)))}</td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">暂无接口</div>'}
     </div>
-    <div class="card"><div class="section-head"><div><h3 class="card-title">平台价格</h3><p class="card-sub">单独定价优先，其余跟随解析基础价 ${fmtNum(base)} 积分/次；代理下载按实际流量 ${fmtNum(ps.pricing?.proxyCreditPerMB ?? 1)} 积分/MB 扣费</p></div>
+    <div class="card"><div class="section-head"><div><h3 class="card-title">平台价格</h3><p class="card-sub">单独定价优先，其余跟随解析基础价 ${fmtNum(base)} 积分/次；浏览器直连 ${fmtNum(ps.pricing?.directCreditPerMB ?? 0.1)} 积分/MB（按文件大小服务费），代理下载 ${fmtNum(ps.pricing?.proxyCreditPerMB ?? 1)} 积分/MB（按实际流量）</p></div>
         <div class="tabs" style="margin:0">${tabs.map(([k, label]) => `<button type="button" class="tab ${filter === k ? 'active' : ''}" data-action="price-filter" data-value="${k}">${label}</button>`).join('')}</div></div>
       ${shown.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>平台</th><th>引擎</th><th>定价方式</th><th>折扣</th><th>现价（积分/次）</th><th>原价</th><th>缓存价</th></tr></thead><tbody>
         ${shown.map((r) => `<tr><td>${esc(r.name)}<br><span class="muted mono" style="font-size:10.5px">${esc(r.key || '')}</span></td>
@@ -1569,17 +1664,18 @@ function renderUserCenter() {
       <button type="button" class="btn btn-danger btn-sm" data-action="clear-cache">清空缓存</button></div></div>`;
   } else if (state.userTab === 'downloads') {
     const items = state.userExtras['proxy-tasks']?.items || [];
-    content = `<div class="section-head"><div><h1>下载任务中心</h1><p>代理下载历史、实际流量与积分消耗，支持一键重新下载</p></div>
+    content = `<div class="section-head"><div><h1>下载任务中心</h1><p>浏览器直连与代理下载历史、文件大小、流量与积分消耗，支持一键重新下载</p></div>
       <button type="button" class="btn btn-danger btn-sm" data-action="clear-proxy-tasks">清空记录</button></div>
-    <div class="card">${items.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>文件 / 时间</th><th>大小</th><th>线程</th><th>消耗积分</th><th>状态</th><th>操作</th></tr></thead><tbody>
+    <div class="card">${items.length ? `<div class="table-wrap table-scroll"><table class="data"><thead><tr><th>文件 / 时间</th><th>方式</th><th>大小</th><th>线程</th><th>消耗积分</th><th>状态</th><th>操作</th></tr></thead><tbody>
       ${pageSlice(items, 'user-downloads').items.map((t) => `<tr>
         <td style="overflow-wrap:anywhere"><strong>${esc(t.filename || '下载文件')}</strong><br><span class="muted" style="font-size:10.5px">${fmtTime(t.at)}</span></td>
+        <td><span class="tag ${t.mode === 'direct' ? 'ok' : 'builtin'}">${t.mode === 'direct' ? '浏览器直连' : '代理下载'}</span></td>
         <td>${fmtNum(Math.round(((t.sent || 0) / 1048576) * 100) / 100)} MB</td>
-        <td>${t.threads || 1}</td>
+        <td>${t.mode === 'direct' ? '—' : (t.threads || 1)}</td>
         <td>${fmtNum(roundCredits(t.creditsCost || 0))}</td>
         <td><span class="tag ${t.status === 'done' ? 'ok' : 'off'}">${t.status === 'done' ? '已完成' : '部分完成'}</span></td>
         <td><button type="button" class="btn btn-soft btn-sm" data-action="proxy-info" data-url="${esc(t.url || '')}" data-platform="${esc(t.platform || '')}">重新下载</button></td></tr>`).join('')}
-    </tbody></table></div>${pagerHtml('user-downloads', pageSlice(items, 'user-downloads'))}` : '<div class="empty">暂无代理下载记录</div>'}</div>`;
+    </tbody></table></div>${pagerHtml('user-downloads', pageSlice(items, 'user-downloads'))}` : '<div class="empty">暂无下载记录</div>'}</div>`;
   } else if (state.userTab === 'profile') {
     content = `<div class="card"><h3 class="card-title">个人资料</h3>
       <div class="kv-table"><table><tbody>
@@ -1722,11 +1818,12 @@ function renderAdminGroups() {
       <div class="table-wrap table-scroll"><table class="data"><thead><tr><th>ID</th><th>名称</th><th>乘数(0.5=5折)</th><th>适用平台</th><th>开始时间</th><th>结束时间</th><th>备注</th><th>操作</th></tr></thead>
         <tbody id="discountRows">${discounts.map((d) => discountRowHtml(d, platformNames)).join('')}</tbody></table></div>
     </div>
-    <div class="card"><h3 class="card-title">代理下载与缓存计费</h3><p class="card-sub">代理下载按实际传输字节扣费，不提前扣、不多扣且无缓存；缓存命中按实时价 5% 自动计算，随接口价格 / 折扣实时更新</p>
+    <div class="card"><h3 class="card-title">下载与缓存计费</h3><p class="card-sub">浏览器直连由用户浏览器直接请求 CDN、不消耗服务器流量，按文件大小收服务费；原有代理下载按实际传输字节扣费、不提前扣、不多扣且无缓存；缓存命中按实时价 5% 自动计算，随接口价格 / 折扣实时更新</p>
       <div class="form-grid">
-        <div class="field"><label>开启代理下载</label><select class="input" data-psetting="proxyEnabled"><option value="true" ${st.proxyEnabled !== false ? 'selected' : ''}>开启</option><option value="false" ${st.proxyEnabled === false ? 'selected' : ''}>关闭</option></select></div>
-        <div class="field"><label>代理下载积分 / MB</label><input class="input" type="number" min="0.0001" step="0.0001" data-psetting="proxyCreditPerMB" value="${st.proxyCreditPerMB ?? 1}" /></div>
-        <div class="field"><label>代理单文件上限（MB）</label><input class="input" type="number" min="1" step="1" data-psetting="proxyMaxMB" value="${st.proxyMaxMB ?? 500}" /></div>
+        <div class="field"><label>开启下载服务（直连 + 代理）</label><select class="input" data-psetting="proxyEnabled"><option value="true" ${st.proxyEnabled !== false ? 'selected' : ''}>开启</option><option value="false" ${st.proxyEnabled === false ? 'selected' : ''}>关闭</option></select></div>
+        <div class="field"><label>浏览器直连服务费 / MB</label><input class="input" type="number" min="0.0001" step="0.0001" data-psetting="directCreditPerMB" value="${st.directCreditPerMB ?? 0.1}" /></div>
+        <div class="field"><label>原有代理下载积分 / MB</label><input class="input" type="number" min="0.0001" step="0.0001" data-psetting="proxyCreditPerMB" value="${st.proxyCreditPerMB ?? 1}" /></div>
+        <div class="field"><label>单文件上限（MB）</label><input class="input" type="number" min="1" step="1" data-psetting="proxyMaxMB" value="${st.proxyMaxMB ?? 500}" /></div>
         <div class="field"><label>缓存命中系数（自动，随实时价更新）</label><input class="input" id="autoCacheFactor" value="${fmtNum(st.cacheCostFactor ?? 0.05)}（当前缓存价 ${fmtNum(roundCredits((state.publicSettings?.pricing?.apiPrices?.['media.parse']?.listedCost ?? 0) * (st.cacheCostFactor ?? 0.05)))} 积分/次）" disabled /></div>
       </div>
       <div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-action="save-pricing">保存计费设置</button></div>
@@ -2612,6 +2709,7 @@ document.addEventListener('click', async (e) => {
     if (!r.ok) return toast(r.message || '获取文件大小失败', true);
     return openProxyConfirm(r.data);
   }
+  if (action === 'direct-start') return startDirectDownload(state.proxyInfo || {});
   if (action === 'proxy-start') return startProxyDownload(state.proxyInfo || {});
   if (action === 'proxy-close') return closeProxyConfirm();
   if (action === 'proxy-cancel') {
